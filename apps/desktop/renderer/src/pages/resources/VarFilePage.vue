@@ -40,14 +40,73 @@ const packages = ref<VarPackageInfo[]>([])
 const view = ref<'card' | 'table'>('card')
 
 const filtered = computed(() => {
+  let list = packages.value
+  if (dirFilter.value) {
+    const prefix = dirFilter.value
+    list = list.filter((p) => {
+      const d = relDir(p.filePath)
+      return d === prefix || d.startsWith(`${prefix}/`)
+    })
+  }
   const q = keyword.value.trim().toLowerCase()
-  if (!q) return packages.value
-  return packages.value.filter(
+  if (!q) return list
+  return list.filter(
     (p) =>
       p.fileName.toLowerCase().includes(q) ||
       p.creator.toLowerCase().includes(q) ||
       p.packageName.toLowerCase().includes(q)
   )
+})
+
+// 左侧资源库目录树（原版 varfile 左栏）：按 AddonPackages 下相对目录聚合。
+const dirFilter = ref('')
+const addonDir = computed(() =>
+  appStore.activeGameRoot
+    ? `${appStore.activeGameRoot.replace(/[\\/]+$/, '').replace(/\\/g, '/')}/AddonPackages`
+    : ''
+)
+
+function relDir(filePath: string): string {
+  const norm = filePath.replace(/\\/g, '/')
+  const base = addonDir.value
+  if (!base || !norm.startsWith(`${base}/`)) return ''
+  const rest = norm.slice(base.length + 1)
+  const idx = rest.lastIndexOf('/')
+  return idx === -1 ? '' : rest.slice(0, idx)
+}
+
+interface DirNode {
+  path: string
+  name: string
+  depth: number
+  count: number
+}
+
+const dirTree = computed<DirNode[]>(() => {
+  const direct = new Map<string, number>()
+  for (const p of packages.value) {
+    const d = relDir(p.filePath)
+    direct.set(d, (direct.get(d) ?? 0) + 1)
+  }
+  // 累计到各级祖先
+  const total = new Map<string, number>()
+  for (const [d, n] of direct) {
+    if (!d) continue
+    const parts = d.split('/')
+    for (let i = 1; i <= parts.length; i += 1) {
+      const ancestor = parts.slice(0, i).join('/')
+      total.set(ancestor, (total.get(ancestor) ?? 0) + n)
+    }
+  }
+  const nodes: DirNode[] = [...total.entries()]
+    .map(([path, count]) => ({
+      path,
+      name: path.split('/').pop() ?? path,
+      depth: path.split('/').length - 1,
+      count
+    }))
+    .sort((a, b) => a.path.localeCompare(b.path))
+  return nodes
 })
 
 // 原版底部分页（20/页）。本仓此前一次渲染全部，补分页对齐布局。
@@ -56,7 +115,7 @@ const pageSize = ref(20)
 const paged = computed(() =>
   filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value)
 )
-watch([keyword, packages], () => {
+watch([keyword, packages, dirFilter], () => {
   page.value = 1
 })
 
@@ -144,6 +203,37 @@ watch(
   <section class="var-page">
     <PageTitle :title="t('pages.varfile.title')" />
 
+    <div class="var-page__explorer">
+      <!-- 资源库目录树（原版左栏）：点击目录过滤该目录下的 VAR -->
+      <Panel class="var-page__tree">
+        <div class="var-page__tree-inner">
+          <div class="var-page__tree-title">{{ t('pages.varfile.dirTree') }}</div>
+          <button
+            type="button"
+            class="var-page__tree-item"
+            :class="{ 'var-page__tree-item--active': dirFilter === '' }"
+            @click="dirFilter = ''"
+          >
+            <span class="var-page__tree-label">{{ t('pages.varfile.allDirs') }}</span>
+            <span class="var-page__tree-count vt-num">{{ packages.length }}</span>
+          </button>
+          <button
+            v-for="node in dirTree"
+            :key="node.path"
+            type="button"
+            class="var-page__tree-item"
+            :class="{ 'var-page__tree-item--active': dirFilter === node.path }"
+            :style="{ paddingLeft: `${10 + node.depth * 14}px` }"
+            :title="node.path"
+            @click="dirFilter = node.path"
+          >
+            <span class="var-page__tree-label">{{ node.name }}</span>
+            <span class="var-page__tree-count vt-num">{{ node.count }}</span>
+          </button>
+        </div>
+      </Panel>
+
+      <section class="var-page__main">
     <!-- 工具栏面板：原版把搜索/视图切换/操作收在一块带边框的卡片里 -->
     <Panel class="var-page__toolbar">
       <div class="var-page__toolbar-inner">
@@ -249,6 +339,8 @@ watch(
         size="small"
       />
     </div>
+      </section>
+    </div>
   </section>
 </template>
 
@@ -258,6 +350,87 @@ watch(
   flex-direction: column;
   gap: var(--vt-space-4);
   height: 100%;
+  min-height: 0;
+}
+
+.var-page__explorer {
+  display: flex;
+  flex: 1;
+  gap: var(--vt-space-3);
+  min-height: 0;
+}
+
+.var-page__tree {
+  flex: none;
+  width: 220px;
+  overflow: auto;
+}
+
+.var-page__tree-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-1);
+  padding: var(--vt-space-3);
+}
+
+.var-page__tree-title {
+  margin-bottom: var(--vt-space-2);
+  font-size: var(--vt-font-size-md);
+  font-weight: 600;
+  color: var(--vt-text-secondary);
+}
+
+.var-page__tree-item {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+  padding: 0 10px;
+  font: inherit;
+  color: var(--vt-text-primary);
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: var(--vt-radius-sm);
+  opacity: 0.75;
+}
+
+.var-page__tree-item:hover {
+  opacity: 1;
+  background: var(--vt-bg-hover);
+}
+
+.var-page__tree-item--active {
+  color: var(--vt-primary-text);
+  background: color-mix(in srgb, var(--vt-primary) 13%, transparent);
+  opacity: 1;
+}
+
+.var-page__tree-label {
+  overflow: hidden;
+  font-size: var(--vt-font-size-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.var-page__tree-count {
+  flex-shrink: 0;
+  font-size: var(--vt-font-size-2xs);
+  color: var(--vt-text-tertiary);
+}
+
+.var-page__tree-item--active .var-page__tree-count {
+  color: inherit;
+}
+
+.var-page__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+  min-width: 0;
   min-height: 0;
 }
 

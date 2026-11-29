@@ -231,6 +231,8 @@ export default {
     varfile: {
       title: 'My Var Files',
       subtitle: 'Browse and inspect VAR packages',
+      dirTree: 'Library folders',
+      allDirs: 'All folders',
       fileName: 'File name',
       creator: 'Creator',
       packageName: 'Package',
@@ -251,8 +253,18 @@ export default {
       subtitle: 'Organize VAR packages into lists',
       create: 'New collection',
       namePlaceholder: 'Collection name',
-      empty: 'No collections yet',
-      addItems: 'Add items'
+      empty: 'No collections in this group',
+      addItems: 'Create a collection, then add VARs to it',
+      groups: 'Groups',
+      newGroup: 'New group',
+      groupNamePlaceholder: 'Group name',
+      builtinFav: 'Favorites',
+      builtinUngrouped: 'Ungrouped',
+      batchMove: 'Move to group',
+      batchDelete: 'Delete selected',
+      deleted: 'Selected collections deleted',
+      moved: 'Group updated',
+      selectFirst: 'Select collections first'
     },
     download: {
       title: 'Downloads',

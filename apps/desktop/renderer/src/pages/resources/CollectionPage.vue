@@ -1,91 +1,303 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NIcon, NInput } from 'naive-ui'
+import { NButton, NCheckbox, NIcon, NInput, NModal, NSelect, useMessage } from 'naive-ui'
 import PageTitle from '../../components/common/PageTitle.vue'
 import Panel from '../../components/common/Panel.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
-import { useAppStore } from '../../stores/app'
 
 /**
- * 收藏夹。
+ * 合集分组管理器（对齐 1.2.2 collection 页布局：左分组栏 + 右合集卡片 +
+ * 新建合集 / 批量修改分组 / 批量删除）。
  *
- * 视觉按 1.2.2 实测 collection-card 重做：卡片圆角 8px、悬停主色边框、
- * 名称 14px/600、计数徽章。新建入口在标题右侧。
- *
- * 收藏夹持久化尚未实现，新建只在内存中（本轮 UI 重设计不改数据层）。
+ * 合集与分组属用户 UI 状态，按技术栈约定用 localStorage 持久化（不新增 IPC/配置键）。
+ * 原版「系统内置 S/A 级精选 / 最近发布」属会员策展分组，合规不复刻；
+ * 自研内置分组为「收藏夹 / 未分组」，其余为用户自定义分组（D-24）。
  */
 
 const { t } = useI18n()
-const appStore = useAppStore()
+const message = useMessage()
 
+interface Group {
+  id: string
+  name: string
+  builtin: boolean
+}
 interface Collection {
   id: string
   name: string
-  count: number
+  groupId: string
+  items: string[]
 }
 
+const STORAGE_KEY = 'vamtidy.collections.v1'
+
+const groups = ref<Group[]>([])
 const collections = ref<Collection[]>([])
+const activeGroup = ref('')
+const selected = ref<Set<string>>(new Set())
+
 const newName = ref('')
+const showNewGroup = ref(false)
+const newGroupName = ref('')
+const showMove = ref(false)
+const moveTarget = ref('')
 
-const hasRoot = computed(() => Boolean(appStore.activeGameRoot))
+function load(): void {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (raw) {
+      const data = JSON.parse(raw) as { groups?: Group[]; collections?: Collection[] }
+      groups.value = data.groups ?? []
+      collections.value = data.collections ?? []
+    }
+  } catch {
+    /* 损坏则重置 */
+  }
+  if (groups.value.length === 0) {
+    groups.value = [
+      { id: 'g-fav', name: t('pages.collection.builtinFav'), builtin: true },
+      { id: 'g-ungrouped', name: t('pages.collection.builtinUngrouped'), builtin: true }
+    ]
+  }
+  activeGroup.value = groups.value[0]?.id ?? ''
+}
 
-function create(): void {
+function persist(): void {
+  localStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify({ groups: groups.value, collections: collections.value })
+  )
+}
+
+onMounted(load)
+
+const visibleCollections = computed(() =>
+  collections.value.filter((c) => c.groupId === activeGroup.value)
+)
+
+function groupCount(id: string): number {
+  return collections.value.filter((c) => c.groupId === id).length
+}
+
+function createCollection(): void {
   const name = newName.value.trim()
   if (!name) return
-  collections.value.push({ id: `c-${Date.now()}`, name, count: 0 })
+  collections.value.push({
+    id: `c-${Date.now()}`,
+    name,
+    groupId: activeGroup.value || groups.value[0]?.id || 'g-ungrouped',
+    items: []
+  })
   newName.value = ''
+  persist()
 }
+
+function createGroup(): void {
+  const name = newGroupName.value.trim()
+  if (!name) return
+  const g = { id: `g-${Date.now()}`, name, builtin: false }
+  groups.value.push(g)
+  newGroupName.value = ''
+  showNewGroup.value = false
+  activeGroup.value = g.id
+  persist()
+}
+
+function removeGroup(id: string): void {
+  const g = groups.value.find((x) => x.id === id)
+  if (!g || g.builtin) return
+  // 该组下的合集移入未分组
+  const fallback = groups.value.find((x) => x.id === 'g-ungrouped')?.id ?? ''
+  for (const c of collections.value) if (c.groupId === id) c.groupId = fallback
+  groups.value = groups.value.filter((x) => x.id !== id)
+  if (activeGroup.value === id) activeGroup.value = groups.value[0]?.id ?? ''
+  persist()
+}
+
+function toggleSelect(id: string): void {
+  const next = new Set(selected.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selected.value = next
+}
+
+const allSelected = computed(
+  () =>
+    visibleCollections.value.length > 0 &&
+    visibleCollections.value.every((c) => selected.value.has(c.id))
+)
+
+function toggleAll(): void {
+  if (allSelected.value) selected.value = new Set()
+  else selected.value = new Set(visibleCollections.value.map((c) => c.id))
+}
+
+function batchDelete(): void {
+  if (selected.value.size === 0) return
+  collections.value = collections.value.filter((c) => !selected.value.has(c.id))
+  selected.value = new Set()
+  persist()
+  message.success(t('pages.collection.deleted'))
+}
+
+function openMove(): void {
+  if (selected.value.size === 0) {
+    message.warning(t('pages.collection.selectFirst'))
+    return
+  }
+  moveTarget.value = activeGroup.value
+  showMove.value = true
+}
+
+function applyMove(): void {
+  for (const c of collections.value) if (selected.value.has(c.id)) c.groupId = moveTarget.value
+  selected.value = new Set()
+  showMove.value = false
+  persist()
+  message.success(t('pages.collection.moved'))
+}
+
+const moveOptions = computed(() => groups.value.map((g) => ({ label: g.name, value: g.id })))
 </script>
 
 <template>
   <section class="collection-page">
     <PageTitle :title="t('pages.collection.title')" />
 
-    <!-- 工具栏面板：新建入口收进带边框的卡片（原版列表页都是这个结构） -->
-    <Panel class="collection-page__toolbar">
-      <div class="collection-page__toolbar-inner">
-        <NInput
-          v-model:value="newName"
-          :placeholder="t('pages.collection.namePlaceholder')"
-          size="small"
-          class="collection-page__input"
-          @keyup.enter="create"
-        />
-        <NButton type="primary" size="small" @click="create">
-          {{ t('pages.collection.create') }}
-        </NButton>
-      </div>
-    </Panel>
-
-    <Panel class="collection-page__body" padded>
-      <div v-if="!hasRoot" class="collection-page__empty">
-        <EmptyState :description="t('pages.start.noRoot')" :hint="t('pages.sweep.needRootHint')" />
-      </div>
-
-      <div v-else-if="collections.length > 0" class="collection-grid">
-        <article v-for="item in collections" :key="item.id" class="collection-card" tabindex="0">
-          <div class="collection-card__head">
-            <span class="collection-card__icon">
-              <NIcon size="18"><AppIcon name="collection" /></NIcon>
+    <div class="collection-page__explorer">
+      <!-- 左：分组栏 -->
+      <Panel class="collection-page__groups">
+        <div class="collection-page__groups-inner">
+          <div class="collection-page__groups-title">{{ t('pages.collection.groups') }}</div>
+          <button
+            v-for="g in groups"
+            :key="g.id"
+            type="button"
+            class="collection-page__group"
+            :class="{ 'collection-page__group--active': activeGroup === g.id }"
+            @click="activeGroup = g.id"
+          >
+            <span class="collection-page__group-name">{{ g.name }}</span>
+            <span class="collection-page__group-count vt-num">{{ groupCount(g.id) }}</span>
+            <span
+              v-if="!g.builtin"
+              class="collection-page__group-del"
+              role="button"
+              tabindex="0"
+              :aria-label="t('common.delete')"
+              @click.stop="removeGroup(g.id)"
+              @keydown.enter.stop="removeGroup(g.id)"
+            >
+              ×
             </span>
-            <span class="collection-card__name">{{ item.name }}</span>
-          </div>
-          <div class="collection-card__meta">
-            <span class="collection-card__count vt-num">{{ item.count }}</span>
-            <span class="collection-card__label">{{ t('common.total', { n: item.count }) }}</span>
-          </div>
-        </article>
-      </div>
+          </button>
+          <NButton size="tiny" dashed block @click="showNewGroup = true">
+            {{ t('pages.collection.newGroup') }}
+          </NButton>
+        </div>
+      </Panel>
 
-      <div v-else class="collection-page__empty">
-        <EmptyState
-          :description="t('pages.collection.empty')"
-          :hint="t('pages.collection.addItems')"
-        />
-      </div>
-    </Panel>
+      <!-- 右：合集卡片 + 批量操作 -->
+      <section class="collection-page__main">
+        <Panel class="collection-page__toolbar">
+          <div class="collection-page__toolbar-inner">
+            <NInput
+              v-model:value="newName"
+              :placeholder="t('pages.collection.namePlaceholder')"
+              size="small"
+              class="collection-page__input"
+              @keyup.enter="createCollection"
+            />
+            <NButton type="primary" size="small" @click="createCollection">
+              {{ t('pages.collection.create') }}
+            </NButton>
+            <div class="collection-page__spacer" />
+            <NCheckbox :checked="allSelected" @update:checked="toggleAll">
+              {{ t('pages.varfile.selectAll') }}
+            </NCheckbox>
+            <NButton size="small" secondary :disabled="selected.size === 0" @click="openMove">
+              {{ t('pages.collection.batchMove') }}
+            </NButton>
+            <NButton size="small" secondary :disabled="selected.size === 0" @click="batchDelete">
+              {{ t('pages.collection.batchDelete') }}
+            </NButton>
+          </div>
+        </Panel>
+
+        <Panel class="collection-page__body" padded>
+          <div v-if="visibleCollections.length > 0" class="collection-grid">
+            <article
+              v-for="item in visibleCollections"
+              :key="item.id"
+              class="collection-card"
+              :class="{ 'collection-card--selected': selected.has(item.id) }"
+              tabindex="0"
+            >
+              <div class="collection-card__head">
+                <NCheckbox
+                  :checked="selected.has(item.id)"
+                  @update:checked="toggleSelect(item.id)"
+                  @click.stop
+                />
+                <span class="collection-card__icon">
+                  <NIcon size="18"><AppIcon name="collection" /></NIcon>
+                </span>
+                <span class="collection-card__name">{{ item.name }}</span>
+              </div>
+              <div class="collection-card__meta">
+                <span class="collection-card__count vt-num">{{ item.items.length }}</span>
+                <span class="collection-card__label">{{ t('common.total', { n: item.items.length }) }}</span>
+              </div>
+            </article>
+          </div>
+
+          <div v-else class="collection-page__empty">
+            <EmptyState
+              :description="t('pages.collection.empty')"
+              :hint="t('pages.collection.addItems')"
+            />
+          </div>
+        </Panel>
+      </section>
+    </div>
+
+    <!-- 新建分组 -->
+    <NModal
+      v-model:show="showNewGroup"
+      preset="card"
+      :title="t('pages.collection.newGroup')"
+      style="width: 380px"
+    >
+      <NInput
+        v-model:value="newGroupName"
+        :placeholder="t('pages.collection.groupNamePlaceholder')"
+        @keyup.enter="createGroup"
+      />
+      <template #footer>
+        <div class="collection-page__modal-footer">
+          <NButton size="small" @click="showNewGroup = false">{{ t('common.cancel') }}</NButton>
+          <NButton type="primary" size="small" @click="createGroup">{{ t('common.confirm') }}</NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 批量修改分组 -->
+    <NModal
+      v-model:show="showMove"
+      preset="card"
+      :title="t('pages.collection.batchMove')"
+      style="width: 380px"
+    >
+      <NSelect v-model:value="moveTarget" :options="moveOptions" />
+      <template #footer>
+        <div class="collection-page__modal-footer">
+          <NButton size="small" @click="showMove = false">{{ t('common.cancel') }}</NButton>
+          <NButton type="primary" size="small" @click="applyMove">{{ t('common.confirm') }}</NButton>
+        </div>
+      </template>
+    </NModal>
   </section>
 </template>
 
@@ -98,8 +310,98 @@ function create(): void {
   min-height: 0;
 }
 
+.collection-page__explorer {
+  display: flex;
+  flex: 1;
+  gap: var(--vt-space-3);
+  min-height: 0;
+}
+
+.collection-page__groups {
+  flex: none;
+  width: 210px;
+  overflow: auto;
+}
+
+.collection-page__groups-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-1);
+  padding: var(--vt-space-3);
+}
+
+.collection-page__groups-title {
+  margin-bottom: var(--vt-space-2);
+  font-size: var(--vt-font-size-md);
+  font-weight: 600;
+  color: var(--vt-text-secondary);
+}
+
+.collection-page__group {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+  min-height: 32px;
+  padding: 0 10px;
+  font: inherit;
+  color: var(--vt-text-primary);
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: var(--vt-radius-sm);
+  opacity: 0.75;
+}
+
+.collection-page__group:hover {
+  opacity: 1;
+  background: var(--vt-bg-hover);
+}
+
+.collection-page__group--active {
+  color: var(--vt-primary-text);
+  background: color-mix(in srgb, var(--vt-primary) 13%, transparent);
+  opacity: 1;
+}
+
+.collection-page__group-name {
+  flex: 1;
+  overflow: hidden;
+  font-size: var(--vt-font-size-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collection-page__group-count {
+  font-size: var(--vt-font-size-2xs);
+  color: var(--vt-text-tertiary);
+}
+
+.collection-page__group--active .collection-page__group-count {
+  color: inherit;
+}
+
+.collection-page__group-del {
+  flex: none;
+  color: var(--vt-text-tertiary);
+  cursor: pointer;
+}
+
+.collection-page__group-del:hover {
+  color: var(--vt-error);
+}
+
+.collection-page__main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+  min-width: 0;
+  min-height: 0;
+}
+
 .collection-page__input {
-  width: 240px;
+  width: 220px;
 }
 
 .collection-page__toolbar {
@@ -114,6 +416,10 @@ function create(): void {
   padding: var(--vt-space-2) var(--vt-space-4);
 }
 
+.collection-page__spacer {
+  flex: 1;
+}
+
 .collection-page__body {
   flex: 1;
   overflow: auto;
@@ -125,13 +431,18 @@ function create(): void {
   min-height: 320px;
 }
 
+.collection-page__modal-footer {
+  display: flex;
+  gap: var(--vt-space-2);
+  justify-content: flex-end;
+}
+
 .collection-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
   gap: var(--vt-space-3);
 }
 
-/* 原版 collection-card：圆角 8px、悬停主色边框 */
 .collection-card {
   display: flex;
   flex-direction: column;
@@ -149,9 +460,8 @@ function create(): void {
   box-shadow: var(--vt-shadow-md);
 }
 
-.collection-card:focus-visible {
-  outline: 2px solid var(--vt-primary);
-  outline-offset: 2px;
+.collection-card--selected {
+  border-color: var(--vt-primary);
 }
 
 .collection-card__head {

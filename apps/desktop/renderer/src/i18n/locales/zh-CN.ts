@@ -234,6 +234,8 @@ export default {
     varfile: {
       title: '我的var文件',
       subtitle: '浏览、检查与整理 VAR 包',
+      dirTree: '资源库目录',
+      allDirs: '全部目录',
       fileName: '文件名',
       creator: '作者',
       packageName: '包名',
@@ -252,10 +254,20 @@ export default {
     collection: {
       title: '合集标注',
       subtitle: '按收藏清单整理 VAR 包',
-      create: '新建收藏夹',
-      namePlaceholder: '收藏夹名称',
-      empty: '还没有收藏夹',
-      addItems: '添加项目'
+      create: '新建合集',
+      namePlaceholder: '合集名称',
+      empty: '该分组下还没有合集',
+      addItems: '新建合集后可向其中添加 VAR',
+      groups: '分组',
+      newGroup: '新建分组',
+      groupNamePlaceholder: '分组名称',
+      builtinFav: '收藏夹',
+      builtinUngrouped: '未分组',
+      batchMove: '批量修改分组',
+      batchDelete: '批量删除',
+      deleted: '已删除所选合集',
+      moved: '已修改分组',
+      selectFirst: '请先选择合集'
     },
     download: {
       title: '下载',
