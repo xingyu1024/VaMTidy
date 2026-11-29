@@ -171,8 +171,15 @@ async function scan(): Promise<void> {
       return
     }
     const files = (await api.fs.getAllFiles(addonDir, ['.var'])) as string[]
+    // 逐包容错：单个坏包（Bad archive）不应让整页列表清空
     const described = await Promise.all(
-      files.slice(0, 500).map((file) => api.var.parse(file) as Promise<VarPackageInfo | null>)
+      files.slice(0, 500).map(async (file) => {
+        try {
+          return (await api.var.parse(file)) as VarPackageInfo | null
+        } catch {
+          return null
+        }
+      })
     )
     packages.value = described.filter((p): p is VarPackageInfo => p !== null)
   } catch (err) {
