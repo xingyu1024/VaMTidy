@@ -157,7 +157,8 @@ test('VAR 卡片数据可内部滚动并实际切换表格视图', async () => {
   try {
     await openRoute(page, 'resources/varfile')
     const cards = page.locator('.var-card')
-    await expect(cards).toHaveCount(24)
+    // 原版 20/页分页：首页 20 张，第二页 4 张
+    await expect(cards).toHaveCount(20)
     await cards.last().scrollIntoViewIfNeeded()
     await expect(cards.last()).toBeInViewport()
 
@@ -166,7 +167,10 @@ test('VAR 卡片数据可内部滚动并实际切换表格视图', async () => {
     await expect(page.locator('.n-data-table')).toBeVisible()
     await expect(cards).toHaveCount(0)
     await toggle.click()
-    await expect(cards).toHaveCount(24)
+    await expect(cards).toHaveCount(20)
+
+    await page.locator('.var-page__pager .n-pagination-item').filter({ hasText: /^2$/ }).click()
+    await expect(cards).toHaveCount(4)
   } finally {
     await cleanup()
   }

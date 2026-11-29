@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { NButton, NCheckbox, NTag, useDialog, useMessage } from 'naive-ui'
+import { NButton, NCheckbox, NTabPane, NTabs, NTag, useDialog, useMessage } from 'naive-ui'
 import type { DuplicateGroup, LibraryVarFile } from '@vamtidy/contracts'
 import {
   collectDuplicateDeletionPaths,
@@ -42,6 +42,7 @@ const message = useMessage()
 
 const scanOldVersions = ref(true)
 const checkDependencies = ref(true)
+const activeTab = ref<'duplicate' | 'unused' | 'old' | 'morph'>('duplicate')
 
 const scanned = ref(false)
 const deleting = ref(false)
@@ -230,7 +231,14 @@ watch(
   <div class="sweep">
     <PageTitle :title="t('pages.sweep.title')" />
 
-    <SplitPageLayout :aside-width="320" class="sweep__layout">
+    <NTabs v-model:value="activeTab" type="line" size="small" class="sweep__tabs">
+      <NTabPane name="duplicate" :tab="t('pages.sweep.tabDuplicate')" />
+      <NTabPane name="unused" :tab="t('pages.sweep.tabUnused')" />
+      <NTabPane name="old" :tab="t('pages.sweep.tabOld')" />
+      <NTabPane name="morph" :tab="t('pages.sweep.tabMorph')" />
+    </NTabs>
+
+    <SplitPageLayout v-if="activeTab === 'duplicate'" :aside-width="320" class="sweep__layout">
       <template #aside>
         <Panel class="sweep__panel">
           <h3 class="sweep__panel-title">{{ t('pages.sweep.scanOptions') }}</h3>
@@ -397,6 +405,8 @@ watch(
       </template>
     </SplitPageLayout>
 
+    <EmptyState v-else :description="t('pages.sweep.tabNotReady')" />
+
     <VarDiffModal v-model:show="showDiff" :files="diffGroup?.files ?? []" />
   </div>
 </template>
@@ -413,6 +423,10 @@ watch(
 .sweep__layout {
   flex: 1;
   min-height: 0;
+}
+
+.sweep__tabs {
+  flex: none;
 }
 
 /* 工具栏里的库根提示，避免按钮独占一行显得空 */

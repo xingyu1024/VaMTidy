@@ -326,6 +326,11 @@ export default {
     sweep: {
       title: '清理',
       subtitle: '递归识别重复与旧版本包，确认后安全删除',
+      tabDuplicate: '整理重复包',
+      tabUnused: '整理不被需要的包',
+      tabOld: '整理旧版本包',
+      tabMorph: '整理变形',
+      tabNotReady: '该整理模式尚未实现，当前仅支持整理重复包。',
       duplicates: '重复包',
       orphans: '孤立包',
       unreferenced: '未被引用',

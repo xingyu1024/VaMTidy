@@ -7,6 +7,7 @@ import {
   NDataTable,
   NIcon,
   NInput,
+  NPagination,
   NTag,
   useMessage,
   type DataTableColumns
@@ -47,6 +48,16 @@ const filtered = computed(() => {
       p.creator.toLowerCase().includes(q) ||
       p.packageName.toLowerCase().includes(q)
   )
+})
+
+// 原版底部分页（20/页）。本仓此前一次渲染全部，补分页对齐布局。
+const page = ref(1)
+const pageSize = ref(20)
+const paged = computed(() =>
+  filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value)
+)
+watch([keyword, packages], () => {
+  page.value = 1
 })
 
 function formatBytes(bytes: number): string {
@@ -173,7 +184,7 @@ watch(
         <NDataTable
           v-if="view === 'table'"
           :columns="columns"
-          :data="filtered"
+          :data="paged"
           :bordered="false"
           :loading="loading"
           size="small"
@@ -183,7 +194,7 @@ watch(
         <!-- 卡片网格：原版 grid-card（圆角 4px、90% 缩略图、悬停 3D + 光泽） -->
         <div v-else class="var-grid">
           <article
-            v-for="pkg in filtered"
+            v-for="pkg in paged"
             :key="pkg.fileName"
             class="var-card"
             tabindex="0"
@@ -226,6 +237,18 @@ watch(
         </template>
       </EmptyState>
     </Panel>
+
+    <div v-if="filtered.length > 0" class="var-page__pager">
+      <span class="var-page__pager-total vt-num">{{ filtered.length }}</span>
+      <NPagination
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :item-count="filtered.length"
+        :page-sizes="[20, 50, 100]"
+        show-size-picker
+        size="small"
+      />
+    </div>
   </section>
 </template>
 
@@ -240,6 +263,19 @@ watch(
 
 .var-page__search {
   width: 260px;
+}
+
+.var-page__pager {
+  display: flex;
+  flex: none;
+  gap: var(--vt-space-3);
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.var-page__pager-total {
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
 }
 
 /* 工具栏面板：内容自己给 12px 内边距（原版工具栏卡片为紧凑条） */

@@ -55,12 +55,11 @@ test('依赖扫描三态设置可保存并在重启后保留', async () => {
   const { page, userDataDir, cleanup } = await launch({ 'dependencies.preciseMode': false })
   try {
     await openRoute(page, 'more/setting')
-    const select = page.locator('.field--top .n-select')
-    await expect(select.locator('.n-base-selection-label')).toContainText('自动（推荐）')
+    const fullOption = page.locator('.dep-mode').filter({ hasText: '全开' })
+    await expect(fullOption.locator('.n-radio')).toBeVisible()
 
-    await select.click()
-    await page.locator('.n-base-select-option').filter({ hasText: '完整扫描' }).click()
-    await expect(select.locator('.n-base-selection-label')).toContainText('完整扫描')
+    await fullOption.locator('.n-radio').click()
+    await expect(fullOption.locator('.n-radio')).toHaveClass(/n-radio--checked/)
     await page.getByRole('button', { name: '保存', exact: true }).click()
     await expect(page.locator('.n-message').filter({ hasText: '保存' })).toBeVisible()
 
@@ -70,7 +69,9 @@ test('依赖扫描三态设置可保存并在重启后保留', async () => {
     await page.reload()
     await page.waitForLoadState('domcontentloaded')
     await openRoute(page, 'more/setting')
-    await expect(page.locator('.field--top .n-base-selection-label')).toContainText('完整扫描')
+    await expect(
+      page.locator('.dep-mode').filter({ hasText: '全开' }).locator('.n-radio')
+    ).toHaveClass(/n-radio--checked/)
   } finally {
     await cleanup()
   }

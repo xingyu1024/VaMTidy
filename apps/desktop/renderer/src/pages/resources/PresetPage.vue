@@ -8,6 +8,7 @@ import {
   NDataTable,
   NIcon,
   NInput,
+  NPagination,
   NTag,
   useMessage,
   type DataTableColumns
@@ -92,6 +93,16 @@ const filtered = computed(() =>
     return true
   })
 )
+
+// 原版底部分页（20/页）
+const page = ref(1)
+const pageSize = ref(20)
+const paged = computed(() =>
+  filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value)
+)
+watch([keyword, typeFilter, onlyMissing, rows], () => {
+  page.value = 1
+})
 
 function formatBytes(bytes: number): string {
   if (!bytes) return '0 B'
@@ -339,7 +350,7 @@ function onSelectionChange(keys: (string | number)[]): void {
             <NDataTable
               v-if="view === 'table'"
               :columns="columns"
-              :data="filtered"
+              :data="paged"
               :row-key="(row: PresetRow) => row.id"
               :checked-row-keys="selectedIds"
               size="small"
@@ -349,7 +360,7 @@ function onSelectionChange(keys: (string | number)[]): void {
             <!-- 预设卡片网格：6 列 / 5 列 / 4 列三级断点 -->
             <div v-else class="preset__grid">
               <article
-                v-for="item in filtered"
+                v-for="item in paged"
                 :key="item.id"
                 class="preset__card"
                 tabindex="0"
@@ -419,6 +430,16 @@ function onSelectionChange(keys: (string | number)[]): void {
                 : t('pages.preset.noSelection')
             }}
           </span>
+          <NPagination
+            v-if="filtered.length > 0"
+            v-model:page="page"
+            v-model:page-size="pageSize"
+            :item-count="filtered.length"
+            :page-sizes="[20, 50, 100]"
+            show-size-picker
+            size="small"
+            class="preset__pager"
+          />
           <div class="preset__footer-actions">
             <NButton size="small" :disabled="selectedIds.length === 0">
               {{ t('pages.preset.export') }}

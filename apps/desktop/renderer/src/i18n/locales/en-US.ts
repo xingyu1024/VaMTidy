@@ -323,6 +323,11 @@ export default {
     sweep: {
       title: 'Cleanup',
       subtitle: 'Recursively find duplicate and outdated packages, then delete safely',
+      tabDuplicate: 'Duplicates',
+      tabUnused: 'Unneeded',
+      tabOld: 'Old versions',
+      tabMorph: 'Morphs',
+      tabNotReady: 'This cleanup mode is not implemented yet; only duplicates are supported.',
       duplicates: 'Duplicates',
       orphans: 'Orphans',
       unreferenced: 'Unreferenced',
