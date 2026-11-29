@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   dependencyPackageBaseName,
   findMissingDependencies,
-  presetTypeFromPath,
+  presetCategoryFromPath,
   varPackageBaseName
 } from '../../renderer/src/utils/preset-dependencies'
 
@@ -29,8 +29,23 @@ describe('预设依赖辅助函数', () => {
     ).toEqual(['Creator.Missing.latest'])
   })
 
-  it('按路径识别人物外观与通用预设', () => {
-    expect(presetTypeFromPath('C:\\VaM\\Saves\\Presets\\Looks\\Alice.vap')).toBe('looks')
-    expect(presetTypeFromPath('C:\\VaM\\Saves\\Scenes\\Scene.json')).toBe('general')
+  it('按目录识别人物外观、服装、场景等预设分类', () => {
+    expect(presetCategoryFromPath('C:\\VaM\\Custom\\Atom\\Person\\Appearance\\Alice.vap')).toBe(
+      'appearance'
+    )
+    expect(presetCategoryFromPath('C:\\VaM\\Saves\\Presets\\appearance\\Look.vap')).toBe(
+      'appearance'
+    )
+    expect(presetCategoryFromPath('C:\\VaM\\Custom\\Atom\\Person\\Clothing\\Dress.vap')).toBe(
+      'clothing'
+    )
+    expect(presetCategoryFromPath('C:\\VaM\\Custom\\Atom\\Person\\Plugins\\Eyes.vap')).toBe(
+      'plugin'
+    )
+    expect(presetCategoryFromPath('C:\\VaM\\Saves\\scene\\Scene.json')).toBe('scene')
+    expect(presetCategoryFromPath('C:\\VaM\\Saves\\Scenes\\Legacy.json')).toBe('scene')
+    // 都不匹配时按扩展名兜底
+    expect(presetCategoryFromPath('C:\\VaM\\Elsewhere\\X.json')).toBe('scene')
+    expect(presetCategoryFromPath('C:\\VaM\\Elsewhere\\X.vap')).toBe('general')
   })
 })

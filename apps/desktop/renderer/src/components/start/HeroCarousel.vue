@@ -2,9 +2,22 @@
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { NButton, useMessage } from 'naive-ui'
+import { useMessage } from 'naive-ui'
 import type { CarouselItem } from '@vamtidy/contracts'
 import { api } from '../../api'
+
+/**
+ * 开始页轮播（原版 carousel）。
+ *
+ * 结构按 1.2.2 实测重做：
+ * - 容器圆角 4px、黑底、高 320px（1200 宽下 740×320）；
+ * - 底部渐变遮罩 `linear-gradient(0deg, rgba(0,0,0,.75), transparent)`；
+ *   文案块 `bottom: 32px; left: 16px`，标题 40px、描述 16px / opacity .5；
+ * - 右下角 28×28 圆形箭头（白色 20% 底）+ 左下角 8px 圆点；
+ * - hover 时图片 scale(1.01)。
+ *
+ * 图片使用本仓自绘几何视觉（不复制原版美术，见 D-20）。
+ */
 
 const { t } = useI18n()
 const router = useRouter()
@@ -93,57 +106,56 @@ void load().catch((error) => message.error(error instanceof Error ? error.messag
       :aria-hidden="active !== index"
     >
       <div class="hero-slide__art" aria-hidden="true">
-        <div class="hero-orbit hero-orbit--one"></div>
-        <div class="hero-orbit hero-orbit--two"></div>
-        <div class="hero-cube"><span></span><span></span><span></span></div>
+        <span class="hero-orbit hero-orbit--one"></span>
+        <span class="hero-orbit hero-orbit--two"></span>
+        <span class="hero-cube"></span>
       </div>
+      <div class="hero-slide__mask" aria-hidden="true"></div>
       <div class="hero-slide__copy">
-        <h2>{{ t(item.titleKey) }}</h2>
-        <p>{{ t(item.descriptionKey) }}</p>
-        <NButton size="small" secondary :tabindex="active === index ? 0 : -1" @click="router.push(item.route)">
+        <h2 class="hero-slide__title">{{ t(item.titleKey) }}</h2>
+        <p class="hero-slide__desc">{{ t(item.descriptionKey) }}</p>
+        <button type="button" class="hero-slide__cta" :tabindex="active === index ? 0 : -1" @click="router.push(item.route)">
           {{ t(item.actionLabelKey) }}
-        </NButton>
+        </button>
       </div>
     </article>
 
-    <div class="hero-controls">
-      <button type="button" :aria-label="t('pages.start.carousel.previous')" @click="previous">‹</button>
-      <div class="hero-dots">
-        <button
-          v-for="(item, index) in items"
-          :key="item.id"
-          type="button"
-          :class="{ 'hero-dot--active': active === index }"
-          :aria-label="t('pages.start.carousel.goTo', { number: index + 1 })"
-          :aria-current="active === index ? 'true' : undefined"
-          @click="goTo(index)"
-        ></button>
-      </div>
-      <button type="button" :aria-label="t('pages.start.carousel.next')" @click="next">›</button>
+    <div class="hero-dots">
+      <button
+        v-for="(item, index) in items"
+        :key="item.id"
+        type="button"
+        :class="{ 'hero-dot--active': active === index }"
+        :aria-label="t('pages.start.carousel.goTo', { number: index + 1 })"
+        :aria-current="active === index ? 'true' : undefined"
+        @click="goTo(index)"
+      ></button>
+    </div>
+
+    <div class="hero-arrows">
+      <button type="button" class="hero-arrow" :aria-label="t('pages.start.carousel.previous')" @click="previous">‹</button>
+      <button type="button" class="hero-arrow" :aria-label="t('pages.start.carousel.next')" @click="next">›</button>
     </div>
   </section>
 </template>
 
 <style scoped>
+/* 原版 n-carousel：圆角 4px、黑底、右下圆点、右下箭头组 */
 .start__hero {
   position: relative;
-  min-height: 280px;
+  flex: 1 1 auto;
+  min-height: 200px;
   overflow: hidden;
-  background: var(--vt-bg-card);
-  border: 1px solid var(--vt-divider);
-  border-radius: var(--vt-radius-lg);
+  background: #000;
+  border-radius: var(--vt-radius-sm);
 }
 
 .hero-slide {
   position: absolute;
   inset: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(220px, 0.9fr);
-  align-items: center;
-  padding: 32px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.35s ease;
+  transition: opacity 0.5s ease;
 }
 
 .hero-slide--active {
@@ -152,154 +164,184 @@ void load().catch((error) => message.error(error instanceof Error ? error.messag
   pointer-events: auto;
 }
 
+/* 自制主色渐变视觉（不复制原版美术资源） */
 .hero-slide--rose {
-  background: linear-gradient(125deg, color-mix(in srgb, var(--vt-primary) 18%, var(--vt-bg-card)), var(--vt-bg-card) 72%);
+  background:
+    radial-gradient(120% 90% at 78% 18%, color-mix(in srgb, var(--vt-primary) 52%, transparent) 0%, transparent 62%),
+    linear-gradient(135deg, #1a1120 0%, #0d0d12 72%);
 }
 
 .hero-slide--violet,
 .hero-slide--teal {
-  background: linear-gradient(125deg, color-mix(in srgb, #8b7cf6 19%, var(--vt-bg-card)), var(--vt-bg-card) 72%);
+  background:
+    radial-gradient(120% 90% at 76% 22%, rgb(139 124 246 / 48%) 0%, transparent 60%),
+    linear-gradient(135deg, #121122 0%, #0d0d12 72%);
 }
 
-.hero-slide__copy {
-  position: relative;
-  z-index: 2;
-  max-width: 430px;
-}
-
-.hero-slide__copy h2 {
-  margin: 0 0 var(--vt-space-3);
-  font-size: 30px;
-  line-height: 1.25;
-  color: var(--vt-text-primary);
-}
-
-.hero-slide__copy p {
-  margin: 0 0 var(--vt-space-5);
-  font-size: var(--vt-font-size-md);
-  line-height: 1.8;
-  color: var(--vt-text-secondary);
+/* 原版 carouseItemMask：底部 75% → 透明的黑渐变 */
+.hero-slide__mask {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(0deg, rgb(0 0 0 / 75%), rgb(0 0 0 / 0%));
 }
 
 .hero-slide__art {
-  position: relative;
-  width: 230px;
-  height: 210px;
-  justify-self: center;
+  position: absolute;
+  top: 50%;
+  right: 8%;
+  width: 220px;
+  height: 200px;
+  transform: translateY(-50%);
+  transition: transform 0.3s ease;
+}
+
+.start__hero:hover .hero-slide__art {
+  transform: translateY(-50%) scale(1.01);
 }
 
 .hero-orbit {
   position: absolute;
-  border: 1px solid color-mix(in srgb, var(--vt-primary) 40%, transparent);
+  border: 1px solid color-mix(in srgb, var(--vt-primary) 42%, transparent);
   border-radius: 50%;
 }
 
 .hero-orbit--one {
-  inset: 10px 0;
-  transform: rotate(-24deg);
+  inset: 6px 0;
+  transform: rotate(-22deg);
 }
 
 .hero-orbit--two {
-  inset: 36px 22px;
-  transform: rotate(34deg);
+  inset: 34px 24px;
+  transform: rotate(32deg);
 }
 
 .hero-cube {
   position: absolute;
-  top: 62px;
-  left: 78px;
+  top: 58px;
+  left: 72px;
   width: 76px;
   height: 76px;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--vt-primary) 72%, white), var(--vt-primary));
-  border-radius: 18px;
-  box-shadow: 0 20px 55px color-mix(in srgb, var(--vt-primary) 32%, transparent);
+  background: linear-gradient(145deg, color-mix(in srgb, var(--vt-primary) 68%, white), var(--vt-primary));
+  border-radius: 16px;
+  box-shadow: 0 22px 60px color-mix(in srgb, var(--vt-primary) 34%, transparent);
   transform: rotate(-12deg);
 }
 
-.hero-cube span {
+/* 原版 carouseItemTextArea：bottom 32px、left 16px、padding 8px、右侧留 100px */
+.hero-slide__copy {
   position: absolute;
-  width: 8px;
-  height: 8px;
-  background: rgb(255 255 255 / 75%);
-  border-radius: 50%;
+  bottom: 32px;
+  left: 16px;
+  z-index: 2;
+  max-width: min(660px, calc(100% - 132px));
+  padding: 8px 100px 8px 8px;
+  color: #fff;
 }
 
-.hero-cube span:nth-child(1) { top: 20px; left: 20px; }
-.hero-cube span:nth-child(2) { top: 44px; left: 35px; }
-.hero-cube span:nth-child(3) { top: 25px; right: 18px; }
+.hero-slide__title {
+  margin: 0;
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.6;
+  color: #fff;
+}
 
-.hero-controls {
+.hero-slide__desc {
+  margin: 0 0 0 4px;
+  font-size: 16px;
+  line-height: 1.6;
+  color: #fff;
+  opacity: 0.5;
+}
+
+.hero-slide__cta {
+  margin: 8px 0 0 4px;
+  padding: 4px 12px;
+  font: inherit;
+  font-size: 13px;
+  color: #fff;
+  cursor: pointer;
+  background: rgb(255 255 255 / 12%);
+  border: 1px solid rgb(255 255 255 / 28%);
+  border-radius: var(--vt-radius-sm);
+  transition: background-color 0.2s ease;
+}
+
+.hero-slide__cta:hover {
+  background: rgb(255 255 255 / 22%);
+}
+
+/* 原版 n-carousel__dots：左下、8px 圆点、当前白色、其余 30% 白 */
+.hero-dots {
   position: absolute;
-  right: 20px;
   bottom: 16px;
+  left: 16px;
   z-index: 3;
   display: flex;
-  gap: 10px;
-  align-items: center;
-}
-
-.hero-controls > button {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0 0 3px;
-  font-size: 25px;
-  line-height: 1;
-  color: var(--vt-text-primary);
-  cursor: pointer;
-  background: color-mix(in srgb, var(--vt-bg-base) 75%, transparent);
-  border: 1px solid var(--vt-divider);
-  border-radius: 50%;
-}
-
-.hero-dots {
-  display: flex;
-  gap: 7px;
+  gap: 8px;
 }
 
 .hero-dots button {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   padding: 0;
   cursor: pointer;
-  background: var(--vt-text-tertiary);
+  background: rgb(255 255 255 / 30%);
   border: 0;
   border-radius: 50%;
 }
 
 .hero-dots .hero-dot--active {
-  width: 20px;
-  background: var(--vt-primary);
+  background: #fff;
+}
+
+/* 原版 n-carousel__arrow：28×28、圆角 8px、白色 20% 底 */
+.hero-arrows {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  z-index: 3;
+  display: flex;
+  gap: 12px;
+}
+
+.hero-arrow {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0 0 3px;
+  font-size: 18px;
+  color: #eee;
+  cursor: pointer;
+  background: rgb(255 255 255 / 20%);
+  border: 0;
   border-radius: 8px;
 }
 
-@media (max-width: 760px) {
-  .hero-slide {
-    grid-template-columns: 1fr;
-    padding: 24px;
-  }
-  .hero-slide__art { display: none; }
-  .hero-slide__copy h2 { font-size: 24px; }
+.hero-arrow:hover {
+  background: rgb(255 255 255 / 32%);
 }
 
-@media (max-height: 760px) {
-  .hero-slide { padding: 18px 24px; }
-  .hero-slide__copy h2 { margin-bottom: 8px; font-size: 24px; }
-  .hero-slide__copy p {
-    display: -webkit-box;
-    margin-bottom: 12px;
-    overflow: hidden;
-    font-size: var(--vt-font-size-sm);
-    line-height: 1.55;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+@media (max-height: 700px) {
+  .hero-slide__title {
+    font-size: 30px;
   }
-  .hero-slide__art { transform: scale(0.78); }
-  .hero-controls { right: 14px; bottom: 10px; }
-}
 
-@media (prefers-reduced-motion: reduce) {
-  .hero-slide { transition: none; }
+  .hero-slide__copy {
+    bottom: 24px;
+  }
+
+  .hero-slide__art {
+    width: 180px;
+    height: 160px;
+  }
+
+  .hero-cube {
+    top: 44px;
+    left: 56px;
+    width: 62px;
+    height: 62px;
+  }
 }
 </style>

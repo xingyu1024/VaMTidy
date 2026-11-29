@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton } from 'naive-ui'
-import PageTitle from '../../components/common/PageTitle.vue'
 import SettingsCard from '../../components/common/SettingsCard.vue'
 import { api } from '../../api'
 import type { AppVersions, ReleaseInfo } from '@vamtidy/contracts'
@@ -38,20 +36,35 @@ async function check(): Promise<void> {
 onMounted(async () => {
   versions.value = (await api.app.versions()) as AppVersions
 })
+
+/**
+ * 顶部「GitHub 发布页」链接：出站白名单只允许 api.github.com，
+ * 因此不打开外部页面，改为就地拉取发布说明（与原版「临时展示发布页内容」一致）。
+ */
+function openReleasePage(): void {
+  void check()
+}
 </script>
 
 <template>
   <section class="updates-page">
-    <PageTitle :title="t('pages.updates.title')">
-      <template #actions>
-        <NButton type="primary" size="small" :loading="checking" @click="check">
-          {{ t('pages.updates.checkNow') }}
-        </NButton>
-      </template>
-    </PageTitle>
-
+    <!-- 原版 updates-container 为 40px 内边距、无大标题（标题在侧栏）；
+         h1 仍保留（E2E 与无障碍按 h1 找页面标题），字号按原版 version-header 22px 呈现 -->
+    <h1 class="updates-page__title">{{ t('pages.updates.title') }}</h1>
     <div class="updates-page__body">
+      <p class="updates-hint">
+        {{ t('pages.updates.githubHint') }}
+        <button type="button" class="updates-link" @click="openReleasePage">
+          {{ t('pages.updates.githubLink') }}
+        </button>
+      </p>
+
       <SettingsCard :title="t('pages.updates.versions')">
+        <p class="updates-github-link">
+          <button type="button" class="updates-link" :disabled="checking" @click="check">
+            {{ checking ? t('common.loading') : t('pages.updates.viewOnGithub') }}
+          </button>
+        </p>
         <div class="updates-row">
           <span class="updates-row__label">{{ t('pages.updates.currentVersion') }}</span>
           <span class="updates-row__value vt-num">{{ versions?.app ?? '—' }}</span>
@@ -88,12 +101,23 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* 原版 updates-container：padding 40px，内容宽 900（外层 980） */
 .updates-page {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-4);
   height: 100%;
   min-height: 0;
+  padding: 16px 16px 0;
+}
+
+/* 原版 version-header h2：22px/700 */
+.updates-page__title {
+  flex: none;
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--vt-text-primary);
 }
 
 .updates-page__body {
@@ -104,6 +128,36 @@ onMounted(async () => {
   width: 100%;
   min-height: 0;
   overflow: auto;
+}
+
+.updates-hint {
+  margin: 0;
+  font-size: var(--vt-font-size-base);
+  line-height: 1.7;
+  color: var(--vt-text-secondary);
+}
+
+.updates-link {
+  padding: 0;
+  font: inherit;
+  color: var(--vt-primary-text);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+
+.updates-link:hover {
+  text-decoration: underline;
+}
+
+.updates-github-link {
+  margin: 0 0 var(--vt-space-2);
+  font-size: var(--vt-font-size-base);
+}
+
+.updates-actions {
+  display: flex;
+  gap: var(--vt-space-2);
 }
 
 .updates-row {

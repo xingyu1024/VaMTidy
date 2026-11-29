@@ -65,15 +65,15 @@ withDefaults(
   gap: var(--vt-space-4);
   align-items: center;
   justify-content: space-between;
+  /* 原版 n-card-header：12px 16px、无分隔线 */
   padding: var(--vt-space-3) var(--vt-space-4);
-  border-bottom: 1px solid var(--vt-divider);
 }
 
 .panel__title {
   margin: 0;
-  font-size: var(--vt-font-size-md);
-  font-weight: 600;
-  color: var(--vt-text-secondary);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--vt-text-primary);
 }
 
 .panel__actions {

@@ -83,6 +83,10 @@ defineProps<{ name: string; size?: number }>()
       <circle cx="12" cy="7" r="1.1" fill="currentColor" stroke="none" />
       <circle cx="7.5" cy="13" r="1.1" fill="currentColor" stroke="none" />
     </template>
+    <template v-else-if="name === 'search'">
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="m16 16 4.5 4.5" />
+    </template>
     <template v-else-if="name === 'info'">
       <circle cx="12" cy="12" r="8.5" />
       <path d="M12 11v6M12 7.8v.1" />

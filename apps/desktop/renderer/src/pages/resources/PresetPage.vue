@@ -9,6 +9,7 @@ import {
   NIcon,
   NInput,
   NPagination,
+  NSelect,
   NTag,
   useMessage,
   type DataTableColumns
@@ -21,26 +22,28 @@ import AppIcon from '../../components/common/AppIcon.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import {
+  EXTRA_PRESET_DIRS,
+  PRESET_CATEGORIES,
+  PRESET_SCAN_DIRS,
   findMissingDependencies,
-  presetTypeFromPath
+  presetCategoryFromPath,
+  type PresetCategory
 } from '../../utils/preset-dependencies'
 import type { DepParseResult, DependencyScanMode, DependencySession } from '@vamtidy/contracts'
 
 /**
- * 游戏预设工作台（原版 preset）。
+ * 我的游戏预设（原版 preset）。
  *
- * 视觉按 1.2.2 实测重做：
- * - 左栏 200px 类型侧栏（type-item 38px、圆角 4px、活动主色 + 13% 背景）；
- * - 搜索框为胶囊（圆角 16px、宽 280px）；
- * - 主体为预设卡片网格 `repeat(6, minmax(120px,1fr))`、gap `20px 16px`，
- *   ≤1500px 降 5 列、≤1200px 降 4 列；缩略图方形、类型标签右上（backdrop blur）、
- *   元信息 padding 9px；
- * - 保留表格视图（对齐原版 preset-table-view）。
+ * 版面按 1.2.2 实测 DOM 重排（2026-11-29）：
+ * - 标题行：左 32px 主色下划标题，右侧为库根下拉 +「管理」+ 灰色路径
+ *   （与开始页同一套 `header-section`）；
+ * - 操作条卡片 106px：第一行搜索胶囊 + 按目录筛选 + 仅看缺失依赖；
+ *   第二行「全选 / 反选 / 导出 / 删除」按钮组；
+ * - 主体左右分栏：左 200px 预设类型侧栏（全部 + 9 类，各带计数），
+ *   右列「信息卡片 / 创建时间 / 已选择 N」工具行 + 卡片网格 + 60/页分页。
  *
- * 原版这一页整体是会员功能，本仓本地全量开放（D-03），因此**不出现任何
- * 赞助入口、锁标或报价**。
- *
- * 数据层扫描 Saves/Presets 与 Saves/Scenes，并通过既有胶囊通道解析依赖。
+ * 类型划分按原版 `presetScanList` 的扫描目录（见 utils/preset-dependencies）。
+ * 原版整页为会员功能，本仓本地全量开放（D-03），不出现赞助入口。
  */
 
 const { t } = useI18n()
@@ -51,56 +54,71 @@ const appStore = useAppStore()
 interface PresetRow {
   id: string
   name: string
-  type: 'looks' | 'general'
-  packageFile: string | null
+  category: PresetCategory
   mtime: number
   size: number
   missingDeps: number
   depMode?: DependencyScanMode
   depError?: string
-  thumbnailPath?: string
 }
 
 const rows = ref<PresetRow[]>([])
 const selectedIds = ref<string[]>([])
 const keyword = ref('')
-const typeFilter = ref<'all' | 'looks' | 'general'>('all')
+const dirFilter = ref<'all' | PresetCategory>('all')
 const onlyMissing = ref(false)
 const scanning = ref(false)
 const scanned = ref(false)
 const view = ref<'card' | 'table'>('card')
+const sortDesc = ref(true)
 
-/** 左栏分类：全部 / 人物外观 / 通用预设，数量按当前数据计算。 */
+const CATEGORY_LABEL_KEY: Record<PresetCategory, string> = {
+  appearance: 'catAppearance',
+  clothing: 'catClothing',
+  hair: 'catHair',
+  pose: 'catPose',
+  morphs: 'catMorphs',
+  skin: 'catSkin',
+  general: 'catGeneral',
+  plugin: 'catPlugins',
+  scenePlugin: 'catScenePlugins',
+  scene: 'catScene'
+}
+
+function categoryLabel(category: PresetCategory): string {
+  return t(`pages.preset.${CATEGORY_LABEL_KEY[category]}`)
+}
+
+/** 左栏：全部 + 9 类（原版 11 项：多出「全部」与「场景插件」之外的场景分类）。 */
 const categories = computed(() => [
   { key: 'all' as const, label: t('pages.preset.typeAll'), count: rows.value.length },
-  {
-    key: 'looks' as const,
-    label: t('pages.preset.typeLooks'),
-    count: rows.value.filter((r) => r.type === 'looks').length
-  },
-  {
-    key: 'general' as const,
-    label: t('pages.preset.typeGeneral'),
-    count: rows.value.filter((r) => r.type === 'general').length
-  }
+  ...PRESET_CATEGORIES.map((category) => ({
+    key: category,
+    label: categoryLabel(category),
+    count: rows.value.filter((row) => row.category === category).length
+  }))
 ])
 
-const filtered = computed(() =>
-  rows.value.filter((row) => {
-    if (typeFilter.value !== 'all' && row.type !== typeFilter.value) return false
+const filtered = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  const list = rows.value.filter((row) => {
+    if (dirFilter.value !== 'all' && row.category !== dirFilter.value) return false
     if (onlyMissing.value && row.missingDeps === 0) return false
-    if (keyword.value && !row.name.toLowerCase().includes(keyword.value.toLowerCase())) return false
+    if (q && !row.name.toLowerCase().includes(q)) return false
     return true
   })
-)
+  return sortDesc.value
+    ? [...list].sort((a, b) => b.mtime - a.mtime)
+    : [...list].sort((a, b) => a.mtime - b.mtime)
+})
 
-// 原版底部分页（20/页）
+// 原版底部分页：60/页（另有 20/50/100 可选）
 const page = ref(1)
-const pageSize = ref(20)
+const pageSize = ref(60)
 const paged = computed(() =>
   filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value)
 )
-watch([keyword, typeFilter, onlyMissing, rows], () => {
+watch([keyword, dirFilter, onlyMissing, rows, sortDesc], () => {
   page.value = 1
 })
 
@@ -111,13 +129,25 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`
 }
 
-function typeLabel(type: PresetRow['type']): string {
-  return type === 'looks' ? t('pages.preset.typeLooks') : t('pages.preset.typeGeneral')
+/** 原版信息卡片里的日期：同年只写月日，跨年写全年月日。 */
+function formatDate(ms: number): string {
+  const date = new Date(ms)
+  const now = new Date()
+  const month = date.getMonth() + 1
+  const day = date.getDate()
+  if (date.getFullYear() === now.getFullYear()) return `${month}月${day}日`
+  return `${date.getFullYear()}年${month}月${day}日`
 }
 
 const columns = computed<DataTableColumns<PresetRow>>(() => [
   { type: 'selection' },
   { title: t('pages.preset.colName'), key: 'name', ellipsis: { tooltip: true } },
+  {
+    title: t('pages.preset.typeLabel'),
+    key: 'category',
+    width: 120,
+    render: (row) => categoryLabel(row.category)
+  },
   {
     title: t('pages.preset.colDeps'),
     key: 'missingDeps',
@@ -185,6 +215,20 @@ async function filesUnder(dir: string, extensions: string[]): Promise<string[]> 
   return (await api.fs.getAllFiles(dir, extensions)) as string[]
 }
 
+/** 按原版 presetScanList 的目录逐个收集（缺目录时静默跳过）。 */
+async function collectPresetFiles(root: string): Promise<string[]> {
+  const dirs = [
+    ...PRESET_CATEGORIES.flatMap((category) => PRESET_SCAN_DIRS[category]),
+    ...EXTRA_PRESET_DIRS
+  ]
+  const groups = await Promise.all(
+    dirs.map((relative) =>
+      filesUnder(`${root}/${relative.replace(/\//g, '\\')}`, ['.vap', '.json'])
+    )
+  )
+  return [...new Set(groups.flat())]
+}
+
 async function rescan(): Promise<void> {
   const root = appStore.activeGameRoot
   if (!root) {
@@ -197,11 +241,8 @@ async function rescan(): Promise<void> {
   let session: DependencySession | null = null
   try {
     const [presetFiles, installedVarFiles] = await Promise.all([
-      Promise.all([
-        filesUnder(`${root}/Saves/Presets`, ['.vap']),
-        filesUnder(`${root}/Saves/Scenes`, ['.json'])
-      ]).then((groups) => groups.flat()),
-      filesUnder(`${root}/AddonPackages`, ['.var'])
+      collectPresetFiles(root),
+      filesUnder(`${root}\\AddonPackages`, ['.var'])
     ])
     const details = await mapConcurrent(presetFiles, 3, async (file) => ({
       file,
@@ -226,24 +267,21 @@ async function rescan(): Promise<void> {
     })
 
     if (appStore.activeGameRoot !== root) return
-    rows.value = details
-      .map(({ file, size, mtime }) => {
-        const result = parsed.get(file)
-        return {
-          id: file,
-          name: file.replace(/\\/g, '/').split('/').pop()?.replace(/\.(vap|json)$/i, '') ?? file,
-          type: presetTypeFromPath(file),
-          packageFile: null,
-          mtime,
-          size,
-          missingDeps: result
-            ? findMissingDependencies(result.dependencies, installedVarFiles).length
-            : 0,
-          depMode: result?.mode,
-          depError: errors.get(file)
-        }
-      })
-      .sort((a, b) => b.mtime - a.mtime)
+    rows.value = details.map(({ file, size, mtime }) => {
+      const result = parsed.get(file)
+      return {
+        id: file,
+        name: file.replace(/\\/g, '/').split('/').pop()?.replace(/\.(vap|json)$/i, '') ?? file,
+        category: presetCategoryFromPath(file),
+        mtime,
+        size,
+        missingDeps: result
+          ? findMissingDependencies(result.dependencies, installedVarFiles).length
+          : 0,
+        depMode: result?.mode,
+        depError: errors.get(file)
+      }
+    })
     scanned.value = true
     if (errors.size > 0) {
       message.warning(t('pages.preset.scanPartial', { n: errors.size }))
@@ -273,77 +311,168 @@ watch(
 function onSelectionChange(keys: (string | number)[]): void {
   selectedIds.value = keys.map(String)
 }
+
+function toggleAll(): void {
+  selectedIds.value =
+    selectedIds.value.length === paged.value.length ? [] : paged.value.map((row) => row.id)
+}
+
+function invertSelection(): void {
+  const current = new Set(selectedIds.value)
+  selectedIds.value = paged.value.filter((row) => !current.has(row.id)).map((row) => row.id)
+}
+
+function rootName(path: string): string {
+  const parts = path.replace(/\\/g, '/').split('/').filter(Boolean)
+  return parts[parts.length - 1] ?? path
+}
+
+const rootOptions = computed(() =>
+  appStore.gameRoots.map((path) => ({ label: rootName(path), value: path }))
+)
+
+async function openRoot(): Promise<void> {
+  if (!appStore.activeGameRoot) return
+  await api.path.openFolder(appStore.activeGameRoot)
+}
 </script>
 
 <template>
   <div class="preset">
-    <PageTitle :title="t('pages.preset.title')" />
-
-    <div class="preset__workbench">
-      <!-- 类型侧栏：原版 mock-sidebar 200px / type-item 38px -->
-      <Panel class="preset__sidebar">
-        <div class="preset__sidebar-inner">
-        <h3 class="preset__sidebar-title">{{ t('pages.preset.myPresets') }}</h3>
-        <div class="preset__type-list">
-          <button
-            v-for="cat in categories"
-            :key="cat.key"
-            type="button"
-            class="preset__type-item"
-            :class="{ 'preset__type-item--active': typeFilter === cat.key }"
-            @click="typeFilter = cat.key"
-          >
-            <span class="preset__type-label">{{ cat.label }}</span>
-            <span class="preset__type-count vt-num">{{ cat.count }}</span>
-          </button>
-        </div>
-
-        <h3 class="preset__sidebar-title preset__sidebar-title--spaced">
-          {{ t('pages.preset.gameDir') }}
-        </h3>
-        <p class="preset__game-path">{{ appStore.activeGameRoot || '—' }}</p>
-
-        <NButton
-          class="preset__rescan"
-          size="small"
-          secondary
-          :loading="scanning"
-          :disabled="!appStore.activeGameRoot"
-          @click="rescan"
-        >
-          {{ t('pages.preset.rescan') }}
+    <!-- 标题行：标题 + 库根下拉 + 管理 + 路径（原版 header-section） -->
+    <header class="preset__top">
+      <PageTitle :title="t('pages.preset.title')" />
+      <div class="preset__rootbar">
+        <NSelect
+          v-model:value="appStore.activeGameRoot"
+          class="preset__root-select"
+          :options="rootOptions"
+          :placeholder="t('pages.start.noRoot')"
+          :disabled="rootOptions.length === 0"
+          @update:value="(value: string) => appStore.setActiveRoot(value)"
+        />
+        <NButton size="small" @click="router.push('/resources/libraryDir')">
+          {{ t('pages.start.manage') }}
         </NButton>
-        </div>
-      </Panel>
+        <span class="preset__root-path" @click="openRoot">
+          {{ appStore.activeGameRoot || t('pages.start.noRoot') }}
+        </span>
+      </div>
+    </header>
 
-      <!-- 主区 -->
-      <section class="preset__main">
-        <Panel class="preset__toolbar-panel">
-        <div class="preset__toolbar">
+    <!-- 操作条卡片：搜索 / 按目录筛选 / 仅看缺失 ······ 全选 反选 导出 删除 -->
+    <Panel class="preset__actions">
+      <div class="preset__actions-inner preset__toolbar">
+        <div class="preset__actions-row">
           <NInput
             v-model:value="keyword"
             :placeholder="t('pages.preset.searchPlaceholder')"
             :input-props="{ 'aria-label': t('pages.preset.searchPlaceholder') }"
             clearable
             class="preset__search"
+          >
+            <template #prefix>
+              <NIcon :size="16"><AppIcon name="search" /></NIcon>
+            </template>
+          </NInput>
+          <NSelect
+            v-model:value="dirFilter"
+            class="preset__dir-filter"
+            :options="[
+              { label: t('pages.preset.filterAllDirs'), value: 'all' },
+              ...PRESET_CATEGORIES.map((category) => ({
+                label: categoryLabel(category),
+                value: category
+              }))
+            ]"
           />
-          <NCheckbox v-model:checked="onlyMissing">{{ t('pages.preset.onlyMissing') }}</NCheckbox>
+          <NCheckbox v-model:checked="onlyMissing" class="preset__only-missing">
+            {{ t('pages.preset.onlyMissing') }}
+          </NCheckbox>
+        </div>
+
+        <div class="preset__actions-row">
+          <NCheckbox
+            class="preset__select-all"
+            :checked="paged.length > 0 && selectedIds.length === paged.length"
+            :disabled="paged.length === 0"
+            @update:checked="toggleAll"
+          >
+            {{ t('pages.preset.selectAll') }}
+          </NCheckbox>
+          <NButton size="small" :disabled="paged.length === 0" @click="invertSelection">
+            {{ t('pages.preset.invertSelection') }}
+          </NButton>
+          <NButton size="small" :disabled="selectedIds.length === 0">
+            {{ t('pages.preset.export') }}
+          </NButton>
+          <NButton size="small" type="error" secondary :disabled="selectedIds.length === 0">
+            {{ t('pages.preset.deletePreset') }}
+          </NButton>
           <div class="preset__spacer" />
-          <span class="preset__sort">{{ t('pages.preset.sortCreated') }} ↓</span>
           <NButton
             size="small"
-            secondary
             :aria-pressed="view === 'table'"
             @click="view = view === 'card' ? 'table' : 'card'"
           >
             {{ t('pages.clothing.tableView') }}
           </NButton>
+          <NButton
+            class="preset__rescan"
+            size="small"
+            :loading="scanning"
+            :disabled="!appStore.activeGameRoot"
+            @click="rescan"
+          >
+            {{ t('pages.preset.scan') }}
+          </NButton>
+        </div>
+      </div>
+    </Panel>
+
+    <div class="preset__workbench">
+      <!-- 类型侧栏：原版 200px、type-item 38px -->
+      <Panel class="preset__sidebar">
+        <div class="preset__sidebar-inner">
+          <div class="preset__sidebar-head">
+            <span class="preset__sidebar-title">{{ t('pages.preset.typeLabel') }}</span>
+            <NButton size="tiny" quaternary @click="dirFilter = 'all'">
+              {{ t('pages.preset.typeAll') }}
+            </NButton>
+          </div>
+          <div class="preset__type-list">
+            <button
+              v-for="cat in categories"
+              :key="cat.key"
+              type="button"
+              class="preset__type-item"
+              :class="{ 'preset__type-item--active': dirFilter === cat.key }"
+              @click="dirFilter = cat.key"
+            >
+              <span class="preset__type-label">{{ cat.label }}</span>
+              <span class="preset__type-count vt-num">{{ cat.count }}</span>
+            </button>
+          </div>
+        </div>
+      </Panel>
+
+      <!-- 主区 -->
+      <section class="preset__main">
+        <div class="preset__meta-row">
+          <span class="preset__meta">{{ t('pages.preset.infoCard') }}</span>
+          <span class="preset__meta-sep">·</span>
+          <button type="button" class="preset__sort" @click="sortDesc = !sortDesc">
+            {{ t('pages.preset.sortCreated') }} {{ sortDesc ? '↓' : '↑' }}
+          </button>
+          <span class="preset__meta-sep">·</span>
+          <span class="preset__meta">
+            {{ t('pages.preset.selectedCount', { n: selectedIds.length }) }}
+          </span>
+          <span class="preset__meta-sep">·</span>
+          <span class="preset__meta vt-num">{{ t('pages.preset.totalCount', { n: filtered.length }) }}</span>
         </div>
 
-        </Panel>
-
         <Panel class="preset__body" padded>
-          <!-- 首次扫描中：骨架卡片网格 -->
           <Skeleton v-if="scanning && rows.length === 0" variant="grid" :count="12" />
 
           <template v-else-if="filtered.length > 0">
@@ -357,7 +486,7 @@ function onSelectionChange(keys: (string | number)[]): void {
               :bordered="false"
               @update:checked-row-keys="onSelectionChange"
             />
-            <!-- 预设卡片网格：6 列 / 5 列 / 4 列三级断点 -->
+            <!-- 预设卡片网格：6 / 5 / 4 三级断点 -->
             <div v-else class="preset__grid">
               <article
                 v-for="item in paged"
@@ -366,30 +495,26 @@ function onSelectionChange(keys: (string | number)[]): void {
                 tabindex="0"
               >
                 <div class="preset__thumb">
-                  <img
-                    v-if="item.thumbnailPath"
-                    :src="item.thumbnailPath"
-                    :alt="item.name"
-                    loading="lazy"
-                  />
-                  <span v-else class="preset__thumb-empty">
+                  <span class="preset__thumb-empty">
                     <NIcon size="22"><AppIcon name="preset" /></NIcon>
                   </span>
-                  <span class="preset__thumb-type">{{ typeLabel(item.type) }}</span>
+                  <span class="preset__thumb-type">{{ categoryLabel(item.category) }}</span>
                 </div>
                 <div class="preset__card-meta">
                   <span class="preset__card-name">{{ item.name }}</span>
                   <span class="preset__card-detail">
-                    <span>{{ formatBytes(item.size) }}</span>
                     <span v-if="item.missingDeps > 0" class="preset__card-warn">
                       {{ t('pages.preset.depsMissing', { n: item.missingDeps }) }}
                     </span>
                     <span v-else-if="item.depError" class="preset__card-warn" :title="item.depError">
                       {{ t('pages.preset.depsError') }}
                     </span>
-                    <span v-else-if="item.depMode === 'off'">
-                      {{ t('pages.preset.depsOff') }}
+                    <span v-else-if="item.depMode === 'off'">{{ t('pages.preset.depsOff') }}</span>
+                    <span v-else>
+                      {{ t('pages.preset.deps') }} {{ t('pages.preset.depsOk') }}
                     </span>
+                    <span class="preset__meta-sep">|</span>
+                    <span>{{ formatDate(item.mtime) }}</span>
                   </span>
                 </div>
               </article>
@@ -422,33 +547,25 @@ function onSelectionChange(keys: (string | number)[]): void {
         </Panel>
 
         <Panel class="preset__footer">
-        <div class="preset__footer-inner">
-          <span class="preset__summary">
-            {{
-              selectedIds.length > 0
-                ? t('pages.preset.selectedSummary', { n: selectedIds.length })
-                : t('pages.preset.noSelection')
-            }}
-          </span>
-          <NPagination
-            v-if="filtered.length > 0"
-            v-model:page="page"
-            v-model:page-size="pageSize"
-            :item-count="filtered.length"
-            :page-sizes="[20, 50, 100]"
-            show-size-picker
-            size="small"
-            class="preset__pager"
-          />
-          <div class="preset__footer-actions">
-            <NButton size="small" :disabled="selectedIds.length === 0">
-              {{ t('pages.preset.export') }}
-            </NButton>
-            <NButton size="small" secondary :disabled="selectedIds.length === 0">
-              {{ t('pages.preset.deletePreset') }}
-            </NButton>
+          <div class="preset__footer-inner">
+            <span class="preset__summary">
+              {{
+                selectedIds.length > 0
+                  ? t('pages.preset.selectedSummary', { n: selectedIds.length })
+                  : t('pages.preset.noSelection')
+              }}
+            </span>
+            <NPagination
+              v-if="filtered.length > 0"
+              v-model:page="page"
+              v-model:page-size="pageSize"
+              :item-count="filtered.length"
+              :page-sizes="[20, 50, 60, 100]"
+              show-size-picker
+              size="small"
+              class="preset__pager"
+            />
           </div>
-        </div>
         </Panel>
       </section>
     </div>
@@ -464,15 +581,91 @@ function onSelectionChange(keys: (string | number)[]): void {
   min-height: 0;
 }
 
-/* 原版 mock-workbench：横向 flex、gap 20px */
-.preset__workbench {
+/* 标题行：原版 header-section，左标题右库根控件 */
+.preset__top {
+  display: flex;
+  flex: none;
+  gap: var(--vt-space-4);
+  align-items: center;
+  min-width: 0;
+}
+
+.preset__rootbar {
   display: flex;
   flex: 1;
   gap: var(--vt-space-3);
+  align-items: center;
+  min-width: 0;
+}
+
+.preset__root-select {
+  flex: none;
+  width: 200px;
+}
+
+.preset__root-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  opacity: 0.5;
+  transition: opacity 0.2s ease-out;
+}
+
+.preset__root-path:hover {
+  opacity: 0.8;
+}
+
+/* 操作条：卡片内 12px 16px 内边距、两行、行间距 12px */
+.preset__actions {
+  flex: none;
+}
+
+.preset__actions-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+  padding: var(--vt-space-3) var(--vt-space-4);
+}
+
+.preset__actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-3);
+  align-items: center;
+}
+
+/* 原版预设搜索框：胶囊圆角 16px、宽 280px */
+.preset__search {
+  width: 280px;
+  max-width: 100%;
+}
+
+.preset__search :deep(.n-input) {
+  border-radius: var(--vt-radius-pill);
+}
+
+.preset__dir-filter {
+  width: 180px;
+}
+
+.preset__spacer {
+  flex: 1;
+}
+
+/* 工作台：横向 flex、gap 20px（原版 preset-manage-flex） */
+.preset__workbench {
+  display: flex;
+  flex: 1;
+  gap: var(--vt-space-4-5);
   min-height: 0;
 }
 
-/* 类型侧栏：原版 mock-sidebar 200px，独立卡片 */
+/* 类型侧栏：原版 200px，独立卡片、内部滚动 */
 .preset__sidebar {
   flex: 0 0 200px;
   width: 200px;
@@ -486,18 +679,20 @@ function onSelectionChange(keys: (string | number)[]): void {
   padding: var(--vt-space-4);
 }
 
+.preset__sidebar-head {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--vt-space-1);
+}
+
 .preset__sidebar-title {
-  margin: 0 0 var(--vt-space-1);
-  font-size: var(--vt-font-size-md);
-  font-weight: 600;
-  color: var(--vt-text-tertiary);
+  font-size: var(--vt-font-size-lg);
+  font-weight: 500;
+  color: var(--vt-text-primary);
 }
 
-.preset__sidebar-title--spaced {
-  margin-top: var(--vt-space-5);
-}
-
-/* 原版 type-list：gap 2px */
 .preset__type-list {
   display: flex;
   flex-direction: column;
@@ -536,33 +731,19 @@ function onSelectionChange(keys: (string | number)[]): void {
 
 .preset__type-label {
   overflow: hidden;
-  font-size: var(--vt-font-size-lg);
+  font-size: var(--vt-font-size-base);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .preset__type-count {
   flex-shrink: 0;
-  font-size: var(--vt-font-size-2xs);
+  font-size: var(--vt-font-size-sm);
   color: var(--vt-text-tertiary);
 }
 
 .preset__type-item--active .preset__type-count {
   color: inherit;
-}
-
-.preset__game-path {
-  margin: 0 0 var(--vt-space-3);
-  overflow: hidden;
-  font-family: var(--vt-font-mono);
-  font-size: var(--vt-font-size-sm);
-  color: var(--vt-text-tertiary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.preset__rescan {
-  align-self: flex-start;
 }
 
 .preset__main {
@@ -574,35 +755,29 @@ function onSelectionChange(keys: (string | number)[]): void {
   min-height: 0;
 }
 
-.preset__toolbar-panel {
-  flex: none;
-}
-
-.preset__toolbar {
+/* 工具行：信息卡片 · 创建时间 ↓ · 已选择 N · N 条 */
+.preset__meta-row {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
-  gap: var(--vt-space-3);
+  gap: var(--vt-space-2);
   align-items: center;
-  padding: var(--vt-space-3) var(--vt-space-4);
-}
-
-/* 原版预设搜索框：胶囊圆角 16px、宽 280px */
-.preset__search {
-  width: 280px;
-  max-width: 100%;
-}
-
-.preset__search :deep(.n-input) {
-  border-radius: var(--vt-radius-pill);
-}
-
-.preset__spacer {
-  flex: 1;
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-primary);
+  opacity: 0.72;
 }
 
 .preset__sort {
-  font-size: var(--vt-font-size-md);
-  color: var(--vt-text-tertiary);
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+
+.preset__meta-sep {
+  opacity: 0.5;
 }
 
 .preset__body {
@@ -647,26 +822,6 @@ function onSelectionChange(keys: (string | number)[]): void {
   border-radius: var(--vt-radius-sm) var(--vt-radius-sm) 0 0;
 }
 
-.preset__thumb::after {
-  position: absolute;
-  inset: 0;
-  content: '';
-  background:
-    linear-gradient(135deg, rgb(255 255 255 / 16%) 0%, transparent 46%),
-    linear-gradient(315deg, rgb(8 10 20 / 22%) 0%, transparent 58%);
-  mix-blend-mode: soft-light;
-  opacity: 0.85;
-  pointer-events: none;
-}
-
-.preset__thumb img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
 .preset__thumb-empty {
   position: absolute;
   inset: 0;
@@ -699,7 +854,7 @@ function onSelectionChange(keys: (string | number)[]): void {
 
 .preset__card-name {
   overflow: hidden;
-  font-size: var(--vt-font-size-md);
+  font-size: var(--vt-font-size-base);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -721,6 +876,11 @@ function onSelectionChange(keys: (string | number)[]): void {
   opacity: 1;
 }
 
+.preset__card-ok {
+  color: var(--vt-success);
+  opacity: 1;
+}
+
 .preset__footer {
   flex: none;
 }
@@ -736,13 +896,8 @@ function onSelectionChange(keys: (string | number)[]): void {
 }
 
 .preset__summary {
-  font-size: var(--vt-font-size-md);
+  font-size: var(--vt-font-size-base);
   color: var(--vt-text-secondary);
-}
-
-.preset__footer-actions {
-  display: flex;
-  gap: var(--vt-space-2);
 }
 
 @media (max-width: 1500px) {

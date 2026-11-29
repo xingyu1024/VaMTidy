@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NInputNumber, NRadio, NRadioGroup, NSelect, NSwitch, useMessage } from 'naive-ui'
+import { NButton, NIcon, NInputNumber, NRadio, NRadioGroup, NSelect, NSwitch, useMessage } from 'naive-ui'
 import PageTitle from '../../components/common/PageTitle.vue'
 import SettingsCard from '../../components/common/SettingsCard.vue'
+import AppIcon from '../../components/common/AppIcon.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import {
@@ -70,6 +71,20 @@ async function persist(): Promise<void> {
 async function onLocale(value: LocaleCode): Promise<void> {
   await appStore.setLocale(value)
 }
+
+const openingLogs = ref(false)
+
+/** 打开本地日志目录（原版「日志与诊断」的等价入口，主进程已有通道）。 */
+async function openLogs(): Promise<void> {
+  openingLogs.value = true
+  try {
+    await api.app.openLogsFolder()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    openingLogs.value = false
+  }
+}
 </script>
 
 <template>
@@ -124,9 +139,26 @@ async function onLocale(value: LocaleCode): Promise<void> {
         </div>
       </SettingsCard>
 
-      <SettingsCard :title="t('pages.setting.dataManagement')">
+      <SettingsCard :title="t('pages.setting.logAndDiag')">
         <div class="field">
-          <span class="field__label">{{ t('pages.setting.resetDefaults') }}</span>
+          <div class="field__text">
+            <div class="field__label">{{ t('pages.setting.logAndDiag') }}</div>
+            <div class="field__hint">{{ t('pages.setting.logAndDiagHint') }}</div>
+          </div>
+          <NButton size="small" secondary :loading="openingLogs" @click="openLogs">
+            <template #icon><NIcon :size="16"><AppIcon name="folder" /></NIcon></template>
+            {{ t('pages.setting.openLogs') }}
+          </NButton>
+        </div>
+      </SettingsCard>
+
+      <SettingsCard :title="t('pages.setting.dataManagement')">
+        <p class="field__hint setting-desc">{{ t('pages.setting.dataManagementHint') }}</p>
+        <div class="field">
+          <div class="field__text">
+            <div class="field__label">{{ t('pages.setting.resetDefaults') }}</div>
+            <div class="field__hint">{{ t('pages.setting.resetDefaultsHint') }}</div>
+          </div>
           <NButton size="small" secondary @click="appStore.hydrate()">
             {{ t('pages.setting.resetDefaults') }}
           </NButton>
@@ -220,5 +252,9 @@ async function onLocale(value: LocaleCode): Promise<void> {
   font-size: var(--vt-font-size-sm);
   line-height: 1.5;
   color: var(--vt-text-tertiary);
+}
+
+.setting-desc {
+  margin: 0 0 var(--vt-space-3);
 }
 </style>

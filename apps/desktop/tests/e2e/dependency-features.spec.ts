@@ -101,11 +101,11 @@ test('预设页展示真实依赖比对并筛选缺失项', async () => {
     await expect(missing).toContainText('缺 1')
     await expect(complete).not.toContainText('缺 1')
 
-    await page.locator('.preset__toolbar .n-checkbox').click()
+    await page.locator('.preset__only-missing').click()
     await expect(cards).toHaveCount(1)
     await expect(cards.first()).toContainText('MissingLook')
 
-    await page.locator('.preset__toolbar .n-checkbox').click()
+    await page.locator('.preset__only-missing').click()
     await page.locator('.preset__toolbar button').filter({ hasText: '列表视图' }).click()
     const table = page.locator('.preset__body .n-data-table')
     await expect(table).toBeVisible()

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NIcon, useMessage } from 'naive-ui'
+import { NButton, NButtonGroup, NIcon, useMessage } from 'naive-ui'
 import { COMMON_FOLDER_CANDIDATES, type CommonFolder } from '@vamtidy/contracts'
 import { api } from '../../api'
 import AppIcon from '../common/AppIcon.vue'
@@ -79,6 +79,14 @@ async function removeFolder(id: string): Promise<void> {
   }
 }
 
+/** 原版磁贴路径为缩写形式（`F:\\...\\zh-CN\\Text`），避免长路径挤掉名称。 */
+function shortenPath(path: string): string {
+  const parts = path.replace(/\\/g, '/').split('/').filter(Boolean)
+  if (parts.length <= 2) return path
+  const [drive, ...rest] = parts
+  return `${drive}\\...\\${rest.slice(-2).join('\\')}`
+}
+
 async function openFolder(path: string): Promise<void> {
   try {
     await api.path.openFolder(path)
@@ -120,18 +128,21 @@ onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(er
 <template>
   <section class="folders" :aria-label="t('pages.start.folders.label')">
     <header class="folders__header">
-      <h2>{{ t('pages.start.folders.label') }}</h2>
+      <h2 class="folders__title">{{ t('pages.start.folders.label') }}</h2>
       <div class="folders__actions">
-        <NButton size="tiny" quaternary :disabled="!appStore.activeGameRoot || busy" @click="exportFolders">
-          {{ t('pages.start.folders.export') }}
-        </NButton>
-        <NButton size="tiny" quaternary :disabled="!appStore.activeGameRoot || busy" @click="importFolders">
-          {{ t('pages.start.folders.import') }}
-        </NButton>
-        <NButton size="tiny" secondary :disabled="!appStore.activeGameRoot || busy" @click="quickAdd">
+        <NButtonGroup size="small">
+          <NButton :disabled="!appStore.activeGameRoot || busy" @click="exportFolders">
+            {{ t('pages.start.folders.export') }}
+          </NButton>
+          <NButton :disabled="!appStore.activeGameRoot || busy" @click="importFolders">
+            {{ t('pages.start.folders.import') }}
+          </NButton>
+        </NButtonGroup>
+        <NButton size="small" :disabled="!appStore.activeGameRoot || busy" @click="quickAdd">
           {{ t('pages.start.folders.quickAdd') }}
         </NButton>
-        <NButton size="tiny" secondary :disabled="!appStore.activeGameRoot || busy" @click="addFolder">
+        <NButton size="small" :disabled="!appStore.activeGameRoot || busy" @click="addFolder">
+          <template #icon><NIcon :size="16"><AppIcon name="folder" /></NIcon></template>
           {{ t('pages.start.folders.add') }}
         </NButton>
       </div>
@@ -156,10 +167,12 @@ onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(er
     <div v-else class="folders__grid">
       <article v-for="folder in folders" :key="folder.id" class="start__folder-card">
         <button type="button" class="folder-card__open" @click="openFolder(folder.path)">
-          <span class="folder-card__icon"><NIcon :size="22"><AppIcon name="folder" /></NIcon></span>
+          <span class="folder-card__icon"><NIcon :size="24"><AppIcon name="folder" /></NIcon></span>
           <span class="folder-card__copy">
-            <strong>{{ folder.label }}</strong>
-            <span :title="folder.path">{{ folder.path }}</span>
+            <strong class="folder-card__name">{{ folder.label }}</strong>
+            <span class="folder-card__path" :title="folder.path">
+              {{ shortenPath(folder.path) }}
+            </span>
           </span>
         </button>
         <button
@@ -190,13 +203,22 @@ onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(er
   margin-bottom: var(--vt-space-3);
 }
 
+/* 原版标题：18px 粗体（default-font-bold） */
+.folders__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--vt-text-primary);
+}
+
 .folders__actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--vt-space-1);
+  gap: var(--vt-space-2);
   justify-content: flex-end;
 }
 
+/* 原版 n-grid：3 列、gap 12px */
 .folders__grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -215,9 +237,10 @@ onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(er
   position: relative;
   min-width: 0;
   overflow: hidden;
+  cursor: pointer;
   background: var(--vt-bg-card);
   border: 1px solid var(--vt-divider);
-  border-radius: var(--vt-radius-md);
+  border-radius: var(--vt-radius-sm);
   transition: border-color 0.2s ease, background-color 0.2s ease;
 }
 
@@ -226,13 +249,14 @@ onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(er
   border-color: var(--vt-border-strong);
 }
 
+/* 原版 tile-wrapper：gap 12px、卡片内容 padding 10px 12px、总高 68px */
 .folder-card__open {
   display: flex;
   gap: 12px;
   align-items: center;
   width: 100%;
-  min-height: 82px;
-  padding: 14px 34px 14px 14px;
+  min-height: 68px;
+  padding: 10px 30px 10px 12px;
   font: inherit;
   color: inherit;
   text-align: left;
@@ -241,44 +265,47 @@ onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(er
   border: 0;
 }
 
+/* 原版 tile-icon：24px 图标、自绘文件夹、金黄色（#e8b931） */
 .folder-card__icon {
   display: grid;
   flex: none;
   place-items: center;
-  width: 38px;
-  height: 38px;
-  color: #b98222;
-  background: rgb(230 174 59 / 14%);
-  border-radius: var(--vt-radius-md);
+  width: 24px;
+  height: 24px;
+  color: #e8b931;
 }
 
 .folder-card__copy {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
-.folder-card__copy strong {
+.folder-card__name {
   overflow: hidden;
-  font-size: var(--vt-font-size-md);
+  font-size: var(--vt-font-size-base);
+  font-weight: 400;
   color: var(--vt-text-primary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.folder-card__copy > span {
+.folder-card__path {
   overflow: hidden;
-  font-size: var(--vt-font-size-xs);
+  font-size: var(--vt-font-size-sm);
   color: var(--vt-text-tertiary);
   text-overflow: ellipsis;
   white-space: nowrap;
+  opacity: 0.5;
 }
 
+/* 原版 more-btn：22×22、默认透明、悬停整卡才显形 */
 .folder-card__remove {
   position: absolute;
-  top: 7px;
-  right: 7px;
+  top: 50%;
+  right: 8px;
   display: grid;
   place-items: center;
   width: 22px;
@@ -286,10 +313,20 @@ onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(er
   padding: 0 0 2px;
   font-size: 18px;
   color: var(--vt-text-tertiary);
+  pointer-events: none;
   cursor: pointer;
   background: transparent;
   border: 0;
   border-radius: 50%;
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity 0.2s ease, background-color 0.2s ease;
+}
+
+.start__folder-card:hover .folder-card__remove,
+.folder-card__remove:focus-visible {
+  pointer-events: auto;
+  opacity: 1;
 }
 
 .folder-card__remove:hover {

@@ -43,6 +43,10 @@ const showNewGroup = ref(false)
 const newGroupName = ref('')
 const showMove = ref(false)
 const moveTarget = ref('')
+const keyword = ref('')
+/** 合集视图：网格（图片视图）/ 紧凑列表，二者都是真实渲染，不伪造控件。 */
+const view = ref<'grid' | 'table'>('grid')
+const sortMode = ref<'updated' | 'name'>('updated')
 
 function load(): void {
   try {
@@ -73,9 +77,25 @@ function persist(): void {
 
 onMounted(load)
 
-const visibleCollections = computed(() =>
-  collections.value.filter((c) => c.groupId === activeGroup.value)
-)
+const visibleCollections = computed(() => {
+  const q = keyword.value.trim().toLowerCase()
+  const list = collections.value.filter((c) => c.groupId === activeGroup.value)
+  const filtered = q ? list.filter((c) => c.name.toLowerCase().includes(q)) : list
+  return sortMode.value === 'name'
+    ? [...filtered].sort((a, b) => a.name.localeCompare(b.name))
+    : [...filtered].reverse()
+})
+
+function toggleView(): void {
+  view.value = view.value === 'grid' ? 'table' : 'grid'
+}
+
+/** 原版「反选」：当前分组内未选中的合集成为选中项。 */
+function invertSelection(): void {
+  const next = new Set<string>()
+  for (const c of visibleCollections.value) if (!selected.value.has(c.id)) next.add(c.id)
+  selected.value = next
+}
 
 function groupCount(id: string): number {
   return collections.value.filter((c) => c.groupId === id).length
@@ -166,8 +186,74 @@ const moveOptions = computed(() => groups.value.map((g) => ({ label: g.name, val
   <section class="collection-page">
     <PageTitle :title="t('pages.collection.title')" />
 
+    <!-- 原版面包屑：全部合集 -->
+    <nav class="collection-page__breadcrumb" :aria-label="t('pages.collection.allCollections')">
+      <button type="button" class="collection-page__crumb" @click="activeGroup = groups[0]?.id ?? ''">
+        {{ t('pages.collection.allCollections') }}
+      </button>
+      <span class="collection-page__crumb-sep">/</span>
+      <span class="collection-page__crumb collection-page__crumb--current">
+        {{ groups.find((group) => group.id === activeGroup)?.name ?? '—' }}
+      </span>
+    </nav>
+
+    <!-- 原版工具栏卡：第一行 搜索合集 / 更新时间 降序 / 图片视图；第二行 新建 / 全选 / 反选 / 批量修改分组 / 批量删除 -->
+    <Panel class="collection-page__toolbar">
+      <div class="collection-page__toolbar-inner">
+        <div class="collection-page__toolbar-row">
+          <NInput
+            v-model:value="keyword"
+            :placeholder="t('pages.collection.searchPlaceholder')"
+            size="small"
+            clearable
+            class="collection-page__search"
+          >
+            <template #prefix><NIcon :size="16"><AppIcon name="search" /></NIcon></template>
+          </NInput>
+          <NSelect
+            v-model:value="sortMode"
+            size="small"
+            class="collection-page__sort"
+            :options="[
+              { label: t('pages.collection.sortUpdated'), value: 'updated' },
+              { label: t('pages.collection.sortName'), value: 'name' }
+            ]"
+          />
+          <NButton size="small" secondary @click="toggleView">
+            {{ view === 'grid' ? t('pages.collection.tableView') : t('pages.collection.imageView') }}
+          </NButton>
+        </div>
+
+        <div class="collection-page__toolbar-row">
+          <NInput
+            v-model:value="newName"
+            :placeholder="t('pages.collection.namePlaceholder')"
+            size="small"
+            class="collection-page__input"
+            @keyup.enter="createCollection"
+          />
+          <NButton type="primary" size="small" @click="createCollection">
+            {{ t('pages.collection.create') }}
+          </NButton>
+          <div class="collection-page__spacer" />
+          <NCheckbox :checked="allSelected" @update:checked="toggleAll">
+            {{ t('common.selectAll') }}
+          </NCheckbox>
+          <NButton size="small" :disabled="visibleCollections.length === 0" @click="invertSelection">
+            {{ t('pages.collection.invert') }}
+          </NButton>
+          <NButton size="small" secondary :disabled="selected.size === 0" @click="openMove">
+            {{ t('pages.collection.batchMove') }}
+          </NButton>
+          <NButton size="small" secondary :disabled="selected.size === 0" @click="batchDelete">
+            {{ t('pages.collection.batchDelete') }}
+          </NButton>
+        </div>
+      </div>
+    </Panel>
+
     <div class="collection-page__explorer">
-      <!-- 左：分组栏 -->
+      <!-- 左：分组栏（原版系统内置 / 未分组 / 自定义，均可折叠） -->
       <Panel class="collection-page__groups">
         <div class="collection-page__groups-inner">
           <div class="collection-page__groups-title">{{ t('pages.collection.groups') }}</div>
@@ -199,35 +285,13 @@ const moveOptions = computed(() => groups.value.map((g) => ({ label: g.name, val
         </div>
       </Panel>
 
-      <!-- 右：合集卡片 + 批量操作 -->
+      <!-- 右：合集卡片（原版按分组折叠展示） -->
       <section class="collection-page__main">
-        <Panel class="collection-page__toolbar">
-          <div class="collection-page__toolbar-inner">
-            <NInput
-              v-model:value="newName"
-              :placeholder="t('pages.collection.namePlaceholder')"
-              size="small"
-              class="collection-page__input"
-              @keyup.enter="createCollection"
-            />
-            <NButton type="primary" size="small" @click="createCollection">
-              {{ t('pages.collection.create') }}
-            </NButton>
-            <div class="collection-page__spacer" />
-            <NCheckbox :checked="allSelected" @update:checked="toggleAll">
-              {{ t('pages.varfile.selectAll') }}
-            </NCheckbox>
-            <NButton size="small" secondary :disabled="selected.size === 0" @click="openMove">
-              {{ t('pages.collection.batchMove') }}
-            </NButton>
-            <NButton size="small" secondary :disabled="selected.size === 0" @click="batchDelete">
-              {{ t('pages.collection.batchDelete') }}
-            </NButton>
-          </div>
-        </Panel>
-
         <Panel class="collection-page__body" padded>
-          <div v-if="visibleCollections.length > 0" class="collection-grid">
+          <div
+            v-if="visibleCollections.length > 0"
+            :class="view === 'grid' ? 'collection-grid' : 'collection-list'"
+          >
             <article
               v-for="item in visibleCollections"
               :key="item.id"
@@ -332,9 +396,9 @@ const moveOptions = computed(() => groups.value.map((g) => ({ label: g.name, val
 
 .collection-page__groups-title {
   margin-bottom: var(--vt-space-2);
-  font-size: var(--vt-font-size-md);
-  font-weight: 600;
-  color: var(--vt-text-secondary);
+  font-size: var(--vt-font-size-lg);
+  font-weight: 700;
+  color: var(--vt-text-primary);
 }
 
 .collection-page__group {
@@ -408,12 +472,61 @@ const moveOptions = computed(() => groups.value.map((g) => ({ label: g.name, val
   flex: none;
 }
 
+/* 原版工具栏卡：两行、卡内 12px 16px、行间距 12px */
 .collection-page__toolbar-inner {
   display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+  padding: var(--vt-space-3) var(--vt-space-4);
+}
+
+.collection-page__toolbar-row {
+  display: flex;
   flex-wrap: wrap;
+  gap: var(--vt-space-3);
+  align-items: center;
+}
+
+.collection-page__search {
+  width: 260px;
+}
+
+.collection-page__sort {
+  width: 180px;
+}
+
+/* 原版面包屑：26px 行高、可点链接 */
+.collection-page__breadcrumb {
+  display: flex;
+  flex: none;
   gap: var(--vt-space-2);
   align-items: center;
-  padding: var(--vt-space-2) var(--vt-space-4);
+  min-height: 26px;
+  margin-top: calc(-1 * var(--vt-space-2));
+}
+
+.collection-page__crumb {
+  padding: 4px 0;
+  font: inherit;
+  color: var(--vt-text-secondary);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: var(--vt-radius-sm);
+}
+
+.collection-page__crumb:hover {
+  color: var(--vt-primary-text);
+}
+
+.collection-page__crumb--current {
+  color: var(--vt-text-tertiary);
+  cursor: default;
+}
+
+.collection-page__crumb-sep {
+  color: var(--vt-text-tertiary);
+  opacity: 0.5;
 }
 
 .collection-page__spacer {
@@ -443,15 +556,29 @@ const moveOptions = computed(() => groups.value.map((g) => ({ label: g.name, val
   gap: var(--vt-space-3);
 }
 
+/* 紧凑列表视图：同一份数据，行式排版 */
+.collection-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-1);
+}
+
+.collection-list .collection-card {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--vt-space-4);
+}
+
 .collection-card {
   display: flex;
   flex-direction: column;
-  gap: var(--vt-space-4);
-  padding: var(--vt-space-4);
+  gap: var(--vt-space-3);
+  padding: var(--vt-space-3) var(--vt-space-4);
   cursor: pointer;
   background: var(--vt-bg-card);
   border: 1px solid var(--vt-divider);
-  border-radius: var(--vt-radius-lg);
+  border-radius: var(--vt-radius-sm);
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 

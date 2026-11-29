@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NColorPicker, NSwitch, NTooltip, useMessage } from 'naive-ui'
+import { NButton, NColorPicker, NIcon, NSwitch, NTag, NTooltip, useMessage } from 'naive-ui'
 import PageTitle from '../../components/common/PageTitle.vue'
 import SettingsCard from '../../components/common/SettingsCard.vue'
+import AppIcon from '../../components/common/AppIcon.vue'
 import { useAppStore } from '../../stores/app'
 import { DEFAULT_PRIMARY, PRESET_PRIMARY_COLORS } from '../../theme/color'
 
@@ -54,44 +55,61 @@ function resetDefault(): void {
     <div class="theme-page__body">
       <SettingsCard :title="t('pages.theme.colorConfig')">
         <template #actions>
-          <span class="theme-page__current">{{ t('pages.theme.current') }}: {{ primary }}</span>
-          <NButton size="small" quaternary @click="resetDefault">
-            {{ t('pages.theme.resetDefault') }}
-          </NButton>
+          <div class="theme-page__actions">
+            <NTag size="small" :bordered="false" type="primary" class="theme-page__current">
+              <template #icon><NIcon :size="16"><AppIcon name="palette" /></NIcon></template>
+              {{ t('pages.theme.current') }}: {{ primary }}
+            </NTag>
+            <NButton size="small" @click="resetDefault">
+              <template #icon><NIcon :size="16"><AppIcon name="refresh" /></NIcon></template>
+              {{ t('pages.theme.resetDefault') }}
+            </NButton>
+          </div>
         </template>
 
-        <div class="theme-block">
-          <h4 class="theme-block__title">{{ t('pages.theme.customColor') }}</h4>
-          <div class="theme-row">
-            <span class="theme-row__label">{{ t('pages.theme.pickColorHint') }}</span>
-            <div class="theme-row__picker">
-              <NColorPicker v-model:value="primary" :modes="['hex']" :show-alpha="false" size="small" />
+        <!-- 原版卡内为两张嵌套 n-card：自定义颜色 / 预设颜色方案 -->
+        <section class="theme-block">
+          <header class="theme-block__head">
+            <span class="theme-block__title">{{ t('pages.theme.customColor') }}</span>
+          </header>
+          <div class="theme-block__body">
+            <div class="theme-row">
+              <span class="theme-row__label">{{ t('pages.theme.pickColorHint') }}</span>
+              <div class="theme-row__picker">
+                <NColorPicker v-model:value="primary" :modes="['hex']" :show-alpha="false" size="small" />
+              </div>
+            </div>
+            <div class="theme-row">
+              <span class="theme-row__label">{{ t('pages.theme.grayStatusBar') }}</span>
+              <NSwitch v-model:value="grayBar" />
             </div>
           </div>
-          <div class="theme-row">
-            <span class="theme-row__label">{{ t('pages.theme.grayStatusBar') }}</span>
-            <NSwitch v-model:value="grayBar" />
-          </div>
-        </div>
+        </section>
 
-        <div class="theme-block">
-          <h4 class="theme-block__title">{{ t('pages.theme.presetSchemes') }}</h4>
-          <div class="swatch-row">
-            <NTooltip v-for="item in PRESET_PRIMARY_COLORS" :key="item.key" trigger="hover">
-              <template #trigger>
-                <button
-                  type="button"
-                  class="swatch"
-                  :class="{ 'swatch--active': primary.toUpperCase() === item.color.toUpperCase() }"
-                  :style="{ background: item.color }"
-                  :aria-label="item.key"
-                  @click="pick(item.color)"
-                />
-              </template>
-              {{ item.key }} · {{ item.color }}
-            </NTooltip>
+        <section class="theme-block">
+          <header class="theme-block__head">
+            <span class="theme-block__title">{{ t('pages.theme.presetSchemes') }}</span>
+          </header>
+          <div class="theme-block__body">
+            <div class="swatch-row">
+              <NTooltip v-for="item in PRESET_PRIMARY_COLORS" :key="item.key" trigger="hover">
+                <template #trigger>
+                  <button
+                    type="button"
+                    class="swatch"
+                    :class="{ 'swatch--active': primary.toUpperCase() === item.color.toUpperCase() }"
+                    :style="{ background: item.color }"
+                    :aria-label="item.key"
+                    @click="pick(item.color)"
+                  >
+                    <span v-if="primary.toUpperCase() === item.color.toUpperCase()" class="swatch__check">✓</span>
+                  </button>
+                </template>
+                {{ item.key }} · {{ item.color }}
+              </NTooltip>
+            </div>
           </div>
-        </div>
+        </section>
       </SettingsCard>
     </div>
   </section>
@@ -120,34 +138,39 @@ function resetDefault(): void {
   flex: none;
 }
 
-/* 头部「当前: #RRGGBB」徽章：主色 12% 底 + 主色字 */
-.theme-page__current {
-  display: inline-flex;
+/* 头部动作：当前色徽章（原版 n-tag 主色 16% 底）+ 还原默认 */
+.theme-page__actions {
+  display: flex;
+  gap: var(--vt-space-2);
   align-items: center;
-  padding: 2px 10px;
-  font-size: var(--vt-font-size-sm);
-  font-weight: 600;
-  color: var(--vt-primary-text);
-  background: color-mix(in srgb, var(--vt-primary) 12%, transparent);
-  border-radius: var(--vt-radius-sm);
 }
 
-/* 卡内子块：自定义颜色 / 预设颜色方案，各带 1px 边框（原版嵌套小卡） */
+/* 卡内子块：嵌套 n-card（16px 标题条 + 0 16px 12px 内容） */
 .theme-block {
-  padding: var(--vt-space-3) var(--vt-space-4);
+  background: var(--vt-bg-card);
   border: 1px solid var(--vt-divider);
   border-radius: var(--vt-radius-sm);
 }
 
 .theme-block + .theme-block {
-  margin-top: var(--vt-space-3);
+  margin-top: var(--vt-space-4);
+}
+
+.theme-block__head {
+  padding: var(--vt-space-3) var(--vt-space-4);
 }
 
 .theme-block__title {
-  margin: 0 0 var(--vt-space-3);
-  font-size: var(--vt-font-size-md);
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 500;
   color: var(--vt-text-primary);
+}
+
+.theme-block__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-2);
+  padding: 0 var(--vt-space-4) var(--vt-space-3);
 }
 
 .theme-row {
@@ -157,8 +180,9 @@ function resetDefault(): void {
   justify-content: space-between;
 }
 
-.theme-row + .theme-row {
-  margin-top: var(--vt-space-3);
+/* 原版行内标签固定 152px 列宽，控件左对齐 */
+.theme-row__label {
+  flex: 0 0 152px;
 }
 
 .theme-row__label {
@@ -196,11 +220,25 @@ function resetDefault(): void {
   transform: translateY(-4px) scale(1.05);
 }
 
-/* 选中双环：内白环 + 外主色环（原版 active 态） */
+/* 选中态：原版为四周外扩 3px + 白色 ✓（24px/700） */
+.swatch {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
 .swatch--active {
   box-shadow:
     0 0 0 3px var(--vt-bg-card),
     0 0 0 6px var(--vt-primary);
   transform: scale(1.06);
+}
+
+.swatch__check {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+  color: #fff;
+  text-shadow: 0 1px 3px rgb(0 0 0 / 35%);
 }
 </style>

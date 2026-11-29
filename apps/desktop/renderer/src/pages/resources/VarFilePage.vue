@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
   NButton,
+  NCheckbox,
   NDataTable,
   NIcon,
   NInput,
@@ -109,6 +110,62 @@ const dirTree = computed<DirNode[]>(() => {
   return nodes
 })
 
+/**
+ * 缩略图：按需读包内首张图片（`var.getThumbnail`，主进程只读中央目录 +
+ * 单个条目，不解包整包）。原版 grid-thumb 每张卡片都有图，这里同样逐张补齐，
+ * 缺失时保留占位图标。
+ */
+const thumbs = ref<Map<string, string>>(new Map())
+const thumbPending = new Set<string>()
+
+async function loadThumbs(list: VarPackageInfo[]): Promise<void> {
+  const pending = list.filter(
+    (pkg) => !thumbs.value.has(pkg.filePath) && !thumbPending.has(pkg.filePath)
+  )
+  if (pending.length === 0) return
+  for (const pkg of pending) thumbPending.add(pkg.filePath)
+  // 限并发 4：每张都是一次 zip 条目读取，避免同时打开过多句柄
+  const queue = [...pending]
+  const worker = async (): Promise<void> => {
+    for (let item = queue.shift(); item; item = queue.shift()) {
+      try {
+        const res = (await api.var.thumbnail(item.filePath)) as { base64: string; mime: string } | null
+        if (res) {
+          const next = new Map(thumbs.value)
+          next.set(item.filePath, `data:${res.mime};base64,${res.base64}`)
+          thumbs.value = next
+        }
+      } catch {
+        // 单张失败保留占位
+      } finally {
+        thumbPending.delete(item.filePath)
+      }
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker()])
+}
+
+/** 选中集：仅当前页的卡片/表格选择（原版勾选后右侧出现批量操作条）。 */
+const selected = ref<Set<string>>(new Set())
+
+function toggleSelect(pkg: VarPackageInfo): void {
+  const next = new Set(selected.value)
+  if (next.has(pkg.fileName)) next.delete(pkg.fileName)
+  else next.add(pkg.fileName)
+  selected.value = next
+}
+
+function toggleAll(): void {
+  if (paged.value.every((pkg) => selected.value.has(pkg.fileName))) selected.value = new Set()
+  else selected.value = new Set(paged.value.map((pkg) => pkg.fileName))
+}
+
+function invertSelection(): void {
+  const next = new Set<string>()
+  for (const pkg of paged.value) if (!selected.value.has(pkg.fileName)) next.add(pkg.fileName)
+  selected.value = next
+}
+
 // 原版底部分页（20/页）。本仓此前一次渲染全部，补分页对齐布局。
 const page = ref(1)
 const pageSize = ref(20)
@@ -118,6 +175,11 @@ const paged = computed(() =>
 watch([keyword, packages, dirFilter], () => {
   page.value = 1
 })
+
+// 缩略图按当前页拉取（分页变化即补齐新页）
+watch(paged, (list) => void loadThumbs(list), { immediate: true })
+
+// 表格视图不需要缩略图；卡片视图首屏即补齐当前页
 
 function formatBytes(bytes: number): string {
   if (!bytes) return '0 B'
@@ -211,10 +273,9 @@ watch(
     <PageTitle :title="t('pages.varfile.title')" />
 
     <div class="var-page__explorer">
-      <!-- 资源库目录树（原版左栏）：点击目录过滤该目录下的 VAR -->
-      <Panel class="var-page__tree">
+      <!-- 资源库目录树（原版左栏 n-card 220px，标题条 + 内部滚动）：点击目录过滤 -->
+      <Panel class="var-page__tree" :title="t('pages.varfile.dirTree')">
         <div class="var-page__tree-inner">
-          <div class="var-page__tree-title">{{ t('pages.varfile.dirTree') }}</div>
           <button
             type="button"
             class="var-page__tree-item"
@@ -241,35 +302,41 @@ watch(
       </Panel>
 
       <section class="var-page__main">
-    <!-- 工具栏面板：原版把搜索/视图切换/操作收在一块带边框的卡片里 -->
+    <!-- 工具栏面板：原版为两行卡片（搜索/筛选 ······ 全选/反选/视图/刷新） -->
     <Panel class="var-page__toolbar">
       <div class="var-page__toolbar-inner">
-        <NInput
-          v-model:value="keyword"
-          :placeholder="t('common.search')"
-          :input-props="{ 'aria-label': t('common.search') }"
-          clearable
-          size="small"
-          class="var-page__search"
-        />
-        <div class="var-page__toolbar-spacer" />
-        <NButton
-          size="small"
-          secondary
-          :aria-pressed="view === 'table'"
-          @click="view = view === 'card' ? 'table' : 'card'"
-        >
-          {{ t('pages.clothing.tableView') }}
-        </NButton>
-        <NButton
-          type="primary"
-          size="small"
-          :loading="loading"
-          :disabled="!appStore.activeGameRoot"
-          @click="scan"
-        >
-          {{ t('common.refresh') }}
-        </NButton>
+        <div class="var-page__toolbar-row">
+          <NInput
+            v-model:value="keyword"
+            :placeholder="t('common.search')"
+            :input-props="{ 'aria-label': t('common.search') }"
+            clearable
+            class="var-page__search"
+          >
+            <template #prefix><NIcon :size="16"><AppIcon name="search" /></NIcon></template>
+          </NInput>
+          <NButton
+            size="medium"
+            :loading="loading"
+            :disabled="!appStore.activeGameRoot"
+            @click="scan"
+          >
+            {{ t('common.refresh') }}
+          </NButton>
+          <div class="var-page__toolbar-spacer" />
+          <NButton size="small" :disabled="paged.length === 0" @click="toggleAll">{{ t('common.selectAll') }}</NButton>
+          <NButton size="small" :disabled="paged.length === 0" @click="invertSelection">
+            {{ t('pages.varfile.invert') }}
+          </NButton>
+          <NButton
+            size="small"
+            secondary
+            :aria-pressed="view === 'table'"
+            @click="view = view === 'card' ? 'table' : 'card'"
+          >
+            {{ t('pages.clothing.tableView') }}
+          </NButton>
+        </div>
       </div>
     </Panel>
 
@@ -296,17 +363,33 @@ watch(
             class="var-card"
             tabindex="0"
             :title="pkg.fileName"
+            @click="toggleSelect(pkg)"
           >
+            <!-- 原版 grid-checkbox-wrapper：左上角 8px 内边距的勾选框 -->
+            <span class="var-card__check">
+              <NCheckbox
+                :checked="selected.has(pkg.fileName)"
+                :aria-label="pkg.fileName"
+                @click.stop
+                @update:checked="toggleSelect(pkg)"
+              />
+            </span>
             <div class="var-card__thumb">
-              <span class="var-card__thumb-empty">
+              <img
+                v-if="thumbs.get(pkg.filePath)"
+                :src="thumbs.get(pkg.filePath)"
+                :alt="pkg.packageName"
+                loading="lazy"
+                class="var-card__thumb-img"
+              />
+              <span v-else class="var-card__thumb-empty">
                 <NIcon size="22"><AppIcon name="cube" /></NIcon>
               </span>
               <span v-if="pkg.isLatest" class="var-card__latest">latest</span>
             </div>
-            <div class="var-card__name">{{ pkg.fileName }}</div>
-            <div class="var-card__meta">
-              <span class="var-card__creator">{{ pkg.creator }}</span>
-              <span class="var-card__size vt-num">{{ formatBytes(pkg.size) }}</span>
+            <!-- 原版 grid-name-container(8px) + grid-name（2 行截断、行高 1.4、min-height 2.8em） -->
+            <div class="var-card__name">
+              <span class="var-card__creator">{{ pkg.creator }}.</span>{{ pkg.packageName }}<span class="var-card__version">.{{ pkg.version }}</span>
             </div>
           </article>
         </div>
@@ -336,6 +419,9 @@ watch(
     </Panel>
 
     <div v-if="filtered.length > 0" class="var-page__pager">
+      <span v-if="selected.size > 0" class="var-page__pager-total">
+        {{ t('pages.varfile.selectedCount', { n: selected.size }) }}
+      </span>
       <span class="var-page__pager-total vt-num">{{ filtered.length }}</span>
       <NPagination
         v-model:page="page"
@@ -376,15 +462,8 @@ watch(
 .var-page__tree-inner {
   display: flex;
   flex-direction: column;
-  gap: var(--vt-space-1);
+  gap: 1px;
   padding: var(--vt-space-3);
-}
-
-.var-page__tree-title {
-  margin-bottom: var(--vt-space-2);
-  font-size: var(--vt-font-size-md);
-  font-weight: 600;
-  color: var(--vt-text-secondary);
 }
 
 .var-page__tree-item {
@@ -465,10 +544,16 @@ watch(
 
 .var-page__toolbar-inner {
   display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+  padding: var(--vt-space-3) var(--vt-space-4);
+}
+
+.var-page__toolbar-row {
+  display: flex;
   flex-wrap: wrap;
-  gap: var(--vt-space-2);
+  gap: var(--vt-space-3);
   align-items: center;
-  padding: var(--vt-space-2) var(--vt-space-4);
 }
 
 .var-page__toolbar-spacer {
@@ -481,17 +566,17 @@ watch(
   overflow: auto;
 }
 
-/* 原版通用卡片网格：auto-fill minmax(160px,1fr) */
+/* 原版 grid-view：n-grid gap 16，772 宽下列宽 134（5 列）；
+   用 auto-fill minmax(120px,1fr) 复现同一切分。 */
 .var-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-  gap: var(--vt-space-3);
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 16px;
 }
 
-/* 原版 grid-card：圆角 4px、悬停立体 + 光泽扫过 */
+/* 原版 grid-card：圆角 4px、无内边距（缩略图贴边）、悬停立体 + 光泽扫过 */
 .var-card {
   position: relative;
-  padding: var(--vt-space-2);
   overflow: hidden;
   text-align: center;
   cursor: pointer;
@@ -542,12 +627,34 @@ watch(
   border-radius: var(--vt-radius-sm);
 }
 
+.var-card__thumb-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 原版 grid-card:hover .grid-thumb-img img { filter: brightness(1.1) } */
+.var-card:hover .var-card__thumb-img {
+  filter: brightness(1.1);
+  transition: filter 0.3s ease;
+}
+
 .var-card__thumb-empty {
   position: absolute;
   inset: 0;
   display: grid;
   place-items: center;
   color: rgb(255 255 255 / 40%);
+}
+
+.var-card__check {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  padding: 8px;
 }
 
 .var-card__latest {
@@ -562,13 +669,17 @@ watch(
   border-radius: var(--vt-radius-sm);
 }
 
-/* 名称：两行截断（原版 grid-name） */
+/* 名称：原版 grid-name-container padding 8px + grid-name 两行截断
+ * （min-height/max-height 2.8em、行高 1.4）→ 总高 55px */
 .var-card__name {
   display: -webkit-box;
-  height: 2.8em;
-  margin-top: var(--vt-space-2);
+  /* 原版 grid-name 39px（2.8em @14px）+ 容器上下 8px = 55px；
+     本仓全局 border-box，故把 padding 计入高度 */
+  min-height: calc(2.8em + 16px);
+  max-height: calc(2.8em + 16px);
+  padding: 8px;
   overflow: hidden;
-  font-size: var(--vt-font-size-sm);
+  font-size: var(--vt-font-size-base);
   line-height: 1.4;
   text-align: left;
   word-break: break-all;
@@ -577,21 +688,13 @@ watch(
   line-clamp: 2;
 }
 
-.var-card__meta {
-  display: flex;
-  gap: var(--vt-space-1);
-  align-items: center;
-  justify-content: space-between;
-  margin-top: var(--vt-space-1);
-  font-size: var(--vt-font-size-2xs);
-  color: var(--vt-text-tertiary);
+/* 原版把「作者.」加粗、版本号后缀以普通字重呈现 */
+.var-card__creator {
+  font-weight: 700;
 }
 
-.var-card__creator,
-.var-card__size {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.var-card__version {
+  opacity: 0.75;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -136,13 +136,20 @@ function cycleTheme(): void {
         </div>
 
         <div class="app-header__right">
+          <!-- 原版顶栏为默认型按钮 + 播放图标（实测 99×28、圆角 3px） -->
           <NButton
             size="small"
-            type="primary"
             :loading="launching"
             :disabled="!targetPath"
             @click="launch"
           >
+            <template #icon>
+              <NIcon size="16">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M8 5.5v13l11-6.5-11-6.5Z" />
+                </svg>
+              </NIcon>
+            </template>
             {{ t('pages.start.launchGame') }}
           </NButton>
           <NTooltip trigger="hover">
@@ -202,7 +209,6 @@ function cycleTheme(): void {
     <footer class="app-bottom" :class="{ 'app-bottom--gray': appStore.statusBarGray }">
       <div class="app-bottom__inner">
         <span class="app-bottom__text">{{ appStore.activeGameRoot || t('pages.start.noRoot') }}</span>
-        <span class="app-bottom__text">VaMTidy</span>
       </div>
     </footer>
   </div>
@@ -226,7 +232,9 @@ function cycleTheme(): void {
   flex: none;
   align-items: center;
   height: var(--vt-header-height);
-  background: var(--vt-bg-base);
+  /* 原版实测：顶栏与侧栏同为 chrome 色（深 #18181c / 浅 #fafafa），
+   * 内容区才是 #101014 / #fff */
+  background: var(--vt-bg-chrome);
   border-bottom: 1px solid var(--vt-divider);
   -webkit-app-region: drag;
 }
@@ -317,7 +325,7 @@ function cycleTheme(): void {
   flex-direction: column;
   width: 160px;
   overflow: auto;
-  background: var(--vt-bg-base);
+  background: var(--vt-bg-chrome);
   border-right: 1px solid var(--vt-divider);
   transition: width 0.2s var(--vt-ease-out);
 }
@@ -377,9 +385,9 @@ function cycleTheme(): void {
 
 <style>
 /* ── 侧栏菜单：对齐原版实测 ──
- * 原版未覆盖 Naive 的 ::before，激活底色由 Naive 默认规则绘制：
- * 从 x=8 起（左内缩 8px）、右侧到侧栏边缘、圆角 4px、主色 10% 透明。
- * 所以这里**不改 ::before 几何**，只调颜色与文字；整行铺满反而不像原版。 */
+ * 原版实测：激活项 ::before 为 rgba(主色,.15)、圆角 3px、左右内缩 8px，
+ * 项高 42px、内容 padding 0 18px 0 32px、非活动 opacity .72。
+ * 这里不改几何（Naive 默认即 8px 内缩），只改底色浓度与文字色。 */
 .app-sider .n-menu .n-menu-item-content {
   opacity: 0.72;
 }
@@ -393,7 +401,7 @@ function cycleTheme(): void {
 }
 
 .app-sider .n-menu .n-menu-item-content--selected::before {
-  background-color: color-mix(in srgb, var(--vt-primary) 10%, transparent);
+  background-color: color-mix(in srgb, var(--vt-primary) 15%, transparent);
 }
 
 .app-sider .n-menu .n-menu-item-content--selected .n-menu-item-content-header {

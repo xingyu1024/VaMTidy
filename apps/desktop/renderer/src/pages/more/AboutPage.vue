@@ -41,16 +41,28 @@ onMounted(async () => {
     <PageTitle :title="t('pages.about.title')" />
 
     <div class="about-page__body">
+      <!-- 软件信息：左「应用标识 + 名称 + 当前版本徽章」，右「作者 + 身份」，
+           底部两个动作按钮（原版结构；GitHub 入口受白名单约束不进本仓，D-23） -->
       <SettingsCard :title="t('pages.about.softwareInfo')">
         <div class="about-soft">
-          <span class="about-soft__mark">VT</span>
-          <div class="about-soft__meta">
-            <div class="about-soft__name-row">
-              <span class="about-soft__name">VaMTidy</span>
-              <span class="about-soft__ver">{{ t('pages.about.currentVersion') }}</span>
-              <span class="about-soft__badge vt-num">{{ versions?.app ?? '—' }}</span>
+          <div class="about-soft__item">
+            <span class="about-soft__mark">VT</span>
+            <div class="about-soft__meta">
+              <div class="about-soft__name-row">
+                <span class="about-soft__name">VaMTidy</span>
+              </div>
+              <div class="about-soft__name-row">
+                <span class="about-soft__ver">{{ t('pages.about.currentVersion') }}</span>
+                <span class="about-soft__badge vt-num">{{ versions?.app ?? '—' }}</span>
+              </div>
             </div>
-            <p class="about-soft__tagline">{{ t('pages.about.tagline') }}</p>
+          </div>
+          <div class="about-soft__item">
+            <span class="about-soft__avatar">VA</span>
+            <div class="about-soft__meta">
+              <span class="about-soft__name">VaMTidy</span>
+              <span class="about-soft__ver">{{ t('pages.about.authorRole') }}</span>
+            </div>
           </div>
         </div>
         <div class="about-soft__actions">
@@ -71,8 +83,9 @@ onMounted(async () => {
         </div>
       </SettingsCard>
 
-      <SettingsCard :title="t('pages.about.compliance')">
+      <SettingsCard :title="t('pages.about.legal')">
         <p class="about-compliance">{{ t('pages.about.complianceText') }}</p>
+        <p class="about-compliance about-compliance--muted">{{ t('pages.about.copyright') }}</p>
       </SettingsCard>
     </div>
   </section>
@@ -97,11 +110,32 @@ onMounted(async () => {
   overflow: auto;
 }
 
-/* 软件信息：标识 + 名称/版本徽章 + 标语 */
+/* 软件信息：左应用、右作者，各 32-48px 标识 + 两行文字 */
 .about-soft {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-6);
+  align-items: center;
+}
+
+.about-soft__item {
   display: flex;
   gap: var(--vt-space-3);
   align-items: center;
+}
+
+.about-soft__avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--vt-primary-text);
+  background: color-mix(in srgb, var(--vt-primary) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--vt-primary) 32%, transparent);
+  border-radius: var(--vt-radius-lg);
 }
 
 .about-soft__mark {
@@ -166,7 +200,8 @@ onMounted(async () => {
 
 .about-feature {
   padding: var(--vt-space-4);
-  background: var(--vt-bg-sunken);
+  background: var(--vt-bg-card);
+  border: 1px solid var(--vt-divider);
   border-radius: var(--vt-radius-sm);
 }
 
@@ -189,8 +224,14 @@ onMounted(async () => {
 
 .about-compliance {
   margin: 0;
-  font-size: var(--vt-font-size-lg);
+  font-size: var(--vt-font-size-base);
   line-height: 1.7;
   color: var(--vt-text-secondary);
+}
+
+.about-compliance--muted {
+  margin-top: var(--vt-space-2);
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
 }
 </style>

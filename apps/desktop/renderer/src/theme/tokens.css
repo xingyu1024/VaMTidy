@@ -15,6 +15,8 @@
   --vt-bg-modal: #2c2c32;
   --vt-bg-popover: #48484e;
   --vt-bg-sunken: #0b0b0f;
+  /* 顶栏/侧栏底色（原版实测深色 #18181c、浅色 #fafafa，与内容区 #101014/#fff 分层） */
+  --vt-bg-chrome: #18181c;
 
   /* 半透明叠色：hover/pressed 叠在任何层上都成立 */
   --vt-bg-hover: rgb(255 255 255 / 6%);
@@ -54,7 +56,7 @@
 
   /* ── 圆角（实测：卡片/列表 4px、缩略图 4-8px、KPI 图标圆 10px） ── */
   --vt-radius-xs: 2px; /* 骨架屏、极小元素 */
-  --vt-radius-sm: 4px; /* 卡片、列表项、徽章、输入框（原版主用值） */
+  --vt-radius-sm: 3px; /* 卡片、列表项、徽章、输入框（原版 n-card 实测 3px） */
   --vt-radius-md: 6px; /* 出现位置卡片、路径显示、缩略图 */
   --vt-radius-lg: 8px; /* 服饰卡片、启动磁贴、图标容器 */
   --vt-radius-xl: 10px; /* KPI 图标圆 */
@@ -122,6 +124,7 @@
   --vt-bg-modal: #ffffff;
   --vt-bg-popover: #ffffff;
   --vt-bg-sunken: #fafafc;
+  --vt-bg-chrome: #fafafa;
 
   --vt-bg-hover: rgb(0 0 0 / 4%);
   --vt-bg-active: rgb(0 0 0 / 7%);

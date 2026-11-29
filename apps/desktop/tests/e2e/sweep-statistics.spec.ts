@@ -180,11 +180,15 @@ test('统计页复用扫描结果并随清理更新真实指标', async () => {
     await expect(fixture.page.locator('.stats__progress')).toHaveCount(0)
     const kpis = fixture.page.locator('.stats__kpi')
     await expect(kpis.filter({ hasText: 'VAR 总数' })).toContainText('3')
-    await expect(kpis.filter({ hasText: '创作者数' })).toContainText('2')
-    await expect(kpis.filter({ hasText: '重复占用' })).toContainText('10 B')
+    // 创作者数 / 重复占用 / 健康分口径从 KPI 行移入概况卡补充行（原版 3 个 KPI）
+    await expect(fixture.page.locator('.stats__creators')).toContainText('2')
+    await expect(fixture.page.locator('.stats__duplicate')).toContainText('10B')
+    await expect(fixture.page.locator('.stats__health-copy')).toContainText('不代表依赖完整性')
+
+    // 资源分析标签页：作者排行与多版本包表
+    await fixture.page.getByRole('tab', { name: '资源分析' }).click()
     await expect(fixture.page.locator('.stats__rank-list')).toContainText('Acme')
     await expect(fixture.page.locator('.stats__version-list')).toContainText('2 / 1')
-    await expect(fixture.page.locator('.stats__health-copy')).toContainText('不代表依赖完整性')
 
     await openRoute(fixture.page, 'resources/sweep')
     await fixture.page.getByRole('button', { name: '开始清理', exact: true }).first().click()
@@ -197,7 +201,7 @@ test('统计页复用扫描结果并随清理更新真实指标', async () => {
     await openRoute(fixture.page, 'launch/dataStatistics')
     await expect(fixture.page.locator('.stats__progress')).toHaveCount(0)
     await expect(kpis.filter({ hasText: 'VAR 总数' })).toContainText('2')
-    await expect(kpis.filter({ hasText: '重复占用' })).toContainText('0 B')
+    await expect(fixture.page.locator('.stats__duplicate')).toContainText('0 B')
   } finally {
     await fixture.cleanup()
   }

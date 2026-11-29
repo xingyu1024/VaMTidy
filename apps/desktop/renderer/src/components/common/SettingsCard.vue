@@ -49,8 +49,8 @@ withDefaults(
   gap: var(--vt-space-4);
   align-items: flex-start;
   justify-content: space-between;
-  padding: var(--vt-space-3) var(--vt-space-4);
-  border-bottom: 1px solid var(--vt-divider);
+  /* 原版 n-card 标题在内容流内（无分隔线、无独立标题条） */
+  padding: var(--vt-space-3) var(--vt-space-4) 0;
 }
 
 .settings-card__title-group {
@@ -59,9 +59,11 @@ withDefaults(
 
 .settings-card__title {
   margin: 0;
-  font-size: var(--vt-font-size-md);
-  font-weight: 600;
-  color: var(--vt-text-secondary);
+  /* 原版 default-font-bold fontsize-18 */
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.6;
+  color: var(--vt-text-primary);
 }
 
 .settings-card__hint {

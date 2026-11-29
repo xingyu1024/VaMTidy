@@ -3,27 +3,31 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { NAlert, NButton, NIcon, useMessage } from 'naive-ui'
-import type { LibrarySizeBucketKey } from '@vamtidy/contracts'
+import type { LibraryVarFile } from '@vamtidy/contracts'
 import { calculateLibraryHealth } from '@vamtidy/vam-formats'
 import PageTitle from '../../components/common/PageTitle.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import TagTabs from '../../components/common/TagTabs.vue'
 import TaskProgress from '../../components/common/TaskProgress.vue'
+import Panel from '../../components/common/Panel.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import { useAppStore } from '../../stores/app'
 import { useLibraryStore } from '../../stores/library'
+import { api } from '../../api'
+import { PRESET_CATEGORIES, PRESET_SCAN_DIRS } from '../../utils/preset-dependencies'
 
 /**
- * 数据统计（原版 statistics，看板型 T3）。
+ * 数据统计（原版 statistics）。
  *
- * 视觉按 1.2.2 实测重做：
- * - KPI 卡：40px 图标容器（圆角 10px）+ 值 23px/650 + tabular-nums；
- * - 下方为下划线标签页（总览 / 评分标注 / 趋势洞察）；
- * - 健康环 126px（conic-gradient 自绘，不引入图表库）；
- * - 类别条 7px、圆角 999px；排行行名次徽章圆角 6px、条圆角 7px + 悬停流光。
+ * 版面按 1.2.2 实测 DOM 重排（2026-11-29）：
+ * - 四个下划线标签：总览概况 / 资源分析 / 评分标注 / 趋势洞察；
+ * - 总览概况：一张「概况」卡（3 个 KPI：总资源包数 / 总文件大小 / 预设数量）
+ *   + 一张「存储空间分布」卡（目录名称 / 文件数 / 大小 / 占比 / 操作，按
+ *   AddonPackages 一级目录递归聚合）；
+ * - 资源分析：「作者 TOP 20」「文件大小分布（7 档）」「多版本包 TOP 20」；
+ * - 评分标注 / 趋势洞察：数据层尚未实现，明确说明缺什么，不放购买引导。
  *
- * 原版整页会员制，本仓本地全量开放（D-03），不出现「演示价/了解赞助」等
- * 购买引导；数据不足时只说明「还缺什么数据」，不暗示需要付费。
+ * 健康分口径不变（只衡量重复占用，见 D-19），作为「概况」卡的补充指标。
  */
 
 const { t } = useI18n()
@@ -32,24 +36,30 @@ const appStore = useAppStore()
 const libraryStore = useLibraryStore()
 const message = useMessage()
 
-type TabKey = 'overview' | 'annotations' | 'trends'
+type TabKey = 'overview' | 'resources' | 'ratings' | 'trends'
 
 const activeTab = ref<TabKey>('overview')
+const presetCount = ref<number | null>(null)
 const hasRoot = computed(() => Boolean(appStore.activeGameRoot))
 const hasResult = computed(() => libraryStore.result?.root === appStore.activeGameRoot)
+const files = computed<readonly LibraryVarFile[]>(() =>
+  hasResult.value ? libraryStore.result?.files ?? [] : []
+)
 const stats = computed(() =>
-  hasResult.value ? libraryStore.stats : {
-    totalVars: 0,
-    totalSize: 0,
-    creatorCount: 0,
-    duplicateGroups: 0,
-    duplicateFiles: 0,
-    duplicateBytes: 0,
-    multiVersionGroups: 0,
-    sizeBuckets: [],
-    topCreators: [],
-    versionGroups: []
-  }
+  hasResult.value
+    ? libraryStore.stats
+    : {
+        totalVars: 0,
+        totalSize: 0,
+        creatorCount: 0,
+        duplicateGroups: 0,
+        duplicateFiles: 0,
+        duplicateBytes: 0,
+        multiVersionGroups: 0,
+        sizeBuckets: [],
+        topCreators: [],
+        versionGroups: []
+      }
 )
 const loading = computed(() => libraryStore.scanning)
 const progressPercent = computed(() =>
@@ -60,13 +70,6 @@ const progressPercent = computed(() =>
 const duplicateRatio = computed(() =>
   stats.value.totalSize > 0 ? Math.round((stats.value.duplicateBytes / stats.value.totalSize) * 100) : 0
 )
-const distribution = computed(() => {
-  const max = Math.max(...stats.value.sizeBuckets.map((bucket) => bucket.size), 1)
-  return stats.value.sizeBuckets.map((bucket) => ({
-    ...bucket,
-    percent: Math.round((bucket.size / max) * 100)
-  }))
-})
 const healthScore = computed(() => calculateLibraryHealth(stats.value))
 const healthHint = computed(() => {
   if (stats.value.totalVars === 0) return t('pages.dataStatistics.emptyHint')
@@ -78,66 +81,159 @@ const scanIssues = computed(() =>
   hasResult.value ? libraryStore.result?.issues.length ?? 0 : 0
 )
 
-/** 健康环的 conic-gradient 角度 */
-const healthRingStyle = computed(() => ({
-  background: `conic-gradient(var(--vt-primary) ${healthScore.value * 3.6}deg, var(--vt-divider) 0deg)`
-}))
-
 const tabs = computed(() => [
-  { key: 'overview', label: t('pages.dataStatistics.overview') },
-  { key: 'annotations', label: t('pages.dataStatistics.annotations') },
-  { key: 'trends', label: t('pages.dataStatistics.trends') }
+  { key: 'overview', label: t('pages.dataStatistics.tabs.overview') },
+  { key: 'resources', label: t('pages.dataStatistics.tabs.resources') },
+  { key: 'ratings', label: t('pages.dataStatistics.tabs.ratings') },
+  { key: 'trends', label: t('pages.dataStatistics.tabs.trends') }
 ])
 
 const kpis = computed(() => [
   {
     key: 'vars',
     label: t('pages.dataStatistics.totalVars'),
-    value: String(stats.value.totalVars),
-    icon: 'cube' as const
+    value: `${stats.value.totalVars.toLocaleString()}${t('pages.dataStatistics.unitItem')}`,
+    icon: 'cube' as const,
+    tone: 'green'
   },
   {
     key: 'size',
     label: t('pages.dataStatistics.totalSize'),
     value: formatBytes(stats.value.totalSize),
-    icon: 'folder' as const
+    icon: 'folder' as const,
+    tone: 'blue'
   },
   {
-    key: 'creators',
-    label: t('pages.dataStatistics.creators'),
-    value: String(stats.value.creatorCount),
-    icon: 'star' as const
-  },
-  {
-    key: 'duplicates',
-    label: t('pages.dataStatistics.duplicateWaste'),
-    value: formatBytes(stats.value.duplicateBytes),
-    icon: 'sweep' as const
+    key: 'presets',
+    label: t('pages.dataStatistics.presets'),
+    value: presetCount.value === null ? '—' : `${presetCount.value.toLocaleString()}${t('pages.dataStatistics.unitItem')}`,
+    icon: 'preset' as const,
+    tone: 'violet'
   }
 ])
+
+/** 存储空间分布：按 AddonPackages 一级目录递归聚合（原版同口径）。 */
+interface DirRow {
+  name: string
+  path: string
+  count: number
+  size: number
+  ratio: number
+}
+
+const addonDir = computed(() =>
+  appStore.activeGameRoot
+    ? `${appStore.activeGameRoot.replace(/[\\/]+$/, '').replace(/\\/g, '/')}/AddonPackages`
+    : ''
+)
+
+const dirRows = computed<DirRow[]>(() => {
+  const base = addonDir.value
+  if (!base) return []
+  const total = stats.value.totalSize || 1
+  const buckets = new Map<string, { count: number; size: number }>()
+  for (const file of files.value) {
+    const normalized = file.filePath.replace(/\\/g, '/')
+    if (!normalized.startsWith(`${base}/`)) continue
+    const rest = normalized.slice(base.length + 1)
+    const parts = rest.split('/')
+    const key = parts.length > 1 ? parts[0] : ''
+    const entry = buckets.get(key) ?? { count: 0, size: 0 }
+    entry.count += 1
+    entry.size += file.size
+    buckets.set(key, entry)
+  }
+  const rows: DirRow[] = [...buckets.entries()].map(([name, entry]) => ({
+    name: name || t('pages.dataStatistics.rootDir'),
+    path: name ? `${base}/${name}` : base,
+    count: entry.count,
+    size: entry.size,
+    ratio: (entry.size / total) * 100
+  }))
+  return rows.sort((a, b) => b.size - a.size)
+})
+
+/** 文件大小分布：与原版一致的 7 档区间。 */
+const SIZE_RANGES = computed(() => [
+  { key: 'lt1', label: '<1MB', max: 1024 * 1024 },
+  { key: '1-10', label: '1-10MB', max: 10 * 1024 * 1024 },
+  { key: '10-50', label: '10-50MB', max: 50 * 1024 * 1024 },
+  { key: '50-100', label: '50-100MB', max: 100 * 1024 * 1024 },
+  { key: '100-500', label: '100-500MB', max: 500 * 1024 * 1024 },
+  { key: '500-1g', label: '500MB-1GB', max: 1024 * 1024 * 1024 },
+  { key: 'gt1g', label: '>1GB', max: Number.POSITIVE_INFINITY }
+])
+
+const sizeDistribution = computed(() => {
+  const counts = new Map<string, number>(SIZE_RANGES.value.map((range) => [range.key, 0]))
+  for (const file of files.value) {
+    const range = SIZE_RANGES.value.find((item) => file.size < item.max) ?? SIZE_RANGES.value.at(-1)!
+    counts.set(range.key, (counts.get(range.key) ?? 0) + 1)
+  }
+  const total = files.value.length || 1
+  return SIZE_RANGES.value.map((range) => ({
+    key: range.key,
+    label: range.label,
+    count: counts.get(range.key) ?? 0,
+    percent: Math.round(((counts.get(range.key) ?? 0) / total) * 100)
+  }))
+})
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B'
   const units = ['B', 'KB', 'MB', 'GB', 'TB']
   const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
-  return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 1)} ${units[index]}`
+  return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 2)}${units[index]}`
+}
+
+async function countPresets(): Promise<void> {
+  const root = appStore.activeGameRoot
+  if (!root) {
+    presetCount.value = null
+    return
+  }
+  try {
+    const groups = await Promise.all(
+      PRESET_CATEGORIES.map((category) =>
+        Promise.all(
+          PRESET_SCAN_DIRS[category].map(async (relative) => {
+            const dir = `${root}\\${relative.replace(/\//g, '\\')}`
+            const exists = (await api.fs.exists(dir)) as boolean
+            if (!exists) return 0
+            const list = (await api.fs.getAllFiles(dir, ['.vap', '.json'])) as string[]
+            return list.length
+          })
+        )
+      )
+    )
+    presetCount.value = groups.flat(2).reduce((sum, count) => sum + count, 0)
+  } catch {
+    presetCount.value = null
+  }
 }
 
 async function refresh(force = false): Promise<void> {
   if (!appStore.activeGameRoot) return
   try {
-    await libraryStore.scan(
-      appStore.activeGameRoot,
-      { includeOldVersions: true, checkDependencies: true },
-      force
-    )
+    await Promise.all([
+      libraryStore.scan(
+        appStore.activeGameRoot,
+        { includeOldVersions: true, checkDependencies: true },
+        force
+      ),
+      countPresets()
+    ])
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   }
 }
 
-function sizeBucketLabel(key: LibrarySizeBucketKey): string {
-  return t(`pages.dataStatistics.buckets.${key}`)
+async function openDir(path: string): Promise<void> {
+  try {
+    await api.path.openFolder(path)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
 }
 
 onMounted(refresh)
@@ -147,11 +243,13 @@ onMounted(refresh)
   <div class="stats">
     <PageTitle :title="t('pages.dataStatistics.title')">
       <template #actions>
-        <NButton size="small" secondary :loading="loading" :disabled="!hasRoot" @click="refresh(true)">
+        <NButton size="small" :loading="loading" :disabled="!hasRoot" @click="refresh(true)">
           {{ t('pages.dataStatistics.refresh') }}
         </NButton>
       </template>
     </PageTitle>
+
+    <TagTabs v-model:value="activeTab" :items="tabs" class="stats__tabs" />
 
     <div v-if="hasRoot" class="stats__body">
       <TaskProgress
@@ -169,137 +267,195 @@ onMounted(refresh)
         {{ t('pages.dataStatistics.scanFailed') }}
       </NAlert>
 
-      <!-- KPI 卡：40px 图标圆 + 23px 数值 -->
-      <div class="stats__kpis">
-        <div v-for="kpi in kpis" :key="kpi.key" class="stats__kpi">
-          <span class="stats__kpi-icon">
-            <NIcon size="20"><AppIcon :name="kpi.icon" /></NIcon>
-          </span>
-          <div class="stats__kpi-body">
-            <span class="stats__kpi-label">{{ kpi.label }}</span>
-            <span class="stats__kpi-value vt-num">{{ kpi.value }}</span>
+      <!-- ── 总览概况 ── -->
+      <template v-if="activeTab === 'overview'">
+        <Panel class="stats__card">
+          <div class="stats__card-head">
+            <h2 class="stats__card-title">{{ t('pages.dataStatistics.overviewTitle') }}</h2>
           </div>
-        </div>
-      </div>
-
-      <TagTabs v-model:value="activeTab" :items="tabs" class="stats__tabs" />
-
-      <!-- 总览 -->
-      <div v-if="activeTab === 'overview'" class="stats__panels">
-        <!-- 健康度：环 + 文案 -->
-        <section class="stats__panel">
-          <header class="stats__panel-head">
-            <span class="stats__panel-title">{{ t('pages.dataStatistics.health') }}</span>
-          </header>
-          <div class="stats__health">
-            <div class="stats__ring" :style="healthRingStyle">
-              <div class="stats__ring-inner">
-                <strong class="vt-num">{{ healthScore }}</strong>
-                <span>{{ t('pages.dataStatistics.healthScore') }}</span>
+          <div class="stats__card-body">
+            <div class="stats__kpis">
+              <div v-for="kpi in kpis" :key="kpi.key" class="stats__kpi">
+                <span class="stats__kpi-icon" :class="`stats__kpi-icon--${kpi.tone}`">
+                  <NIcon size="20"><AppIcon :name="kpi.icon" /></NIcon>
+                </span>
+                <div class="stats__kpi-body">
+                  <span class="stats__kpi-label">{{ kpi.label }}</span>
+                  <span class="stats__kpi-value vt-num">{{ kpi.value }}</span>
+                </div>
               </div>
             </div>
-            <div class="stats__health-copy">
+            <!-- 健康分与重复占用：原版概况卡只有 3 个 KPI，本仓把 D-19 的
+                 健康分口径与「重复占用」并进同一行补充说明，保证口径可见。 -->
+            <p class="stats__health-copy">
+              <span>{{ t('pages.dataStatistics.health') }}</span>
+              <strong class="vt-num">{{ healthScore }}</strong>
               <span class="stats__health-hint">{{ healthHint }}</span>
-              <div class="stats__health-metrics">
-                <span>
-                  {{ t('pages.dataStatistics.duplicateGroups') }}
-                  <strong class="vt-num">{{ stats.duplicateGroups }}</strong>
-                </span>
-                <span>
-                  {{ t('pages.dataStatistics.multiVersionGroups') }}
-                  <strong class="vt-num">{{ stats.multiVersionGroups }}</strong>
+              <span class="stats__duplicate">
+                {{ t('pages.dataStatistics.duplicateWaste') }}
+                <strong class="vt-num">{{ formatBytes(stats.duplicateBytes) }}</strong>
+              </span>
+              <span class="stats__creators">
+                {{ t('pages.dataStatistics.creators') }}
+                <strong class="vt-num">{{ stats.creatorCount }}</strong>
+              </span>
+              <span class="stats__note">{{ t('pages.dataStatistics.healthHint') }}</span>
+            </p>
+          </div>
+        </Panel>
+
+        <Panel class="stats__card">
+          <div class="stats__card-head">
+            <h2 class="stats__card-title">{{ t('pages.dataStatistics.storageTitle') }}</h2>
+          </div>
+          <div class="stats__card-body stats__card-body--flush">
+            <table class="stats__table">
+              <thead>
+                <tr>
+                  <th class="stats__th">{{ t('pages.dataStatistics.colDir') }}</th>
+                  <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.colCount') }}</th>
+                  <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.colSize') }}</th>
+                  <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.colShare') }}</th>
+                  <th class="stats__th stats__th--action">{{ t('pages.dataStatistics.colActions') }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in dirRows" :key="row.path">
+                  <td class="stats__td">
+                    <span class="stats__dir-name">{{ row.name }}</span>
+                  </td>
+                  <td class="stats__td stats__td--num vt-num">{{ row.count }}</td>
+                  <td class="stats__td stats__td--num vt-num">{{ formatBytes(row.size) }}</td>
+                  <td class="stats__td stats__td--num vt-num">{{ row.ratio.toFixed(1) }}%</td>
+                  <td class="stats__td stats__td--action">
+                    <NButton
+                      quaternary
+                      circle
+                      size="tiny"
+                      :aria-label="t('pages.dataStatistics.openDir')"
+                      @click="openDir(row.path)"
+                    >
+                      <template #icon><NIcon size="15"><AppIcon name="folder" /></NIcon></template>
+                    </NButton>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-if="dirRows.length === 0" class="stats__empty">
+              {{ loading ? t('common.loading') : t('pages.dataStatistics.emptyHint') }}
+            </p>
+          </div>
+        </Panel>
+      </template>
+
+      <!-- ── 资源分析 ── -->
+      <template v-else-if="activeTab === 'resources'">
+        <Panel class="stats__card">
+          <div class="stats__card-head">
+            <h2 class="stats__card-title">{{ t('pages.dataStatistics.creatorRank') }}</h2>
+          </div>
+          <div class="stats__card-body">
+            <div v-if="stats.topCreators.length > 0" class="stats__rank-list">
+              <div
+                v-for="(creator, index) in stats.topCreators.slice(0, 20)"
+                :key="creator.creator"
+                class="stats__rank-row"
+              >
+                <span class="stats__rank-index vt-num">{{ index + 1 }}</span>
+                <span class="stats__rank-name" :title="creator.creator">{{ creator.creator }}</span>
+                <span class="stats__rank-meta vt-num">{{ creator.count }}</span>
+                <span class="stats__rank-meta vt-num">
+                  {{ ((creator.size / (stats.totalSize || 1)) * 100).toFixed(1) }}%
                 </span>
               </div>
-              <p class="stats__note">{{ t('pages.dataStatistics.healthHint') }}</p>
             </div>
+            <p v-else class="stats__empty">{{ t('pages.dataStatistics.noCreatorData') }}</p>
           </div>
-        </section>
+        </Panel>
 
-        <!-- 文件大小分布 -->
-        <section class="stats__panel">
-          <header class="stats__panel-head">
-            <span class="stats__panel-title">{{ t('pages.dataStatistics.categoryDist') }}</span>
-          </header>
-          <div v-if="stats.totalVars > 0" class="stats__bars">
-            <div v-for="item in distribution" :key="item.key" class="stats__bar-row">
-              <span class="stats__bar-label" :title="sizeBucketLabel(item.key)">
-                {{ sizeBucketLabel(item.key) }} · {{ item.count }}
-              </span>
-              <span class="stats__bar-track">
-                <span class="stats__bar-fill" :style="{ width: `${item.percent}%` }"></span>
-              </span>
-              <span class="stats__bar-value vt-num">{{ formatBytes(item.size) }}</span>
+        <Panel class="stats__card">
+          <div class="stats__card-head">
+            <h2 class="stats__card-title">{{ t('pages.dataStatistics.sizeDist') }}</h2>
+          </div>
+          <div class="stats__card-body">
+            <div v-if="stats.totalVars > 0" class="stats__bars">
+              <div v-for="item in sizeDistribution" :key="item.key" class="stats__bar-row">
+                <span class="stats__bar-label">{{ item.label }}</span>
+                <span class="stats__bar-track">
+                  <span class="stats__bar-fill" :style="{ width: `${item.percent}%` }"></span>
+                </span>
+                <span class="stats__bar-value vt-num">{{ item.percent }}%</span>
+              </div>
             </div>
+            <p v-else class="stats__empty">{{ t('pages.dataStatistics.emptyHint') }}</p>
           </div>
-          <p v-else class="stats__empty">{{ t('pages.dataStatistics.emptyHint') }}</p>
-        </section>
+        </Panel>
 
-        <!-- 作者排行 -->
-        <section class="stats__panel">
-          <header class="stats__panel-head">
-            <span class="stats__panel-title">{{ t('pages.dataStatistics.creatorRank') }}</span>
-          </header>
-          <div v-if="stats.topCreators.length > 0" class="stats__rank-list">
-            <div v-for="(creator, index) in stats.topCreators.slice(0, 6)" :key="creator.creator" class="stats__rank-row">
-              <span class="stats__rank-index vt-num">{{ index + 1 }}</span>
-              <span class="stats__rank-name" :title="creator.creator">{{ creator.creator }}</span>
-              <span class="stats__rank-meta vt-num">{{ creator.count }} · {{ formatBytes(creator.size) }}</span>
-            </div>
+        <Panel class="stats__card">
+          <div class="stats__card-head">
+            <h2 class="stats__card-title">{{ t('pages.dataStatistics.versionTop') }}</h2>
           </div>
-          <p v-else class="stats__empty">{{ t('pages.dataStatistics.noCreatorData') }}</p>
-        </section>
-
-        <!-- 多版本包 TOP -->
-        <section class="stats__panel">
-          <header class="stats__panel-head">
-            <span class="stats__panel-title">{{ t('pages.dataStatistics.versionTop') }}</span>
-          </header>
-          <div v-if="stats.versionGroups.length > 0" class="stats__version-list">
-            <div v-for="group in stats.versionGroups.slice(0, 6)" :key="group.packageName" class="stats__version-row">
-              <span class="stats__version-name" :title="group.packageName">{{ group.packageName }}</span>
-              <span class="stats__version-meta vt-num">{{ group.versions.join(' / ') }}</span>
-            </div>
+          <div class="stats__card-body stats__card-body--flush">
+            <table class="stats__table">
+              <thead>
+                <tr>
+                  <th class="stats__th stats__th--num">#</th>
+                  <th class="stats__th">{{ t('pages.dataStatistics.colPackage') }}</th>
+                  <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.colVersions') }}</th>
+                  <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.colLatest') }}</th>
+                  <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.colTotalSize') }}</th>
+                </tr>
+              </thead>
+              <tbody class="stats__version-list">
+                <tr v-for="(group, index) in stats.versionGroups.slice(0, 20)" :key="group.packageName">
+                  <td class="stats__td stats__td--num vt-num">{{ index + 1 }}</td>
+                  <td class="stats__td">
+                    <span class="stats__version-name" :title="group.packageName">{{ group.packageName }}</span>
+                  </td>
+                  <td class="stats__td stats__td--num vt-num">{{ group.versions.length }}</td>
+                  <td class="stats__td stats__td--num vt-num">
+                    {{ group.versions[0] }} / {{ group.versions.at(-1) }}
+                  </td>
+                  <td class="stats__td stats__td--num vt-num">{{ formatBytes(group.size) }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-if="stats.versionGroups.length === 0" class="stats__empty">
+              {{ t('pages.dataStatistics.emptyHint') }}
+            </p>
           </div>
-          <p v-else class="stats__empty">{{ t('pages.dataStatistics.emptyHint') }}</p>
-        </section>
+        </Panel>
+      </template>
 
-        <!-- 重复占用汇总 -->
-        <section class="stats__panel stats__panel--wide">
-          <header class="stats__panel-head">
-            <span class="stats__panel-title">{{ t('pages.dataStatistics.duplicateWaste') }}</span>
-          </header>
-          <div class="stats__duplicate-summary">
-            <strong class="vt-num">{{ formatBytes(stats.duplicateBytes) }}</strong>
-            <span>{{ stats.duplicateFiles }} {{ t('pages.dataStatistics.duplicateFiles') }}</span>
-            <NButton size="small" secondary @click="router.push('/resources/sweep')">
-              {{ t('pages.sweep.sweepNow') }}
+      <!-- ── 评分标注 / 趋势洞察：数据层未实现 ── -->
+      <template v-else>
+        <Panel class="stats__card">
+          <div class="stats__card-head">
+            <h2 class="stats__card-title">
+              {{ activeTab === 'ratings' ? t('pages.dataStatistics.tabs.ratings') : t('pages.dataStatistics.tabs.trends') }}
+            </h2>
+          </div>
+          <div class="stats__card-body">
+            <p class="stats__empty">{{ t('pages.dataStatistics.notReady') }}</p>
+            <NButton size="small" secondary @click="router.push('/resources/collection')">
+              {{ t('pages.dataStatistics.goCollection') }}
             </NButton>
           </div>
-        </section>
-      </div>
-
-      <!-- 评分标注 / 趋势洞察：数据层未实现，统一说明缺什么 -->
-      <div v-else class="stats__panels">
-        <section class="stats__panel stats__panel--wide">
-          <header class="stats__panel-head">
-            <span class="stats__panel-title">
-              {{
-                activeTab === 'annotations'
-                  ? t('pages.dataStatistics.annotations')
-                  : t('pages.dataStatistics.trends')
-              }}
-            </span>
-          </header>
-          <p class="stats__empty">{{ t('pages.dataStatistics.emptyHint') }}</p>
-        </section>
-      </div>
+        </Panel>
+      </template>
     </div>
 
     <EmptyState
       v-else
       :description="t('pages.start.noRoot')"
       :hint="t('pages.dataStatistics.emptyHint')"
-    />
+    >
+      <template #action>
+        <NButton type="primary" @click="router.push('/resources/libraryDir')">
+          {{ t('pages.sweep.goLibrary') }}
+        </NButton>
+      </template>
+    </EmptyState>
   </div>
 </template>
 
@@ -310,6 +466,10 @@ onMounted(refresh)
   gap: var(--vt-space-4);
   height: 100%;
   min-height: 0;
+}
+
+.stats__tabs {
+  flex: none;
 }
 
 .stats__body {
@@ -325,22 +485,48 @@ onMounted(refresh)
   flex: none;
 }
 
-/* KPI 网格 */
+/* 卡片：原版 n-card（3px 圆角 + 1px 边框）+ 18px 标题条 */
+.stats__card {
+  flex: none;
+}
+
+.stats__card-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  /* 原版 n-card-header 实测：padding 19px 24px 20px、无下分隔线 */
+  padding: 19px 24px 20px;
+}
+
+.stats__card-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--vt-text-primary);
+}
+
+.stats__card-body {
+  /* 原版 n-card__content：左右 24px、底部 20px，顶部由 header 的 20px 承担 */
+  padding: 0 24px 20px;
+}
+
+.stats__card-body--flush {
+  padding: 0 24px 20px;
+}
+
+/* 原版 kpi-cards：3 列、gap 12px、卡内 40px 图标 + 标签/数值两行 */
 .stats__kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--vt-space-3);
 }
 
-/* 原版 kpi-card：图标 40px 圆角 10px、值 23px/650 */
 .stats__kpi {
   display: flex;
   gap: var(--vt-space-3);
   align-items: center;
-  padding: var(--vt-space-3) var(--vt-space-4);
-  background: var(--vt-bg-card);
-  border: 1px solid var(--vt-divider);
-  border-radius: var(--vt-radius-sm);
+  padding: var(--vt-space-2) 0;
 }
 
 .stats__kpi-icon {
@@ -350,9 +536,22 @@ onMounted(refresh)
   justify-content: center;
   width: 40px;
   height: 40px;
-  color: var(--vt-primary-text);
-  background: color-mix(in srgb, var(--vt-primary) 13%, transparent);
   border-radius: var(--vt-radius-xl);
+}
+
+.stats__kpi-icon--green {
+  color: var(--vt-success);
+  background: rgb(24 160 88 / 20%);
+}
+
+.stats__kpi-icon--blue {
+  color: var(--vt-info);
+  background: rgb(32 128 240 / 20%);
+}
+
+.stats__kpi-icon--violet {
+  color: #a06cf5;
+  background: rgb(138 43 226 / 20%);
 }
 
 .stats__kpi-body {
@@ -363,7 +562,7 @@ onMounted(refresh)
 }
 
 .stats__kpi-label {
-  font-size: var(--vt-font-size-sm);
+  font-size: var(--vt-font-size-base);
   color: var(--vt-text-tertiary);
 }
 
@@ -373,119 +572,121 @@ onMounted(refresh)
   line-height: 1.2;
 }
 
-.stats__tabs {
-  flex: none;
-}
-
-/* 面板网格 */
-.stats__panels {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
-  gap: var(--vt-space-3);
-}
-
-.stats__panel {
+/* 健康分补充行：沿用原有钩子（统计口径说明必须可见） */
+.stats__health-copy {
   display: flex;
-  flex-direction: column;
-  min-height: 200px;
-  padding: var(--vt-space-4);
-  background: var(--vt-bg-card);
-  border: 1px solid var(--vt-divider);
-  border-radius: var(--vt-radius-sm);
-}
-
-.stats__panel--wide {
-  grid-column: 1 / -1;
-  min-height: 140px;
-}
-
-.stats__panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: var(--vt-space-3);
-}
-
-.stats__panel-title {
-  font-size: var(--vt-font-size-md);
-  font-weight: 600;
-  color: var(--vt-text-secondary);
-}
-
-/* 健康环：126px、10px 内边距、内层卡片底 */
-.stats__health {
-  display: flex;
-  gap: 22px;
-  align-items: center;
-}
-
-.stats__ring {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 126px;
-  height: 126px;
-  padding: 10px;
-  border-radius: 50%;
-}
-
-.stats__ring-inner {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
-  background: var(--vt-bg-card);
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1px rgb(128 128 128 / 16%);
-}
-
-.stats__ring-inner strong {
-  font-size: 30px;
-  line-height: 1;
-}
-
-.stats__ring-inner span {
-  margin-top: 5px;
+  flex-wrap: wrap;
+  gap: var(--vt-space-2);
+  align-items: baseline;
+  margin: var(--vt-space-3) 0 0;
   font-size: var(--vt-font-size-sm);
   color: var(--vt-text-tertiary);
 }
 
-.stats__health-copy {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--vt-space-2);
-  min-width: 0;
+.stats__health-copy strong {
+  font-size: var(--vt-font-size-lg);
+  color: var(--vt-text-primary);
 }
 
 .stats__health-hint {
-  font-size: var(--vt-font-size-md);
   color: var(--vt-text-secondary);
+}
+
+.stats__duplicate,
+.stats__creators {
+  color: var(--vt-text-secondary);
+}
+
+.stats__duplicate strong,
+.stats__creators strong {
+  margin-left: 4px;
+  color: var(--vt-text-primary);
 }
 
 .stats__note {
-  margin: 0;
-  font-size: var(--vt-font-size-sm);
-  line-height: 1.5;
-  color: var(--vt-text-tertiary);
+  flex-basis: 100%;
 }
 
-.stats__health-metrics {
-  display: flex;
-  gap: var(--vt-space-3-5);
-  font-size: var(--vt-font-size-sm);
-  color: var(--vt-text-tertiary);
+/* 表格：原版 n-data-table 深色表头 #26262a、行内 8px 内边距 */
+.stats__table {
+  width: 100%;
+  border-collapse: collapse;
 }
 
-.stats__health-metrics strong {
-  margin-left: 4px;
-  font-size: var(--vt-font-size-lg);
+.stats__th {
+  padding: 8px;
+  font-size: var(--vt-font-size-base);
+  font-weight: 500;
+  color: var(--vt-text-primary);
+  text-align: left;
+  background: var(--vt-bg-modal);
+}
+
+.stats__th--num,
+.stats__td--num {
+  text-align: right;
+}
+
+.stats__th--action,
+.stats__td--action {
+  width: 60px;
+  text-align: center;
+}
+
+.stats__td {
+  padding: 8px;
+  font-size: var(--vt-font-size-base);
   color: var(--vt-text-secondary);
+  border-bottom: 1px solid var(--vt-divider);
 }
 
-/* 类别条：高 7px、圆角 999px */
+.stats__dir-name,
+.stats__version-name {
+  color: var(--vt-text-primary);
+}
+
+.stats__rank-list,
+.stats__version-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.stats__rank-row {
+  display: flex;
+  gap: var(--vt-space-3);
+  align-items: center;
+  min-height: 28px;
+}
+
+.stats__rank-index {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  font-size: var(--vt-font-size-sm);
+  background: var(--vt-bg-hover);
+  border-radius: var(--vt-radius-md);
+}
+
+.stats__rank-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--vt-font-size-base);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stats__rank-meta {
+  flex: none;
+  min-width: 56px;
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+  text-align: right;
+}
+
+/* 类别条：高 7px、圆角 999px、标签列 90px */
 .stats__bars {
   display: flex;
   flex-direction: column;
@@ -501,10 +702,8 @@ onMounted(refresh)
 
 .stats__bar-label {
   flex: 0 0 90px;
-  overflow: hidden;
-  font-size: var(--vt-font-size-md);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-secondary);
 }
 
 .stats__bar-track {
@@ -526,73 +725,21 @@ onMounted(refresh)
 }
 
 .stats__bar-value {
-  flex: 0 0 auto;
+  flex: 0 0 48px;
   font-size: var(--vt-font-size-sm);
   color: var(--vt-text-tertiary);
   text-align: right;
 }
 
-.stats__rank-list,
-.stats__version-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-1);
-}
-
-.stats__rank-row,
-.stats__version-row {
-  display: flex;
-  gap: var(--vt-space-2);
-  align-items: center;
-  min-height: 28px;
-}
-
-.stats__rank-index {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  font-size: var(--vt-font-size-sm);
-  background: var(--vt-bg-hover);
-  border-radius: var(--vt-radius-sm);
-}
-
-.stats__rank-name,
-.stats__version-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--vt-font-size-md);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.stats__rank-meta,
-.stats__version-meta {
-  flex: none;
-  font-size: var(--vt-font-size-sm);
-  color: var(--vt-text-tertiary);
-}
-
-.stats__duplicate-summary {
-  display: flex;
-  gap: var(--vt-space-3);
-  align-items: center;
-}
-
-.stats__duplicate-summary strong {
-  font-size: var(--vt-font-size-3xl);
-}
-
-.stats__duplicate-summary span {
-  flex: 1;
-  color: var(--vt-text-tertiary);
-}
-
 .stats__empty {
-  margin: auto 0;
-  font-size: var(--vt-font-size-md);
+  margin: var(--vt-space-4) 0;
+  font-size: var(--vt-font-size-base);
   color: var(--vt-text-tertiary);
+}
+
+@media (max-width: 1200px) {
+  .stats__kpis {
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  }
 }
 </style>

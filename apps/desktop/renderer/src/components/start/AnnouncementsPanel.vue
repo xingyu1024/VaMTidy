@@ -45,23 +45,33 @@ onMounted(refresh)
 <template>
   <section class="start__announcements" :aria-label="t('pages.start.announcements.label')">
     <header class="announcements__header">
-      <div>
-        <h2>{{ t('pages.start.announcements.label') }}</h2>
+      <div class="announcements__heading">
+        <h2 class="announcements__title">{{ t('pages.start.announcements.label') }}</h2>
         <span v-if="unreadCount" class="announcements__badge">{{ unreadCount }}</span>
       </div>
-      <NButton size="tiny" quaternary :loading="loading" @click="refresh">
-        <template #icon><NIcon :size="15"><AppIcon name="refresh" /></NIcon></template>
+      <NButton size="small" :loading="loading" @click="refresh">
+        <template #icon><NIcon :size="16"><AppIcon name="refresh" /></NIcon></template>
         {{ t('common.refresh') }}
       </NButton>
     </header>
+    <!-- 原版公告为卡片列表：正文在上，灰色「日期 · 发布」行在下 -->
     <div class="announcements__list">
-      <button v-for="item in items" :key="item.id" type="button" class="announcement" @click="open(item)">
+      <!-- 原版卡片只有正文与「日期 · 发布」两行；标题仅作为无障碍名称保留 -->
+      <button
+        v-for="item in items"
+        :key="item.id"
+        type="button"
+        class="announcement"
+        :aria-label="`${t(item.titleKey)}：${t(item.bodyKey)}`"
+        @click="open(item)"
+      >
         <span v-if="!startStore.announcementReadMap[item.id]" class="announcement__unread" aria-hidden="true"></span>
-        <span class="announcement__meta">
-          <strong>{{ t(item.titleKey) }}</strong>
-          <time :datetime="item.publishedAt">{{ dateOf(item.publishedAt) }}</time>
-        </span>
         <span class="announcement__body">{{ t(item.bodyKey) }}</span>
+        <span class="announcement__meta">
+          <time :datetime="item.publishedAt">{{ dateOf(item.publishedAt) }}</time>
+          <span class="announcement__sep">·</span>
+          <span>{{ t('pages.start.announcements.sourceTag') }}</span>
+        </span>
       </button>
     </div>
     <p class="announcements__source">{{ t('pages.start.announcements.source') }}</p>
@@ -69,38 +79,38 @@ onMounted(refresh)
 </template>
 
 <style scoped>
+/* 原版公告栏：标题 18px 粗体 + 右侧刷新；下方为可滚动卡片列表 */
 .start__announcements {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
   overflow: hidden;
-  background: var(--vt-bg-card);
-  border: 1px solid var(--vt-divider);
-  border-radius: var(--vt-radius-lg);
 }
 
 .announcements__header {
   display: flex;
+  flex: none;
   align-items: center;
   justify-content: space-between;
-  min-height: 54px;
-  padding: 0 var(--vt-space-4);
-  border-bottom: 1px solid var(--vt-divider);
+  min-height: 29px;
+  margin-bottom: var(--vt-space-4);
 }
 
-.announcements__header > div {
+.announcements__heading {
   display: flex;
   gap: var(--vt-space-2);
   align-items: center;
 }
 
-.announcements__header h2,
-.folders__header h2 {
+.announcements__title {
   margin: 0;
-  font-size: var(--vt-font-size-lg);
+  font-size: 18px;
+  font-weight: 700;
   color: var(--vt-text-primary);
 }
 
+/* 未读数：贴在标题右侧的小计数（原版无此元素，属本仓未读追踪的可视化） */
 .announcements__badge {
   display: grid;
   place-items: center;
@@ -118,75 +128,70 @@ onMounted(refresh)
   flex: 1;
   flex-direction: column;
   gap: var(--vt-space-3);
-  padding: var(--vt-space-4);
-  overflow: hidden;
+  min-height: 0;
+  padding-right: var(--vt-space-4);
+  overflow: auto;
 }
 
+/* 原版 n-card--hoverable：卡片色 + 1px 边框 + 20px 24px 内边距 */
 .announcement {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--vt-space-2);
+  gap: var(--vt-space-3);
   width: 100%;
-  padding: var(--vt-space-4);
+  padding: 20px 24px;
   font: inherit;
   color: inherit;
   text-align: left;
   cursor: pointer;
-  background: var(--vt-bg-base);
-  border: 1px solid transparent;
-  border-radius: var(--vt-radius-md);
+  background: var(--vt-bg-card);
+  border: 1px solid var(--vt-divider);
+  border-radius: var(--vt-radius-sm);
+  transition: border-color 0.2s ease;
 }
 
 .announcement:hover {
-  border-color: color-mix(in srgb, var(--vt-primary) 35%, transparent);
+  border-color: var(--vt-border-strong);
 }
 
 .announcement__unread {
   position: absolute;
-  top: 18px;
-  right: 16px;
-  width: 7px;
-  height: 7px;
+  top: 10px;
+  right: 10px;
+  width: 6px;
+  height: 6px;
   background: var(--vt-primary);
   border-radius: 50%;
 }
 
-.announcement__meta {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding-right: 12px;
-}
-
-.announcement__meta strong {
-  font-size: var(--vt-font-size-md);
+.announcement__body {
+  font-size: var(--vt-font-size-base);
+  line-height: 1.6;
   color: var(--vt-text-primary);
 }
 
-.announcement__meta time,
+/* 原版 meta 行：opacity .5 —— 日期 · 发布 */
+.announcement__meta {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-primary);
+  opacity: 0.5;
+}
+
 .announcements__source {
+  flex: none;
+  margin: var(--vt-space-2) 0 0;
   font-size: var(--vt-font-size-xs);
   color: var(--vt-text-tertiary);
-}
-
-.announcement__body {
-  font-size: var(--vt-font-size-sm);
-  line-height: 1.75;
-  color: var(--vt-text-secondary);
-}
-
-.announcements__source {
-  margin: 0;
-  padding: 0 var(--vt-space-4) var(--vt-space-3);
   text-align: right;
 }
 
 @media (max-height: 760px) {
-  .announcements__header { min-height: 44px; }
-  .announcements__list { gap: var(--vt-space-2); padding: var(--vt-space-3); }
-  .announcement { gap: 6px; padding: 10px var(--vt-space-3); }
-  .announcement__body { font-size: var(--vt-font-size-sm); line-height: 1.55; }
-  .announcements__source { padding-bottom: var(--vt-space-2); }
+  .announcements__header { margin-bottom: var(--vt-space-3); }
+  .announcements__list { gap: var(--vt-space-2); }
+  .announcement { gap: var(--vt-space-2); padding: 14px 16px; }
 }
 </style>
