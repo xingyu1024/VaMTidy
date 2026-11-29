@@ -2,8 +2,8 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { NButton, NIcon, NLayout, NMenu, type MenuOption } from 'naive-ui'
-import { MENU, ROUTE_TO_SECTION, type RouteSection } from '@vamtidy/contracts'
+import { NButton, NIcon, NLayout, NMenu, NTooltip, type MenuOption } from 'naive-ui'
+import { MENU, ROUTE_TO_SECTION, type RouteSection, type ThemeMode } from '@vamtidy/contracts'
 import { useAppStore } from '../stores/app'
 import { useGameLaunch } from '../composables/useGameLaunch'
 import { renderMenuIcon } from '../components/common/menu-icons'
@@ -88,7 +88,13 @@ function onSideMenuSelect(key: string): void {
   void router.push(key)
 }
 
-/** 侧栏底部：主题快速切换（原版这里没有，本仓保留为可用性增强）。 */
+/** 顶栏明暗快捷切换（原版顶栏太阳图标）：dark → light → auto 循环。 */
+const THEME_CYCLE: readonly ThemeMode[] = ['dark', 'light', 'auto']
+function cycleTheme(): void {
+  const idx = THEME_CYCLE.indexOf(appStore.theme)
+  const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length]
+  void appStore.setTheme(next)
+}
 </script>
 
 <template>
@@ -139,6 +145,30 @@ function onSideMenuSelect(key: string): void {
           >
             {{ t('pages.start.launchGame') }}
           </NButton>
+          <NTooltip trigger="hover">
+            <template #trigger>
+              <NButton
+                size="small"
+                quaternary
+                circle
+                :aria-label="t('pages.theme.modeToggle')"
+                @click="cycleTheme"
+              >
+                <template #icon>
+                  <NIcon size="16">
+                    <svg v-if="appStore.isDark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
+                    </svg>
+                    <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <circle cx="12" cy="12" r="4" />
+                      <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+                    </svg>
+                  </NIcon>
+                </template>
+              </NButton>
+            </template>
+            {{ t(`pages.theme.${appStore.theme}`) }}
+          </NTooltip>
           <NButton size="small" quaternary @click="router.push('/more/setting')">
             {{ t('pages.setting.title') }}
           </NButton>
@@ -168,8 +198,8 @@ function onSideMenuSelect(key: string): void {
       </NLayout>
     </div>
 
-    <!-- 底部状态条：原版主色实底 + 白字 -->
-    <footer class="app-bottom">
+    <!-- 底部状态条：原版主色实底 + 白字；个性化页可切换灰色背景 -->
+    <footer class="app-bottom" :class="{ 'app-bottom--gray': appStore.statusBarGray }">
       <div class="app-bottom__inner">
         <span class="app-bottom__text">{{ appStore.activeGameRoot || t('pages.start.noRoot') }}</span>
         <span class="app-bottom__text">VaMTidy</span>
@@ -315,6 +345,15 @@ function onSideMenuSelect(key: string): void {
   align-items: center;
   height: var(--vt-status-bar-height);
   background: var(--vt-primary);
+}
+
+/* 灰色背景态（原版个性化页「底部状态栏使用灰色背景」开关） */
+.app-bottom--gray {
+  background: var(--vt-bg-sunken);
+}
+
+.app-bottom--gray .app-bottom__text {
+  color: var(--vt-text-secondary);
 }
 
 .app-bottom__inner {

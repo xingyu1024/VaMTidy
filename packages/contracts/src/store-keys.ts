@@ -15,6 +15,8 @@ export const STORE_KEY = {
   theme: 'ui.theme',
   /** 主色（`#RRGGBB`）；hover/pressed 由 theme/color.ts 派生 */
   primaryColor: 'ui.primaryColor',
+  /** 底部状态栏使用灰色背景（原版个性化页开关，默认主色实底） */
+  statusBarGray: 'ui.statusBarGray',
   /** 界面语言 */
   locale: 'ui.locale',
   /** 侧栏折叠、表格列宽等界面记忆 */

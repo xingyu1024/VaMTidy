@@ -31,6 +31,8 @@ export const useAppStore = defineStore('app', () => {
   const locale = ref<LocaleCode>('zh-CN')
   /** 主色：与原版一致由用户自选，默认 #FF7692（1.2.2 实测默认值） */
   const primaryColor = ref<string>(DEFAULT_PRIMARY)
+  /** 底部状态栏灰色背景（原版个性化页开关；默认 false 即主色实底） */
+  const statusBarGray = ref(false)
   const gameRoots = ref<string[]>([])
   const activeGameRoot = ref('')
   const ready = ref(false)
@@ -59,12 +61,13 @@ export const useAppStore = defineStore('app', () => {
         return undefined
       }
     }
-    const [storedTheme, storedLocale, roots, active, primary] = await Promise.all([
+    const [storedTheme, storedLocale, roots, active, primary, grayBar] = await Promise.all([
       read(STORE_KEY.theme),
       read(STORE_KEY.locale),
       read(STORE_KEY.gameRoots),
       read(STORE_KEY.activeGameRoot),
-      read(STORE_KEY.primaryColor)
+      read(STORE_KEY.primaryColor),
+      read(STORE_KEY.statusBarGray)
     ])
 
     if (storedTheme === 'dark' || storedTheme === 'light' || storedTheme === 'auto') {
@@ -77,6 +80,7 @@ export const useAppStore = defineStore('app', () => {
     if (Array.isArray(roots)) gameRoots.value = roots as string[]
     if (typeof active === 'string') activeGameRoot.value = active
     if (typeof primary === 'string' && HEX_COLOR.test(primary)) primaryColor.value = primary
+    if (typeof grayBar === 'boolean') statusBarGray.value = grayBar
 
     applyThemeAttr()
     // `auto` 模式下系统切换深浅色要跟着变，否则 CSS 变量与 Naive 主题会脱节。
@@ -110,6 +114,18 @@ export const useAppStore = defineStore('app', () => {
       await api.store.set(STORE_KEY.primaryColor, normalized)
     } catch (error) {
       primaryColor.value = previous
+      throw error
+    }
+  }
+
+  /** 底部状态栏灰色背景开关：立即生效并持久化（失败回滚，避免重启回退）。 */
+  async function setStatusBarGray(next: boolean): Promise<void> {
+    const previous = statusBarGray.value
+    statusBarGray.value = next
+    try {
+      await api.store.set(STORE_KEY.statusBarGray, next)
+    } catch (error) {
+      statusBarGray.value = previous
       throw error
     }
   }
@@ -152,6 +168,7 @@ export const useAppStore = defineStore('app', () => {
     theme,
     locale,
     primaryColor,
+    statusBarGray,
     gameRoots,
     activeGameRoot,
     ready,
@@ -161,6 +178,7 @@ export const useAppStore = defineStore('app', () => {
     hydrate,
     setTheme,
     setPrimaryColor,
+    setStatusBarGray,
     setLocale: setLocaleAndPersist,
     addGameRoot,
     removeGameRoot,

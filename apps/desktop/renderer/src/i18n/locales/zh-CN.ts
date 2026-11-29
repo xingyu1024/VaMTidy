@@ -18,20 +18,20 @@ export default {
     items: {
       start: '开始',
       gameBody: '游戏本体',
-      demand: '依赖管理',
+      demand: '按需启动',
       hub: 'VaM Hub',
       dataStatistics: '数据统计',
-      updates: '更新',
+      updates: '更新内容',
       libraryDir: '库目录',
-      varfile: 'VAR 文件',
-      collection: '收藏夹',
+      varfile: 'Var文件',
+      collection: '合集标注',
       download: '下载',
       clothing: '服饰',
-      sweep: '附加包清理',
-      preset: '预设',
-      favorites: '我的收藏',
+      sweep: '清理',
+      preset: '游戏预设',
+      favorites: '收藏和隐藏',
       setting: '设置',
-      theme: '主题',
+      theme: '个性化',
       about: '关于'
     }
   },
@@ -141,7 +141,7 @@ export default {
       }
     },
     gameBody: {
-      title: '游戏本体',
+      title: '我的游戏本体',
       subtitle: '本体版本、插件与运行环境',
       version: '本体版本',
       plugins: '插件',
@@ -149,7 +149,7 @@ export default {
       notDetected: '未检测到本体'
     },
     demand: {
-      title: '依赖管理',
+      title: '按需启动',
       subtitle: '检查 VAR 依赖完整性并补齐缺失包',
       scan: '开始检查',
       missing: '缺失依赖',
@@ -200,7 +200,7 @@ export default {
       refresh: '刷新'
     },
     updates: {
-      title: '更新',
+      title: '更新内容',
       subtitle: '检查 VaMTidy 与游戏本体更新',
       checkNow: '立即检查',
       versions: '版本信息',
@@ -211,7 +211,7 @@ export default {
       checkFailed: '检查失败'
     },
     libraryDir: {
-      title: '库目录',
+      title: '我的库目录',
       subtitle: '管理 VaM 安装目录与子目录',
       addRoot: '添加目录',
       removeRoot: '移除',
@@ -221,7 +221,7 @@ export default {
       itemCount: '文件数'
     },
     varfile: {
-      title: 'VAR 文件',
+      title: '我的var文件',
       subtitle: '浏览、检查与整理 VAR 包',
       fileName: '文件名',
       creator: '作者',
@@ -239,7 +239,7 @@ export default {
       emptyHint: '请确认库根下的 AddonPackages 目录里有 .var 文件。'
     },
     collection: {
-      title: '收藏夹',
+      title: '合集标注',
       subtitle: '按收藏清单整理 VAR 包',
       create: '新建收藏夹',
       namePlaceholder: '收藏夹名称',
@@ -277,7 +277,7 @@ export default {
       importVar: '导入 .var'
     },
     clothing: {
-      title: '服饰',
+      title: '服饰资源',
       subtitle: '按包与标签整理服饰资源',
       allClothing: '全部服饰',
       byVar: '按 VAR 分组',
@@ -313,7 +313,7 @@ export default {
       colSize: '大小'
     },
     sweep: {
-      title: '附加包清理',
+      title: '清理',
       subtitle: '递归识别重复与旧版本包，确认后安全删除',
       duplicates: '重复包',
       orphans: '孤立包',
@@ -374,7 +374,7 @@ export default {
       }
     },
     preset: {
-      title: '预设',
+      title: '我的游戏预设',
       subtitle: '管理预设文件与其依赖',
       byPackage: '按包分组',
       missingDeps: '缺失依赖',
@@ -408,7 +408,7 @@ export default {
       selectedSummary: '已选 {n} 个预设'
     },
     favorites: {
-      title: '我的收藏',
+      title: '收藏和隐藏',
       subtitle: '已标记为收藏的包与场景',
       remove: '取消收藏',
       empty: '还没有收藏项'
@@ -432,15 +432,23 @@ export default {
       resetDefaults: '恢复默认设置'
     },
     theme: {
-      title: '主题',
+      title: '个性化设置',
       subtitle: '外观与配色',
       dark: '深色',
       light: '浅色',
       auto: '跟随系统',
-      preview: '预览',
+      modeToggle: '切换深浅色',
+      colorConfig: '主题色配置',
+      current: '当前',
+      resetDefault: '还原默认',
+      customColor: '自定义颜色',
+      pickColorHint: '使用取色器选择任意颜色',
+      grayStatusBar: '底部状态栏使用灰色背景',
+      presetSchemes: '预设颜色方案',
       primaryColor: '主色',
       primaryColorHint: '主色用于按钮、选中态与强调元素；悬停与按下色自动派生。',
-      presetColors: '预设配色'
+      presetColors: '预设配色',
+      preview: '预览'
     },
     about: {
       title: '关于',

@@ -15,20 +15,20 @@ export default {
     items: {
       start: 'Start',
       gameBody: 'Game',
-      demand: 'Dependencies',
+      demand: 'On-Demand Launch',
       hub: 'VaM Hub',
       dataStatistics: 'Statistics',
       updates: 'Updates',
       libraryDir: 'Library',
-      varfile: 'VAR Files',
-      collection: 'Collections',
+      varfile: 'Var Files',
+      collection: 'Collection Tags',
       download: 'Downloads',
       clothing: 'Clothing',
-      sweep: 'Sweep Addons',
-      preset: 'Presets',
-      favorites: 'Favorites',
+      sweep: 'Cleanup',
+      preset: 'Game Presets',
+      favorites: 'Favorites & Hidden',
       setting: 'Settings',
-      theme: 'Theme',
+      theme: 'Personalization',
       about: 'About'
     }
   },
@@ -138,7 +138,7 @@ export default {
       }
     },
     gameBody: {
-      title: 'Game',
+      title: 'My Game',
       subtitle: 'Game version, plugins and runtime',
       version: 'Version',
       plugins: 'Plugins',
@@ -146,7 +146,7 @@ export default {
       notDetected: 'Not detected'
     },
     demand: {
-      title: 'Dependencies',
+      title: 'On-Demand Launch',
       subtitle: 'Check VAR dependency completeness',
       scan: 'Scan now',
       missing: 'Missing',
@@ -208,7 +208,7 @@ export default {
       checkFailed: 'Check failed'
     },
     libraryDir: {
-      title: 'Library',
+      title: 'My Library',
       subtitle: 'Manage VaM installation folders',
       addRoot: 'Add folder',
       removeRoot: 'Remove',
@@ -218,7 +218,7 @@ export default {
       itemCount: 'Files'
     },
     varfile: {
-      title: 'VAR Files',
+      title: 'My Var Files',
       subtitle: 'Browse and inspect VAR packages',
       fileName: 'File name',
       creator: 'Creator',
@@ -236,7 +236,7 @@ export default {
       emptyHint: 'Make sure the AddonPackages folder under your library root contains .var files.'
     },
     collection: {
-      title: 'Collections',
+      title: 'Collection Tags',
       subtitle: 'Organize VAR packages into lists',
       create: 'New collection',
       namePlaceholder: 'Collection name',
@@ -274,7 +274,7 @@ export default {
       importVar: 'Import .var'
     },
     clothing: {
-      title: 'Clothing',
+      title: 'Clothing Resources',
       subtitle: 'Organize clothing by package and tag',
       allClothing: 'All clothing',
       byVar: 'By VAR',
@@ -310,7 +310,7 @@ export default {
       colSize: 'Size'
     },
     sweep: {
-      title: 'Sweep Addons',
+      title: 'Cleanup',
       subtitle: 'Recursively find duplicate and outdated packages, then delete safely',
       duplicates: 'Duplicates',
       orphans: 'Orphans',
@@ -371,7 +371,7 @@ export default {
       }
     },
     preset: {
-      title: 'Presets',
+      title: 'My Game Presets',
       subtitle: 'Manage preset files and their dependencies',
       byPackage: 'By package',
       missingDeps: 'Missing dependencies',
@@ -405,7 +405,7 @@ export default {
       selectedSummary: '{n} presets selected'
     },
     favorites: {
-      title: 'Favorites',
+      title: 'Favorites & Hidden',
       subtitle: 'Packages and scenes marked as favorite',
       remove: 'Unfavorite',
       empty: 'No favorites yet'
@@ -430,16 +430,24 @@ export default {
       resetDefaults: 'Reset to defaults'
     },
     theme: {
-      title: 'Theme',
+      title: 'Personalization',
       subtitle: 'Appearance and colors',
       dark: 'Dark',
       light: 'Light',
       auto: 'Follow system',
-      preview: 'Preview',
+      modeToggle: 'Toggle light/dark',
+      colorConfig: 'Accent color',
+      current: 'Current',
+      resetDefault: 'Reset to default',
+      customColor: 'Custom color',
+      pickColorHint: 'Pick any color with the color picker',
+      grayStatusBar: 'Use a gray background for the status bar',
+      presetSchemes: 'Preset color schemes',
       primaryColor: 'Accent color',
       primaryColorHint:
         'Accent color drives buttons, selection and emphasis. Hover and pressed shades are derived automatically.',
-      presetColors: 'Preset colors'
+      presetColors: 'Preset colors',
+      preview: 'Preview'
     },
     about: {
       title: 'About',

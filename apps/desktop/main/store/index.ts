@@ -26,6 +26,7 @@ interface StoreSchema {
   [STORE_KEY.activeGameRoot]: string
   [STORE_KEY.theme]: ThemeMode
   [STORE_KEY.primaryColor]: string
+  [STORE_KEY.statusBarGray]: boolean
   [STORE_KEY.locale]: LocaleCode
   [STORE_KEY.uiState]: Record<string, unknown>
   [STORE_KEY.netLine]: string
@@ -60,6 +61,7 @@ export function getStore(): ElectronStore<StoreSchema> {
       [STORE_KEY.activeGameRoot]: '',
       [STORE_KEY.theme]: 'dark',
       [STORE_KEY.primaryColor]: '#FF7692',
+      [STORE_KEY.statusBarGray]: false,
       [STORE_KEY.locale]: 'zh-CN',
       [STORE_KEY.uiState]: {},
       [STORE_KEY.netLine]: 'default',

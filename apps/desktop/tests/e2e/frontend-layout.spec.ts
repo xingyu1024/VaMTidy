@@ -219,7 +219,8 @@ test('浅色主题的主色文字与填充前景满足 AA 对比度', async () =
   const { page, cleanup } = await launchApp()
   try {
     await openRoute(page, 'more/theme')
-    await page.locator('.n-radio').filter({ hasText: '浅色' }).click()
+    // 明暗切换已移到顶栏太阳图标（对齐原版）：dark → light
+    await page.getByRole('button', { name: '切换深浅色' }).click()
     const contrast = await page.evaluate(() => {
       const luminance = (hex: string): number => {
         const channels = [1, 3, 5].map((index) => {
@@ -251,7 +252,10 @@ test('跟随系统主题切换时 Naive UI 与 CSS 令牌同步', async () => {
   try {
     await page.emulateMedia({ colorScheme: 'dark' })
     await openRoute(page, 'more/theme')
-    await page.locator('.n-radio').filter({ hasText: '跟随系统' }).click()
+    // 顶栏切换循环：dark → light → auto
+    const modeToggle = page.getByRole('button', { name: '切换深浅色' })
+    await modeToggle.click()
+    await modeToggle.click()
     await openRoute(page, 'more/setting')
     await expect(page.locator('.n-base-selection-label').first()).toHaveCSS(
       'background-color',

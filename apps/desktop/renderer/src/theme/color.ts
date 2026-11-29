@@ -126,14 +126,16 @@ export function primaryForeground(primary: string): string {
 /** 1.2.2 默认主色（主题页 `DEFAULT_PRIMARY` 实测值）。 */
 export const DEFAULT_PRIMARY = '#FF7692'
 
-/** 主题页预设色板（原版可见色值；其余为按同一饱和度的补充）。 */
+/** 主题页预设色板（原版 1.2.2 实测 10 色，顺序与色值照搬）。 */
 export const PRESET_PRIMARY_COLORS: readonly { key: string; color: string }[] = [
   { key: 'rose', color: '#FF7692' },
+  { key: 'orange', color: '#FF8F1F' },
   { key: 'blue', color: '#18A0FB' },
   { key: 'teal', color: '#00D4AA' },
+  { key: 'violet', color: '#8B5CF6' },
   { key: 'red', color: '#EF4444' },
-  { key: 'violet', color: '#8A2BE2' },
-  { key: 'amber', color: '#E59837' },
-  { key: 'indigo', color: '#6366F1' },
-  { key: 'green', color: '#18A058' }
+  { key: 'blue2', color: '#3B82F6' },
+  { key: 'green', color: '#10B981' },
+  { key: 'amber', color: '#F59E0B' },
+  { key: 'cyan', color: '#06B6D4' }
 ]

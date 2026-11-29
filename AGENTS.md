@@ -66,7 +66,7 @@ apps/desktop/renderer/src/    Vue 3 + Naive UI
 packages/contracts/           IPC 契约唯一事实源
   src/channels.ts             182 个 handler + 17 个推送事件
   src/errors.ts               三段式错误码（14 个）
-  src/store-keys.ts           15 个自主命名配置键
+  src/store-keys.ts           18 个自主命名配置键
   src/routes.ts               3 分区 / 17 叶子菜单表
   src/types.ts                跨层域类型
 
@@ -161,7 +161,7 @@ pnpm dist:portable   # 便携版
 
 骨架已完成并可运行，界面已按 1.2.2 实测 CSS 全量重做（U10）：
 
-- **契约**：182 通道 / 17 推送 / 14 错误码 / 17 配置键 / 17 路由，全部有测试守护。
+- **契约**：182 通道 / 17 推送 / 14 错误码 / 18 配置键 / 17 路由，全部有测试守护。
 - **主进程**：18 个 ipc 模块（另有 `index.ts` 注册入口与 `router.ts` 封装），
   182 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
 - **preload**：白名单桥，**只暴露 `api` 一个命名空间**（D-16；不再透传
@@ -173,6 +173,9 @@ pnpm dist:portable   # 便携版
   开始页已补齐双栏轮播/本地公告、分库根常用文件夹与 JSON 导入导出、
   自动/自定义启动设置，以及顶栏与开始页共用的真实启动逻辑；启动条可区分
   检测中/可启动/无库根/缺失文件并提供直达修复入口（U11、U12、D-20）。
+  U13 逐页对拍修正：侧栏/页标题文案对齐原版实测，个性化页重写为「主题色配置」
+  单卡（当前色徽章+还原默认+取色器+灰色状态栏开关+10 色预设），顶栏加明暗快捷
+  切换，新增 `ui.statusBarGray` 键（D-23 记录外壳/设置页剩余差异）。
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
