@@ -138,7 +138,7 @@ test('无库根时资源操作禁用，空态提供前往库目录的入口', as
 
     for (const action of actions) {
       await openRoute(page, action.route)
-      const button = page.locator(action.selector).filter({ hasText: /刷新|重新扫描/ }).first()
+      const button = page.locator(action.selector).filter({ hasText: /刷新|重新扫描|检查索引/ }).first()
       await expect(button, `${action.route} 的扫描操作应禁用`).toBeDisabled()
       const libraryButton = page
         .locator('.app-content .empty-state')

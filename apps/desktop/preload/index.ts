@@ -107,10 +107,21 @@ const api = {
   },
   clothing: {
     parse: (varPath: string, gameRoot: string) => invoke(CHANNEL.clothingParse, varPath, gameRoot),
+    prepareIndex: (gameRoot: string) => invoke(CHANNEL.clothingPrepareIndex, gameRoot),
     getCache: () => invoke(CHANNEL.clothingGetCache),
+    setCache: (value: unknown) => invoke(CHANNEL.clothingSetCache, value),
     clearCache: () => invoke(CHANNEL.clothingClearCache),
     getCacheMeta: () => invoke(CHANNEL.clothingGetCacheMeta),
-    getCachePage: (request: unknown) => invoke(CHANNEL.clothingGetCachePage, request)
+    getCachePage: (request: unknown) => invoke(CHANNEL.clothingGetCachePage, request),
+    unloadCache: () => invoke(CHANNEL.clothingUnloadCache),
+    updateCacheItem: (varPath: string, internalPath: string, tags: string[]) =>
+      invoke(CHANNEL.clothingUpdateCacheItem, varPath, internalPath, tags),
+    saveUserTags: (varPath: string, internalPath: string, tags: string[]) =>
+      invoke(CHANNEL.clothingSaveUserTags, varPath, internalPath, tags),
+    getThumbnail: (varPath: string, entryPath: string) =>
+      invoke(CHANNEL.clothingGetThumbnail, varPath, entryPath),
+    getThumbnailBatch: (requests: { varPath: string; entryPath: string }[]) =>
+      invoke(CHANNEL.clothingGetThumbnailBatch, requests)
   },
   // 胶囊通道组中的预设依赖解析：保留既有 IPC 契约，仅由本地解析服务实现。
   capsule: {

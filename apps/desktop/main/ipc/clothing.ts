@@ -1,15 +1,19 @@
 import { CHANNEL, AppError, ERROR_CODE } from '@vamtidy/contracts'
+import type { ClothingPageRequest } from '@vamtidy/contracts'
 import { handle } from './router'
 import { createLogger } from '../log'
+import { getClothingIndexService } from '../services/clothing'
 
 const log = createLogger('ClothingService')
 
 /**
- * 服饰解析（原版为会员专属，本仓本地全量开放）。
+ * 服饰索引（原版为会员专属，本仓本地全量开放）。
  *
  * 取证：1.2.2 有 15 条 c:c* 通道 + 独立 ClothingCacheService / ClothingIndexCapsule，
  * 带分级缓存（prepareIndex / getCacheMeta / getCachePage / updateCacheItem）。
- * 逐条实现属服饰域轮次；本轮固定通道形状，明确抛 notImplemented 而非静默返回假数据。
+ * 本轮实现索引主链路：未索引检测 → 逐包解析写索引 → 分页查询 → 标签回写 →
+ * 缩略图读取；场景服饰匹配（scanForeignScene / matchForeignScene）与自定义解析
+ * 仍留待后续轮次，明确抛 notImplemented 而非静默返回假数据。
  */
 
 const NOT_READY = (): never => {
@@ -21,21 +25,34 @@ const NOT_READY = (): never => {
 }
 
 export function registerClothingHandlers(): void {
-  handle(CHANNEL.clothingParse, NOT_READY)
+  const svc = (): ReturnType<typeof getClothingIndexService> => getClothingIndexService()
+
+  handle(CHANNEL.clothingParse, async (_e, varPath: string) => svc().buildIndex(varPath))
   handle(CHANNEL.clothingParseCustom, NOT_READY)
-  handle(CHANNEL.clothingSaveUserTags, NOT_READY)
-  handle(CHANNEL.clothingGetThumbnail, () => null)
-  handle(CHANNEL.clothingGetThumbnailBatch, () => [])
+  handle(CHANNEL.clothingSaveUserTags, async (_e, varPath: string, internalPath: string, tags: string[]) =>
+    svc().updateTags(varPath, internalPath, tags)
+  )
+  handle(CHANNEL.clothingGetThumbnail, async (_e, varPath: string, entryPath: string) =>
+    svc().thumbnail(varPath, entryPath)
+  )
+  handle(CHANNEL.clothingGetThumbnailBatch, async (_e, requests: { varPath: string; entryPath: string }[]) =>
+    Promise.all(requests.map((r) => svc().thumbnail(r.varPath, r.entryPath)))
+  )
   handle(CHANNEL.clothingScanForeignScene, () => [])
   handle(CHANNEL.clothingMatchForeignScene, () => [])
   handle(CHANNEL.clothingGetCache, () => null)
   handle(CHANNEL.clothingSetCache, () => true)
-  handle(CHANNEL.clothingClearCache, () => true)
-  handle(CHANNEL.clothingPrepareIndex, () => ({ ok: true }))
-  handle(CHANNEL.clothingGetCacheMeta, () => null)
-  handle(CHANNEL.clothingGetCachePage, () => [])
+  handle(CHANNEL.clothingClearCache, async () => {
+    await svc().clear()
+    return true
+  })
+  handle(CHANNEL.clothingPrepareIndex, async (_e, gameRoot: string) => svc().prepareIndex(gameRoot))
+  handle(CHANNEL.clothingGetCacheMeta, async () => svc().getMeta())
+  handle(CHANNEL.clothingGetCachePage, async (_e, request: ClothingPageRequest) => svc().getPage(request))
   handle(CHANNEL.clothingUnloadCache, () => true)
-  handle(CHANNEL.clothingUpdateCacheItem, () => true)
+  handle(CHANNEL.clothingUpdateCacheItem, async (_e, varPath: string, internalPath: string, tags: string[]) =>
+    svc().updateTags(varPath, internalPath, tags)
+  )
 
-  log.info('clothing 通道已注册（解析待补）')
+  log.info('clothing 通道已注册（索引主链路已实现）')
 }

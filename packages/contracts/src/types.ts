@@ -164,6 +164,12 @@ export interface ClothingItem {
   internalPath: string
   /** 服饰类型：Clothing / Hair / ClothingItem / 场景内嵌等 */
   category: string
+  /** 物品名（目录末段） */
+  name: string
+  /** 作者（目录倒数第二段） */
+  creator: string
+  /** 性别分区（Female / Male 等） */
+  gender: string
   /** 内置标签 */
   builtinTags: string[]
   /** 用户标签 */
@@ -179,6 +185,28 @@ export interface ClothingCacheMeta {
   total: number
   /** 已扫描完成的 VAR 文件数 */
   scannedVars: number
+}
+
+/** 未建立索引（或索引已过期）的服饰 VAR。 */
+export interface UnindexedClothingVar {
+  varPath: string
+  fileName: string
+}
+
+export interface ClothingPageRequest {
+  keyword?: string
+  /** 命中内置或用户标签 */
+  tag?: string
+  gender?: string
+  page?: number
+  pageSize?: number
+}
+
+export interface ClothingPageResult {
+  items: ClothingItem[]
+  total: number
+  page: number
+  pageSize: number
 }
 
 export interface DownloadRequest {

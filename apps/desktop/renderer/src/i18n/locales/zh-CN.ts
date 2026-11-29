@@ -321,7 +321,27 @@ export default {
       colVar: '所属 VAR',
       colTags: '标签',
       colVariants: '变体',
-      colSize: '大小'
+      colSize: '大小',
+      colCreator: '创建者',
+      colGender: '分区',
+      genderFilter: '性别分区',
+      allGender: '全部',
+      indexedVars: '已索引 {n} 个 VAR',
+      checkIndex: '检查索引',
+      indexModal: {
+        title: '扫描到未索引的服饰 VAR',
+        desc: '以下 VAR 包尚未建立服饰索引，是否立即分析并写入索引？索引完成后即可按服饰搜索与筛选。',
+        empty: '没有待索引的服饰 VAR。',
+        skip: '跳过',
+        start: '开始索引',
+        progress: '索引中 {done}/{total}'
+      },
+      tagModal: {
+        title: '编辑用户标签',
+        hint: '为所选 {n} 件服饰设置用户标签，多个标签用英文逗号分隔。',
+        placeholder: '如：连衣裙, 夏季',
+        apply: '应用'
+      }
     },
     sweep: {
       title: '清理',

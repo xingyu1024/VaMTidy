@@ -655,7 +655,7 @@ U0/U1 是全局前置，先做；U2 影响面最大，需一页一页迁。
 | VAR 差异对比 | **已接入（2026-11-29，P4）**。清理页组行「对比」按钮打开 `VarDiffModal`，走 `capsule.varDiffEntries` 真实中央目录 diff；A/B 可换选与交换，状态/筛选/打包提示见 D-22；批量通道已实现待 UI 消费 |
 | 预设扫描 | **已接入**。`PresetPage` 的 `rows` 与依赖缺口标记使用真实解析结果 |
 | 统计聚合 | **已接入基础指标**。`DataStatisticsPage` 复用同一扫描结果，展示 VAR 数、字节、作者、重复占用、多版本包与大小分布；趋势/标注仍占位 |
-| 服饰索引 | 待实现：`ClothingPage` 的 `rows` + 缩略图（`src` 改为 base64 data URL） |
+| 服饰索引 | **已接入（2026-11-29，P7 首版）**。`ClothingPage` 走 `clothing.getCachePage/getCacheMeta` 真实索引；进入页 `prepareIndex` 检测未索引 VAR 弹「跳过/开始索引」；缩略图经 `clothing.getThumbnail` 读包内图片转 base64；性别侧栏 + 搜索 + 分页 + 用户标签回写。目录粒度、不读 `.vam`，见 D-25 |
 | 依赖解析 | 待接入下载页：`DownloadPage` 的 `missingDeps` 填充 |
 | 开始页库根与启动 | **已接入**。开始页与顶栏共用 `useGameLaunch`；自动/自定义目标经路径守卫后调用 `shell.openPath`，不拼命令行 |
 | 开始页常用文件夹 | **已接入**。按库根保存，支持快速添加、手动添加、移除与 JSON 导入/导出；导入按路径去重并限制 32 项 |

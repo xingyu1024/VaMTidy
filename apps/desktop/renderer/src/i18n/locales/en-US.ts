@@ -318,7 +318,27 @@ export default {
       colVar: 'VAR',
       colTags: 'Tags',
       colVariants: 'Variants',
-      colSize: 'Size'
+      colSize: 'Size',
+      colCreator: 'Creator',
+      colGender: 'Section',
+      genderFilter: 'Gender section',
+      allGender: 'All',
+      indexedVars: '{n} VARs indexed',
+      checkIndex: 'Check index',
+      indexModal: {
+        title: 'Unindexed clothing VARs found',
+        desc: 'These VAR packages have no clothing index yet. Analyze and write the index now? Once indexed you can search and filter by clothing.',
+        empty: 'No clothing VARs pending indexing.',
+        skip: 'Skip',
+        start: 'Start indexing',
+        progress: 'Indexing {done}/{total}'
+      },
+      tagModal: {
+        title: 'Edit user tags',
+        hint: 'Set user tags for the {n} selected clothing items; separate multiple tags with commas.',
+        placeholder: 'e.g. dress, summer',
+        apply: 'Apply'
+      }
     },
     sweep: {
       title: 'Cleanup',

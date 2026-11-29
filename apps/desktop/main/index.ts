@@ -7,6 +7,7 @@ import { setDialogWindowProvider } from './ipc/dialog'
 import { closeAllWatchers } from './ipc/watcher'
 import { createMainWindow, getMainWindow } from './window'
 import { closeVamIndex, configureVamIndex } from './services/vam-index'
+import { configureClothingIndex } from './services/clothing'
 
 const log = createLogger('MainWindow')
 
@@ -35,6 +36,7 @@ app.whenReady().then(() => {
 
   setDialogWindowProvider(() => BrowserWindow.getFocusedWindow() ?? getMainWindow())
   configureVamIndex(app.getPath('userData'))
+  configureClothingIndex(app.getPath('userData'))
 
   registerAllIpc({ verbose: is.dev })
   createWindow()

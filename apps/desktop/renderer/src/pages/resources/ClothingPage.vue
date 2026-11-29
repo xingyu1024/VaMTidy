@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, ref } from 'vue'
+import { computed, h, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
@@ -7,160 +7,223 @@ import {
   NDataTable,
   NIcon,
   NInput,
-  NSelect,
+  NModal,
+  NPagination,
   NTag,
-  type DataTableColumns,
-  type SelectOption
+  useMessage,
+  type DataTableColumns
 } from 'naive-ui'
 import PageTitle from '../../components/common/PageTitle.vue'
 import Panel from '../../components/common/Panel.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import Skeleton from '../../components/common/Skeleton.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
+import ClothingIndexModal from '../../components/clothing/ClothingIndexModal.vue'
 import { useAppStore } from '../../stores/app'
+import { api } from '../../api'
+import type {
+  ClothingCacheMeta,
+  ClothingItem,
+  ClothingPageResult,
+  UnindexedClothingVar
+} from '@vamtidy/contracts'
 
 /**
  * 服饰资源工作台（原版 clothing）。
  *
- * 视觉按 1.2.2 实测重做：
- * - 左侧 220px「服饰来源」侧栏（tree-item 34px、圆角 4px、非活动 opacity .72、
- *   活动项主色文字 + 主色 13% 背景）；
- * - 右侧缩略图网格 `auto-fit minmax(130px,1fr)`、gap 12px；
- * - 卡片圆角 8px、150px 黑底缩略图 + 渐变遮罩、来源徽章左上、创建者右上、
- *   名称压在底部渐变上；
- * - 保留表格视图切换。
+ * 视觉按 1.2.2 实测重做：左侧 220px 侧栏（tree-item 34px）、右侧缩略图网格
+ * auto-fit minmax(130px,1fr)、卡片 150px 黑底缩略图 + 渐变遮罩 + 来源/创建者徽章。
+ * 原版整页会员制，本仓本地全量开放（D-03），不出现赞助入口。
  *
- * 原版这一页整页会员制，本仓本地全量开放（D-03），因此**不出现赞助入口
- * 或能力标签**。
- *
- * 数据层（服饰解析与索引）尚未实现，列表为空并用 EmptyState 说明。
+ * 数据层为服饰索引：进入页面先查索引分页；再 prepareIndex 检测未索引 VAR，
+ * 有则弹「扫描到未索引的服饰 VAR」提示，逐包 parse 写索引后刷新。
+ * 缩略图按需经 clothing.getThumbnail 读包内图片（base64），不解包整包。
  */
 
 const { t } = useI18n()
 const router = useRouter()
+const message = useMessage()
 const appStore = useAppStore()
 
 type ViewMode = 'card' | 'table'
-type SourceKind = 'all' | 'var' | 'custom'
-
-interface ClothingRow {
-  id: string
-  name: string
-  creator: string
-  varFile: string
-  tags: string[]
-  variantCount: number
-  size: number
-  thumbnailPath?: string
-  source?: 'var' | 'custom'
-}
+type GenderFilter = 'all' | 'Female' | 'Male'
 
 const view = ref<ViewMode>('card')
 const keyword = ref('')
-const tagState = ref<'all' | 'user' | 'none'>('all')
-const sourceKind = ref<SourceKind>('all')
-const rows = ref<ClothingRow[]>([])
-const selectedIds = ref<string[]>([])
-const scanning = ref(false)
-const scanned = ref(false)
+const gender = ref<GenderFilter>('all')
+const items = ref<ClothingItem[]>([])
+const total = ref(0)
+const page = ref(1)
+const pageSize = ref(20)
+const loading = ref(false)
+const meta = ref<ClothingCacheMeta | null>(null)
+const thumbs = reactive<Record<string, string>>({})
+const selectedKeys = ref<string[]>([])
 
-const tagStateOptions = computed<SelectOption[]>(() => [
-  { label: t('pages.clothing.allTags'), value: 'all' },
-  { label: t('pages.clothing.onlyUserTags'), value: 'user' },
-  { label: t('pages.clothing.noUserTags'), value: 'none' }
-])
+const showIndexModal = ref(false)
+const unindexed = ref<UnindexedClothingVar[]>([])
+const indexing = ref(false)
+const indexDone = ref(0)
+
+const showTagModal = ref(false)
+const tagInput = ref('')
 
 const hasRoot = computed(() => Boolean(appStore.activeGameRoot))
 
-/** 来源侧栏：与原版 tree-item 结构一致（全部 / VAR 包 / 自定义）。 */
-const sourceItems = computed(() => [
-  { key: 'all' as const, label: t('pages.clothing.allClothing'), count: rows.value.length },
-  {
-    key: 'var' as const,
-    label: t('navigation.items.varfile'),
-    count: rows.value.filter((r) => (r.source ?? 'var') === 'var').length
-  },
-  {
-    key: 'custom' as const,
-    label: t('pages.clothing.byVar'),
-    count: rows.value.filter((r) => r.source === 'custom').length
-  }
-])
-
-const filtered = computed(() =>
-  rows.value.filter((row) => {
-    if (sourceKind.value !== 'all' && (row.source ?? 'var') !== sourceKind.value) return false
-    if (keyword.value) {
-      const kw = keyword.value.toLowerCase()
-      const hit =
-        row.name.toLowerCase().includes(kw) ||
-        row.creator.toLowerCase().includes(kw) ||
-        row.tags.some((tag) => tag.toLowerCase().includes(kw))
-      if (!hit) return false
-    }
-    if (tagState.value === 'user' && row.tags.length === 0) return false
-    if (tagState.value === 'none' && row.tags.length > 0) return false
-    return true
-  })
-)
-
-const totalVariants = computed(() => rows.value.reduce((sum, r) => sum + r.variantCount, 0))
-
-function formatBytes(bytes: number): string {
-  if (!bytes) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB']
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
-  return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`
+function itemKey(item: ClothingItem): string {
+  return `${item.varPath}|${item.internalPath}`
 }
 
-const columns = computed<DataTableColumns<ClothingRow>>(() => [
+const genderItems = computed(() => [
+  { key: 'all' as const, label: t('pages.clothing.allClothing'), count: meta.value?.total ?? 0 },
+  { key: 'Female' as const, label: 'Female', count: null },
+  { key: 'Male' as const, label: 'Male', count: null }
+])
+
+async function loadThumbs(list: ClothingItem[]): Promise<void> {
+  await Promise.all(
+    list.map(async (item) => {
+      if (!item.thumbnailPath) return
+      const key = itemKey(item)
+      if (thumbs[key]) return
+      try {
+        const res = (await api.clothing.getThumbnail(item.varPath, item.thumbnailPath)) as
+          | { base64: string; mime: string }
+          | null
+        if (res) thumbs[key] = `data:${res.mime};base64,${res.base64}`
+      } catch {
+        // 单张缩略图失败不影响列表
+      }
+    })
+  )
+}
+
+async function refresh(): Promise<void> {
+  loading.value = true
+  try {
+    const res = (await api.clothing.getCachePage({
+      keyword: keyword.value || undefined,
+      gender: gender.value === 'all' ? undefined : gender.value,
+      page: page.value,
+      pageSize: pageSize.value
+    })) as ClothingPageResult
+    items.value = res.items
+    total.value = res.total
+    meta.value = (await api.clothing.getCacheMeta()) as ClothingCacheMeta
+    await loadThumbs(res.items)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    loading.value = false
+  }
+}
+
+async function checkUnindexed(): Promise<void> {
+  if (!hasRoot.value) return
+  try {
+    const list = (await api.clothing.prepareIndex(appStore.activeGameRoot)) as UnindexedClothingVar[]
+    if (list.length > 0) {
+      unindexed.value = list
+      showIndexModal.value = true
+    }
+  } catch {
+    // 检测失败不阻塞页面
+  }
+}
+
+async function startIndex(paths: string[]): Promise<void> {
+  indexing.value = true
+  indexDone.value = 0
+  for (const path of paths) {
+    try {
+      await api.clothing.parse(path, appStore.activeGameRoot)
+    } catch {
+      // 单包失败跳过，继续其余
+    }
+    indexDone.value += 1
+  }
+  indexing.value = false
+  showIndexModal.value = false
+  await refresh()
+}
+
+async function rescan(): Promise<void> {
+  await refresh()
+  await checkUnindexed()
+}
+
+function openTagModal(): void {
+  tagInput.value = ''
+  showTagModal.value = true
+}
+
+async function applyTags(): Promise<void> {
+  const tags = tagInput.value.split(',').map((s) => s.trim()).filter(Boolean)
+  for (const key of selectedKeys.value) {
+    const [varPath, internalPath] = key.split('|')
+    try {
+      await api.clothing.saveUserTags(varPath, internalPath, tags)
+    } catch {
+      // 单项失败继续
+    }
+  }
+  showTagModal.value = false
+  selectedKeys.value = []
+  await refresh()
+}
+
+const columns = computed<DataTableColumns<ClothingItem>>(() => [
   { type: 'selection' },
   { title: t('pages.clothing.colName'), key: 'name', ellipsis: { tooltip: true } },
-  { title: t('pages.clothing.colVar'), key: 'varFile', ellipsis: { tooltip: true } },
+  { title: t('pages.clothing.colCreator'), key: 'creator', width: 140, ellipsis: { tooltip: true } },
+  { title: t('pages.clothing.colGender'), key: 'gender', width: 90 },
+  {
+    title: t('pages.clothing.colVar'),
+    key: 'varPath',
+    ellipsis: { tooltip: true },
+    render: (row) => row.varPath.replace(/\\/g, '/').split('/').pop() ?? row.varPath
+  },
   {
     title: t('pages.clothing.colTags'),
-    key: 'tags',
+    key: 'userTags',
     width: 200,
     render: (row) =>
-      row.tags.length === 0
+      row.userTags.length === 0
         ? '—'
-        : row.tags
+        : row.userTags
             .slice(0, 3)
             .map((tag) =>
               h(NTag, { size: 'small', bordered: false, style: 'margin-right:4px' }, { default: () => tag })
             )
-  },
-  { title: t('pages.clothing.colVariants'), key: 'variantCount', width: 90 },
-  {
-    title: t('pages.clothing.colSize'),
-    key: 'size',
-    width: 100,
-    render: (row) => formatBytes(row.size)
   }
 ])
 
-async function rescan(): Promise<void> {
-  scanning.value = true
-  try {
-    // 数据层待实现：服饰索引依赖 .vam 解析；此处保持空结果，不伪造条目。
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    scanned.value = true
-    rows.value = []
-    selectedIds.value = []
-  } finally {
-    scanning.value = false
-  }
-}
-
 function onSelectionChange(keys: (string | number)[]): void {
-  selectedIds.value = keys.map(String)
+  selectedKeys.value = keys.map(String)
 }
 
 function clearFilters(): void {
   keyword.value = ''
-  tagState.value = 'all'
-  sourceKind.value = 'all'
+  gender.value = 'all'
+  page.value = 1
 }
+
+let keywordTimer: ReturnType<typeof setTimeout> | undefined
+watch(keyword, () => {
+  clearTimeout(keywordTimer)
+  keywordTimer = setTimeout(() => {
+    page.value = 1
+    void refresh()
+  }, 300)
+})
+watch([gender, page, pageSize], () => {
+  void refresh()
+})
+
+onMounted(async () => {
+  await refresh()
+  await checkUnindexed()
+})
 </script>
 
 <template>
@@ -168,112 +231,91 @@ function clearFilters(): void {
     <PageTitle :title="t('pages.clothing.title')">
       <template #actions>
         <span class="clothing__meta">
-          {{ t('pages.clothing.totalVariants') }}: {{ totalVariants }}
+          {{ t('pages.clothing.indexedVars', { n: meta?.scannedVars ?? 0 }) }}
         </span>
       </template>
     </PageTitle>
 
     <div class="clothing__explorer">
-      <!-- 服饰来源侧栏：原版 source-sidebar 220px，收进带边框卡片 -->
       <Panel class="clothing__source">
         <div class="clothing__source-inner">
-        <div class="clothing__source-title">{{ t('pages.clothing.source') }}</div>
-        <div class="clothing__tree">
-          <button
-            v-for="item in sourceItems"
-            :key="item.key"
-            type="button"
-            class="clothing__tree-item"
-            :class="{ 'clothing__tree-item--active': sourceKind === item.key }"
-            @click="sourceKind = item.key"
-          >
-            <span class="clothing__tree-label">{{ item.label }}</span>
-            <span class="clothing__tree-count vt-num">{{ item.count }}</span>
-          </button>
-        </div>
-
-        <div class="clothing__source-title clothing__source-title--spaced">
-          {{ t('pages.clothing.tagFilter') }}
-        </div>
-        <NSelect v-model:value="tagState" :options="tagStateOptions" size="small" />
+          <div class="clothing__source-title">{{ t('pages.clothing.genderFilter') }}</div>
+          <div class="clothing__tree">
+            <button
+              v-for="item in genderItems"
+              :key="item.key"
+              type="button"
+              class="clothing__tree-item"
+              :class="{ 'clothing__tree-item--active': gender === item.key }"
+              @click="gender = item.key; page = 1"
+            >
+              <span class="clothing__tree-label">{{ item.label }}</span>
+              <span v-if="item.count !== null" class="clothing__tree-count vt-num">{{ item.count }}</span>
+            </button>
+          </div>
         </div>
       </Panel>
 
-      <!-- 主区：工具栏面板 + 结果面板 -->
       <section class="clothing__main">
         <Panel class="clothing__toolbar-panel">
-        <div class="clothing__toolbar">
-          <NInput
-            v-model:value="keyword"
-            :placeholder="t('pages.clothing.searchPlaceholder')"
-            :input-props="{ 'aria-label': t('pages.clothing.searchPlaceholder') }"
-            clearable
-            size="small"
-            class="clothing__search"
-          />
-          <NButton quaternary size="small" @click="clearFilters">
-            {{ t('pages.clothing.clearFilters') }}
-          </NButton>
-          <div class="clothing__spacer" />
-          <NButton
-            size="small"
-            secondary
-            :aria-pressed="view === 'table'"
-            @click="view = view === 'card' ? 'table' : 'card'"
-          >
-            {{ t('pages.clothing.tableView') }}
-          </NButton>
-          <NButton size="small" :loading="scanning" :disabled="!hasRoot" @click="rescan">
-            {{ t('pages.clothing.rescan') }}
-          </NButton>
-        </div>
+          <div class="clothing__toolbar">
+            <NInput
+              v-model:value="keyword"
+              :placeholder="t('pages.clothing.searchPlaceholder')"
+              :input-props="{ 'aria-label': t('pages.clothing.searchPlaceholder') }"
+              clearable
+              size="small"
+              class="clothing__search"
+            />
+            <NButton quaternary size="small" @click="clearFilters">
+              {{ t('pages.clothing.clearFilters') }}
+            </NButton>
+            <div class="clothing__spacer" />
+            <NButton
+              size="small"
+              secondary
+              :aria-pressed="view === 'table'"
+              @click="view = view === 'card' ? 'table' : 'card'"
+            >
+              {{ t('pages.clothing.tableView') }}
+            </NButton>
+            <NButton size="small" :loading="loading" :disabled="!hasRoot" @click="rescan">
+              {{ t('pages.clothing.checkIndex') }}
+            </NButton>
+          </div>
         </Panel>
 
         <Panel class="clothing__body" padded>
-          <!-- 首次扫描中：骨架网格（原版 clothing-page-skeleton） -->
-          <Skeleton v-if="scanning && rows.length === 0" variant="grid" :count="12" />
+          <Skeleton v-if="loading && items.length === 0" variant="grid" :count="12" />
 
-          <!-- 有数据 -->
-          <template v-else-if="filtered.length > 0">
+          <template v-else-if="items.length > 0">
             <NDataTable
               v-if="view === 'table'"
               :columns="columns"
-              :data="filtered"
-              :row-key="(row: ClothingRow) => row.id"
-              :checked-row-keys="selectedIds"
+              :data="items"
+              :row-key="itemKey"
+              :checked-row-keys="selectedKeys"
               size="small"
               :bordered="false"
               @update:checked-row-keys="onSelectionChange"
             />
             <div v-else class="clothing__grid">
               <article
-                v-for="item in filtered"
-                :key="item.id"
+                v-for="item in items"
+                :key="itemKey(item)"
                 class="clothing__card"
                 tabindex="0"
+                :title="item.internalPath"
               >
                 <div class="clothing__thumb">
-                  <img v-if="item.thumbnailPath" :src="item.thumbnailPath" :alt="item.name" loading="lazy" />
+                  <img v-if="thumbs[itemKey(item)]" :src="thumbs[itemKey(item)]" :alt="item.name" loading="lazy" />
                   <span v-else class="clothing__thumb-empty">
                     <NIcon size="22"><AppIcon name="shirt" /></NIcon>
                   </span>
-                  <!-- 来源徽章：VAR 蓝 / 自定义绿（原版实测色） -->
-                  <span
-                    class="clothing__source-badge"
-                    :class="
-                      (item.source ?? 'var') === 'var'
-                        ? 'clothing__source-badge--var'
-                        : 'clothing__source-badge--custom'
-                    "
-                  >
-                    {{ (item.source ?? 'var') === 'var' ? 'VAR' : 'CUSTOM' }}
-                  </span>
+                  <span class="clothing__source-badge clothing__source-badge--var">VAR</span>
                   <span class="clothing__creator">{{ item.creator }}</span>
                   <span class="clothing__info">
                     <span class="clothing__name">{{ item.name }}</span>
-                    <span v-if="item.variantCount > 1" class="clothing__variants">
-                      {{ item.variantCount }}
-                    </span>
                   </span>
                 </div>
               </article>
@@ -293,7 +335,7 @@ function clearFilters(): void {
           </EmptyState>
 
           <EmptyState
-            v-else-if="rows.length > 0"
+            v-else-if="total > 0"
             :description="t('pages.clothing.noMatches')"
             :hint="t('pages.clothing.noMatchesHint')"
           >
@@ -308,8 +350,8 @@ function clearFilters(): void {
             :hint="t('pages.clothing.noClothingHint')"
           >
             <template #action>
-              <NButton :loading="scanning" :disabled="!hasRoot" @click="rescan">
-                {{ t('pages.clothing.rescan') }}
+              <NButton :loading="loading" :disabled="!hasRoot" @click="rescan">
+                {{ t('pages.clothing.checkIndex') }}
               </NButton>
             </template>
           </EmptyState>
@@ -317,27 +359,59 @@ function clearFilters(): void {
 
         <Panel class="clothing__footer">
           <div class="clothing__footer-inner">
-          <span class="clothing__summary">
-            {{
-              selectedIds.length > 0
-                ? t('pages.clothing.selected', { n: selectedIds.length })
-                : scanned
-                  ? t('pages.clothing.scannedCount', { n: rows.length })
-                  : ''
-            }}
-          </span>
-          <div class="clothing__footer-actions">
-            <NButton size="small" :disabled="selectedIds.length === 0">
-              {{ t('pages.clothing.editTags') }}
-            </NButton>
-            <NButton size="small" secondary :disabled="selectedIds.length === 0">
-              {{ t('pages.clothing.addToFavorites') }}
-            </NButton>
-          </div>
+            <span class="clothing__summary">
+              {{
+                selectedKeys.length > 0
+                  ? t('pages.clothing.selected', { n: selectedKeys.length })
+                  : t('pages.clothing.scannedCount', { n: total })
+              }}
+            </span>
+            <NPagination
+              v-if="total > 0"
+              v-model:page="page"
+              v-model:page-size="pageSize"
+              :item-count="total"
+              :page-sizes="[20, 50, 100]"
+              show-size-picker
+              size="small"
+            />
+            <div class="clothing__footer-actions">
+              <NButton size="small" :disabled="selectedKeys.length === 0" @click="openTagModal">
+                {{ t('pages.clothing.editTags') }}
+              </NButton>
+            </div>
           </div>
         </Panel>
       </section>
     </div>
+
+    <ClothingIndexModal
+      v-model:show="showIndexModal"
+      :vars="unindexed"
+      :indexing="indexing"
+      :done="indexDone"
+      @start="startIndex"
+    />
+
+    <NModal
+      v-model:show="showTagModal"
+      preset="card"
+      :title="t('pages.clothing.tagModal.title')"
+      style="width: 440px"
+    >
+      <p class="clothing__tag-hint">{{ t('pages.clothing.tagModal.hint', { n: selectedKeys.length }) }}</p>
+      <NInput
+        v-model:value="tagInput"
+        :placeholder="t('pages.clothing.tagModal.placeholder')"
+        size="small"
+      />
+      <template #footer>
+        <div class="clothing__tag-footer">
+          <NButton size="small" @click="showTagModal = false">{{ t('common.cancel') }}</NButton>
+          <NButton type="primary" size="small" @click="applyTags">{{ t('pages.clothing.tagModal.apply') }}</NButton>
+        </div>
+      </template>
+    </NModal>
   </div>
 </template>
 
@@ -357,7 +431,6 @@ function clearFilters(): void {
   color: var(--vt-text-tertiary);
 }
 
-/* 原版 clothing-explorer：横向 flex、主区左侧 padding 16px */
 .clothing__explorer {
   display: flex;
   flex: 1;
@@ -366,7 +439,6 @@ function clearFilters(): void {
   user-select: none;
 }
 
-/* 来源侧栏：原版 source-sidebar 220px，独立卡片 */
 .clothing__source {
   flex: none;
   width: 220px;
@@ -385,17 +457,12 @@ function clearFilters(): void {
   color: var(--vt-text-secondary);
 }
 
-.clothing__source-title--spaced {
-  margin-top: var(--vt-space-2);
-}
-
 .clothing__tree {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-1);
 }
 
-/* 原版 tree-item：min-height 34px、圆角 4px、非活动 opacity .72 */
 .clothing__tree-item {
   display: flex;
   gap: var(--vt-space-4);
@@ -464,7 +531,7 @@ function clearFilters(): void {
 }
 
 .clothing__search {
-  width: 220px; /* 原版实测 max-width: 220px */
+  width: 220px;
   max-width: 100%;
 }
 
@@ -477,7 +544,6 @@ function clearFilters(): void {
   overflow: auto;
 }
 
-/* 原版 clothing-grid：auto-fit minmax(130px,1fr)、gap 12px */
 .clothing__grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
@@ -486,7 +552,6 @@ function clearFilters(): void {
   min-height: 120px;
 }
 
-/* 原版 clothing-card：圆角 8px、悬停阴影 */
 .clothing__card {
   min-width: 0;
   overflow: hidden;
@@ -504,7 +569,6 @@ function clearFilters(): void {
   outline-offset: 2px;
 }
 
-/* 缩略图：150px 高、黑底、渐变叠层（原版 ::after soft-light） */
 .clothing__thumb {
   position: relative;
   width: 100%;
@@ -540,7 +604,6 @@ function clearFilters(): void {
   color: rgb(255 255 255 / 50%);
 }
 
-/* 来源徽章：左上（原版 source-badge，10px/600） */
 .clothing__source-badge {
   position: absolute;
   top: 6px;
@@ -557,11 +620,6 @@ function clearFilters(): void {
   background: rgb(32 128 240 / 85%);
 }
 
-.clothing__source-badge--custom {
-  background: rgb(24 160 88 / 85%);
-}
-
-/* 创建者：右上（原版 clothing-creator-top） */
 .clothing__creator {
   position: absolute;
   top: 6px;
@@ -578,7 +636,6 @@ function clearFilters(): void {
   border-radius: var(--vt-radius-sm);
 }
 
-/* 名称：压底部渐变（原版 clothing-info） */
 .clothing__info {
   position: absolute;
   bottom: 0;
@@ -603,17 +660,6 @@ function clearFilters(): void {
   white-space: nowrap;
 }
 
-.clothing__variants {
-  flex-shrink: 0;
-  padding: 0 5px;
-  font-size: var(--vt-font-size-xs);
-  font-variant-numeric: tabular-nums;
-  line-height: 16px;
-  color: #fff;
-  background: rgb(0 0 0 / 55%);
-  border-radius: var(--vt-radius-sm);
-}
-
 .clothing__footer {
   flex: none;
 }
@@ -633,13 +679,21 @@ function clearFilters(): void {
   gap: var(--vt-space-2);
 }
 
+.clothing__tag-hint {
+  margin: 0 0 var(--vt-space-3);
+  font-size: var(--vt-font-size-md);
+  color: var(--vt-text-secondary);
+}
+
+.clothing__tag-footer {
+  display: flex;
+  gap: var(--vt-space-2);
+  justify-content: flex-end;
+}
+
 @media (max-width: 900px) {
   .clothing__source {
     display: none;
-  }
-
-  .clothing__main {
-    padding-left: 0;
   }
 }
 </style>
