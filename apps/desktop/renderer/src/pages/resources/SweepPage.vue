@@ -232,10 +232,18 @@ watch(
     <PageTitle :title="t('pages.sweep.title')" />
 
     <NTabs v-model:value="activeTab" type="line" size="small" class="sweep__tabs">
-      <NTabPane name="duplicate" :tab="t('pages.sweep.tabDuplicate')" />
-      <NTabPane name="unused" :tab="t('pages.sweep.tabUnused')" />
-      <NTabPane name="old" :tab="t('pages.sweep.tabOld')" />
-      <NTabPane name="morph" :tab="t('pages.sweep.tabMorph')" />
+      <NTabPane name="duplicate">
+        <template #tab>{{ t('pages.sweep.tabDuplicate') }}</template>
+      </NTabPane>
+      <NTabPane name="unused">
+        <template #tab>{{ t('pages.sweep.tabUnused') }}</template>
+      </NTabPane>
+      <NTabPane name="old">
+        <template #tab>{{ t('pages.sweep.tabOld') }}</template>
+      </NTabPane>
+      <NTabPane name="morph">
+        <template #tab>{{ t('pages.sweep.tabMorph') }}</template>
+      </NTabPane>
     </NTabs>
 
     <SplitPageLayout v-if="activeTab === 'duplicate'" :aside-width="320" class="sweep__layout">
