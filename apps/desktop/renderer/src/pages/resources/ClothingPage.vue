@@ -64,6 +64,7 @@ const showIndexModal = ref(false)
 const unindexed = ref<UnindexedClothingVar[]>([])
 const indexing = ref(false)
 const indexDone = ref(0)
+const checking = ref(false)
 
 const showTagModal = ref(false)
 const tagInput = ref('')
@@ -120,6 +121,7 @@ async function refresh(): Promise<void> {
 
 async function checkUnindexed(): Promise<void> {
   if (!hasRoot.value) return
+  checking.value = true
   try {
     const list = (await api.clothing.prepareIndex(appStore.activeGameRoot)) as UnindexedClothingVar[]
     if (list.length > 0) {
@@ -128,6 +130,8 @@ async function checkUnindexed(): Promise<void> {
     }
   } catch {
     // 检测失败不阻塞页面
+  } finally {
+    checking.value = false
   }
 }
 
@@ -279,7 +283,7 @@ onMounted(async () => {
             >
               {{ t('pages.clothing.tableView') }}
             </NButton>
-            <NButton size="small" :loading="loading" :disabled="!hasRoot" @click="rescan">
+            <NButton size="small" :loading="loading || checking" :disabled="!hasRoot" @click="rescan">
               {{ t('pages.clothing.checkIndex') }}
             </NButton>
           </div>

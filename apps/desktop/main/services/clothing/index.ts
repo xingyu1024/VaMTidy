@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type {
   ClothingCacheMeta,
@@ -8,7 +8,7 @@ import type {
   UnindexedClothingVar
 } from '@vamtidy/contracts'
 import { extractClothingItems, hasClothing } from '@vamtidy/vam-formats'
-import { getVamManifestCache, zipPool } from '../vam-index'
+import { getVamManifestCache, readZipEntries, zipPool } from '../vam-index'
 import type { ManifestReaderPool, VarManifestCache } from '../vam-index/manifest-cache'
 
 /**
@@ -102,30 +102,47 @@ export class ClothingIndexService {
     return out.sort()
   }
 
-  /** 列出含服饰但尚未索引（或索引过期）的 VAR。 */
+  /**
+   * 列出含服饰但尚未索引（或索引过期）的 VAR。
+   *
+   * 只用 stat 判过期 + 只读中央目录判服饰（readZipEntries 不写清单缓存），
+   * 避免首检为数千包触发清单缓存写盘 eviction 的 O(n²) 开销；限并发 8。
+   */
   async prepareIndex(root: string): Promise<UnindexedClothingVar[]> {
     const data = await this.load()
     const files = await this.walkVars(root)
     const unindexed: UnindexedClothingVar[] = []
-    for (const filePath of files) {
-      let manifest
-      try {
-        manifest = await this.options.manifestCache.get(filePath)
-      } catch {
-        continue // 坏包跳过，不阻塞索引流程
-      }
-      if (!hasClothing(manifest.entries)) continue
-      const indexed = data.vars[filePath]
-      if (
-        indexed &&
-        indexed.fileSize === manifest.fileSize &&
-        indexed.fileMtimeMs === manifest.fileMtimeMs
-      ) {
-        continue
-      }
-      unindexed.push({ varPath: filePath, fileName: basename(filePath) })
+    const CONCURRENCY = 8
+    for (let i = 0; i < files.length; i += CONCURRENCY) {
+      const chunk = files.slice(i, i + CONCURRENCY)
+      await Promise.all(
+        chunk.map(async (filePath) => {
+          let fileStat
+          try {
+            fileStat = await stat(filePath)
+          } catch {
+            return
+          }
+          const indexed = data.vars[filePath]
+          if (
+            indexed &&
+            indexed.fileSize === fileStat.size &&
+            indexed.fileMtimeMs === fileStat.mtimeMs
+          ) {
+            return
+          }
+          let entries
+          try {
+            entries = await readZipEntries(filePath)
+          } catch {
+            return // 坏包跳过，不阻塞索引流程
+          }
+          if (!hasClothing(entries.map((e) => ({ path: e.name })))) return
+          unindexed.push({ varPath: filePath, fileName: basename(filePath) })
+        })
+      )
     }
-    return unindexed
+    return unindexed.sort((a, b) => a.fileName.localeCompare(b.fileName))
   }
 
   /** 解析单个 VAR 的服饰条目并写入索引。 */
