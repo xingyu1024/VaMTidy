@@ -1,0 +1,45 @@
+appId: com.vamtidy.app
+productName: VaMTidy
+copyright: Copyright © 2026 VaMTidy
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - out/main/**
+  - out/preload/**
+  - out/renderer/**
+  - package.json
+
+# 与 vambox 1.2.2 的 app.asar 同构：资源仍在 resources/ 下
+asar: true
+asarUnpack:
+  - resources/**
+
+extraResources:
+  - from: build/icon.ico
+    to: resources/icon.ico
+  - from: build/icon.png
+    to: resources/icon.png
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+  artifactName: ${productName}-${version}-setup.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: VaMTidy
+
+portable:
+  artifactName: ${productName}-${version}-portable.${ext}
+
+# 不做自动更新（不接原版私有通道），仅保留手动检查 releases
+publish: null

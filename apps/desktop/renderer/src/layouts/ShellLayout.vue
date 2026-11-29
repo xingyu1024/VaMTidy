@@ -1,0 +1,382 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { NButton, NIcon, NLayout, NMenu, type MenuOption } from 'naive-ui'
+import { MENU, ROUTE_TO_SECTION, type RouteSection } from '@vamtidy/contracts'
+import { useAppStore } from '../stores/app'
+import { useGameLaunch } from '../composables/useGameLaunch'
+import { renderMenuIcon } from '../components/common/menu-icons'
+
+/**
+ * 外壳布局 —— 按 vambox 1.2.2 实测结构重排（2026-11-24 二次重做）。
+ *
+ * 原版是**两级菜单**，不是一棵折叠树：
+ *
+ *   ┌───────────────────────────────────────────────────────────┐
+ *   │ ☰  Logo │ 启动  资源  更多 │        [启动游戏] [建议] [赞助] │ 56px 通栏顶栏
+ *   ├──────┬────────────────────────────────────────────────────┤
+ *   │ 侧栏 │                                                    │
+ *   │ 160  │  内容区 padding 24                                 │
+ *   │ 当前 │                                                    │
+ *   │ 分区 │                                                    │
+ *   │ 的 6-8│                                                    │
+ *   │ 项   │                                                    │
+ *   ├──────┴────────────────────────────────────────────────────┤
+ *   │ Database: 4055 │ 正在扫描 1686/4055                         │ 20px 主色状态条
+ *   └───────────────────────────────────────────────────────────┘
+ *
+ * 实测要点（CDP 读取原版计算样式，窗口 1184×761）：
+ * - `.app-header` 通栏 1184×56、`position: sticky`、`-webkit-app-region: drag`；
+ *   左侧汉堡按钮 28×28 + logo 16px/700 + 水平菜单（项高 42、内容 padding 0 20px）。
+ * - `.app-sider` **只渲染当前分区的二级菜单**，宽 160（折叠 64）、
+ *   `top: 56px`、`height: calc(100vh - 56px - 24px)`；项高 42px、
+ *   `padding-left: 32px`、图标 24px、非活动 `opacity .72`。
+ * - 分区切换靠顶栏水平菜单，切到某分区即跳到该分区 defaultChild。
+ * - 激活项：主色文字 + `::before` 主色 10% 背景（原版实测 rgba(255,118,146,.1)）。
+ * - `.app-bottom` 20px、**主色实底 + 白字 12px/500**、固定在最底。
+ * - `.app-content` `padding: 0`，各页自己给 24px（`inner-content`）。
+ *
+ * 与 1.2.2 的刻意差异见 docs/parity/deviations.md D-12。
+ */
+
+const route = useRoute()
+const router = useRouter()
+const { t } = useI18n()
+const appStore = useAppStore()
+const { targetPath, launching, launch } = useGameLaunch()
+
+const collapsed = ref(false)
+
+/** 当前路由所属分区；路由 meta 没写时按路径反推。 */
+const currentSection = computed<RouteSection>(() => {
+  const meta = route.meta as { section?: RouteSection }
+  if (meta.section) return meta.section
+  const leaf = route.path.split('/').filter(Boolean).pop() ?? ''
+  return ROUTE_TO_SECTION[leaf as keyof typeof ROUTE_TO_SECTION] ?? 'launch'
+})
+
+/** 顶栏一级菜单：3 个分区，水平排列。 */
+const topMenuOptions = computed<MenuOption[]>(() =>
+  MENU.map((section) => ({
+    key: section.section,
+    label: t(section.labelKey)
+  }))
+)
+
+/** 侧栏二级菜单：只放当前分区的叶子项。 */
+const sideMenuOptions = computed<MenuOption[]>(() => {
+  const section = MENU.find((s) => s.section === currentSection.value) ?? MENU[0]
+  return section.children.map((child) => ({
+    key: `/${section.section}/${child.route}`,
+    label: t(child.labelKey),
+    icon: renderMenuIcon(child.icon, 24)
+  }))
+})
+
+const activeTopKey = computed(() => currentSection.value)
+const activeSideKey = computed(() => route.path)
+
+/** 切分区：跳到该分区的 defaultChild（原版同样是整段跳转）。 */
+function onTopMenuSelect(key: string): void {
+  const section = MENU.find((s) => s.section === key)
+  if (!section) return
+  void router.push(`/${section.section}/${section.defaultChild}`)
+}
+
+function onSideMenuSelect(key: string): void {
+  void router.push(key)
+}
+
+/** 侧栏底部：主题快速切换（原版这里没有，本仓保留为可用性增强）。 */
+</script>
+
+<template>
+  <div class="app-shell">
+    <!-- 通栏顶栏：汉堡 + Logo + 水平分区菜单 ······ 右侧动作 -->
+    <header class="app-header">
+      <div class="app-header__inner">
+        <div class="app-header__left">
+          <NButton
+            quaternary
+            circle
+            size="small"
+            class="app-header__burger"
+            :aria-label="collapsed ? t('common.expand') : t('common.collapse')"
+            @click="collapsed = !collapsed"
+          >
+            <template #icon>
+              <NIcon size="18">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+                  <path d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
+              </NIcon>
+            </template>
+          </NButton>
+
+          <div class="app-header__logo" @click="router.push('/launch/start')">
+            <span class="app-header__logo-mark">VT</span>
+            <span class="app-header__logo-text">VaMTidy</span>
+          </div>
+
+          <NMenu
+            class="app-header__menu"
+            mode="horizontal"
+            :options="topMenuOptions"
+            :value="activeTopKey"
+            :responsive="false"
+            @update:value="onTopMenuSelect"
+          />
+        </div>
+
+        <div class="app-header__right">
+          <NButton
+            size="small"
+            type="primary"
+            :loading="launching"
+            :disabled="!targetPath"
+            @click="launch"
+          >
+            {{ t('pages.start.launchGame') }}
+          </NButton>
+          <NButton size="small" quaternary @click="router.push('/more/setting')">
+            {{ t('pages.setting.title') }}
+          </NButton>
+        </div>
+      </div>
+    </header>
+
+    <!-- 主体：左侧栏（当前分区二级菜单）+ 右内容区 -->
+    <div class="app-body">
+      <NLayout has-sider class="app-body__layout">
+        <aside class="app-sider" :class="{ 'app-sider--collapsed': collapsed }">
+          <NMenu
+            :options="sideMenuOptions"
+            :value="activeSideKey"
+            :collapsed="collapsed"
+            :collapsed-width="64"
+            :collapsed-icon-size="24"
+            :indent="24"
+            :root-indent="32"
+            @update:value="onSideMenuSelect"
+          />
+        </aside>
+
+        <div class="app-content">
+          <RouterView />
+        </div>
+      </NLayout>
+    </div>
+
+    <!-- 底部状态条：原版主色实底 + 白字 -->
+    <footer class="app-bottom">
+      <div class="app-bottom__inner">
+        <span class="app-bottom__text">{{ appStore.activeGameRoot || t('pages.start.noRoot') }}</span>
+        <span class="app-bottom__text">VaMTidy</span>
+      </div>
+    </footer>
+  </div>
+</template>
+
+<style scoped>
+/* 外壳：垂直三段（顶栏 / 主体 / 状态条），顶栏与状态条固定高度 */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--vt-bg-base);
+}
+
+/* ── 顶栏：通栏 56px ── */
+.app-header {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: var(--vt-header-height);
+  background: var(--vt-bg-base);
+  border-bottom: 1px solid var(--vt-divider);
+  -webkit-app-region: drag;
+}
+
+.app-header__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 100%;
+  padding: 0 var(--vt-space-3);
+}
+
+.app-header__left {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.app-header__burger {
+  flex: none;
+  -webkit-app-region: no-drag;
+}
+
+/* 原版 logo：16px/700，左侧 4px 内边距 */
+.app-header__logo {
+  display: flex;
+  flex: none;
+  gap: var(--vt-space-2);
+  align-items: center;
+  padding-left: var(--vt-space-1);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+
+.app-header__logo-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--vt-on-primary);
+  background: var(--vt-primary);
+  border-radius: var(--vt-radius-sm);
+}
+
+.app-header__logo-text {
+  font-size: var(--vt-font-size-lg);
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+/* 水平菜单：原版项高 42、内容 padding 0 20px（Naive 默认即近似，这里只去掉图标位） */
+.app-header__menu {
+  min-width: 0;
+  -webkit-app-region: no-drag;
+}
+
+.app-header__right {
+  display: flex;
+  flex: none;
+  gap: var(--vt-space-2);
+  align-items: center;
+  margin-right: var(--vt-space-1);
+  -webkit-app-region: no-drag;
+}
+
+/* ── 主体 ── */
+.app-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.app-body__layout {
+  flex: 1;
+  min-height: 0;
+  background: transparent;
+}
+
+/* 侧栏：原版 160px，只放当前分区二级菜单 */
+.app-sider {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 160px;
+  overflow: auto;
+  background: var(--vt-bg-base);
+  border-right: 1px solid var(--vt-divider);
+  transition: width 0.2s var(--vt-ease-out);
+}
+
+.app-sider--collapsed {
+  width: 64px;
+}
+
+/* 内容区：原版 .app-content 自身 padding 0、整体滚动；
+ * 24px 内边距由这里统一给（原版各页 .inner-content 实测均为 24px），
+ * 这样 17 个页面不用各自重复声明，间距也不会两层叠加。
+ * 外层不滚动，长内容由各页面自己的主体区域滚动。 */
+.app-content {
+  flex: 1;
+  min-width: 0;
+  padding: var(--vt-page-padding);
+  overflow: hidden;
+  background: var(--vt-bg-base);
+}
+
+/* ── 底部状态条：20px、主色实底、自适应前景字 12px/500 ── */
+.app-bottom {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: var(--vt-status-bar-height);
+  background: var(--vt-primary);
+}
+
+.app-bottom__inner {
+  display: flex;
+  gap: var(--vt-space-4);
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 0 var(--vt-space-5);
+}
+
+.app-bottom__text {
+  overflow: hidden;
+  font-size: var(--vt-font-size-sm);
+  font-weight: 500;
+  color: var(--vt-on-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>
+
+<style>
+/* ── 侧栏菜单：对齐原版实测 ──
+ * 原版未覆盖 Naive 的 ::before，激活底色由 Naive 默认规则绘制：
+ * 从 x=8 起（左内缩 8px）、右侧到侧栏边缘、圆角 4px、主色 10% 透明。
+ * 所以这里**不改 ::before 几何**，只调颜色与文字；整行铺满反而不像原版。 */
+.app-sider .n-menu .n-menu-item-content {
+  opacity: 0.72;
+}
+
+.app-sider .n-menu .n-menu-item-content:hover {
+  opacity: 1;
+}
+
+.app-sider .n-menu .n-menu-item-content--selected {
+  opacity: 1;
+}
+
+.app-sider .n-menu .n-menu-item-content--selected::before {
+  background-color: color-mix(in srgb, var(--vt-primary) 10%, transparent);
+}
+
+.app-sider .n-menu .n-menu-item-content--selected .n-menu-item-content-header {
+  color: var(--vt-primary-text);
+}
+
+/* 折叠态：图标居中且不再淡化 */
+.app-sider .n-menu--collapsed .n-menu-item-content {
+  opacity: 1;
+}
+
+/* ── 顶栏水平菜单：纵向填满 56px，激活项主色文字 + 主色下划 ── */
+.app-header .n-menu.n-menu--horizontal {
+  height: 100%;
+}
+
+.app-header .n-menu.n-menu--horizontal .n-menu-item,
+.app-header .n-menu.n-menu--horizontal .n-menu-item-content {
+  height: 100%;
+}
+
+.app-header .n-menu.n-menu--horizontal .n-menu-item-content--selected .n-menu-item-content-header {
+  color: var(--vt-primary-text);
+}
+</style>

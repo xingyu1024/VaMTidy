@@ -1,0 +1,173 @@
+<script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+import { NButton, NIcon, useMessage } from 'naive-ui'
+import { useRouter } from 'vue-router'
+import { useAppStore } from '../../stores/app'
+import AppIcon from '../../components/common/AppIcon.vue'
+import { api } from '../../api'
+
+/**
+ * 首次启动引导（原版 hello）。
+ *
+ * 视觉照 1.2.2 实拍：柔和的主色光斑背景（两大圆 blur 400px）、
+ * 居中白色/深色卡片、品牌标、欢迎标题、一行说明、主次两个按钮。
+ * 原版此处还有插画与「我还没有 VaM」入口；插画是原版美术资源，
+ * 本仓不复制，改用自绘图标占位（合规边界）。
+ */
+
+const { t } = useI18n()
+const router = useRouter()
+const appStore = useAppStore()
+const message = useMessage()
+
+async function pickRoot(): Promise<void> {
+  const picked = await api.path.selectFolder()
+  if (typeof picked !== 'string' || !picked) return
+  await appStore.addGameRoot(picked)
+  message.success(`已添加库目录：${picked}`)
+  await router.replace(appStore.defaultPathFor('launch'))
+}
+
+async function skip(): Promise<void> {
+  await router.replace(appStore.defaultPathFor('launch'))
+}
+</script>
+
+<template>
+  <div class="hello">
+    <!-- 原版 BackgroundColor：两个大模糊圆做主色氛围底 -->
+    <div class="hello__glow hello__glow--a" aria-hidden="true"></div>
+    <div class="hello__glow hello__glow--b" aria-hidden="true"></div>
+
+    <div class="hello__card">
+      <div class="hello__brand">
+        <span class="hello__brand-mark">VT</span>
+        <span class="hello__brand-text">VaMTidy</span>
+      </div>
+
+      <div class="hello__art" aria-hidden="true">
+        <NIcon size="56"><AppIcon name="rocket" /></NIcon>
+      </div>
+
+      <h1 class="hello__title">{{ t('bootstrap.helloTitle') }}</h1>
+      <p class="hello__hint">{{ t('bootstrap.helloHint') }}</p>
+
+      <div class="hello__actions">
+        <NButton type="primary" @click="pickRoot">
+          <template #icon>
+            <NIcon><AppIcon name="folder" /></NIcon>
+          </template>
+          {{ t('bootstrap.selectRoot') }}
+        </NButton>
+        <NButton secondary @click="skip">{{ t('bootstrap.continueAnyway') }}</NButton>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.hello {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--vt-bg-base);
+}
+
+/* 原版背景光斑：250px 圆、blur 400px */
+.hello__glow {
+  position: absolute;
+  width: 250px;
+  height: 250px;
+  pointer-events: none;
+  border-radius: 100%;
+  filter: blur(400px);
+  opacity: 1;
+}
+
+.hello__glow--a {
+  top: -100px;
+  left: 0;
+  background: var(--vt-primary);
+}
+
+.hello__glow--b {
+  top: -100px;
+  right: 0;
+  background: var(--vt-info);
+}
+
+/* 居中卡片：原版 hello 卡片为白/深底 + 大内边距 */
+.hello__card {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: min(420px, 92vw);
+  padding: 40px 32px 32px;
+  text-align: center;
+  background: var(--vt-bg-card);
+  border: 1px solid var(--vt-divider);
+  border-radius: var(--vt-radius-lg);
+  box-shadow: var(--vt-shadow-lg);
+}
+
+.hello__brand {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+  margin-bottom: var(--vt-space-5);
+}
+
+.hello__brand-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--vt-on-primary);
+  background: var(--vt-primary);
+  border-radius: var(--vt-radius-sm);
+}
+
+.hello__brand-text {
+  font-size: var(--vt-font-size-xl);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+/* 插画占位：主色 13% 圆底 + 自绘图标（不复制原版美术） */
+.hello__art {
+  display: grid;
+  place-items: center;
+  width: 120px;
+  height: 120px;
+  margin-bottom: var(--vt-space-5);
+  color: var(--vt-primary-text);
+  background: color-mix(in srgb, var(--vt-primary) 13%, transparent);
+  border-radius: 50%;
+}
+
+.hello__title {
+  margin: 0 0 var(--vt-space-2);
+  font-size: 22px;
+  font-weight: 650;
+}
+
+.hello__hint {
+  margin: 0 0 var(--vt-space-5);
+  font-size: var(--vt-font-size-lg);
+  line-height: 1.6;
+  color: var(--vt-text-tertiary);
+}
+
+.hello__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-2);
+  justify-content: center;
+}
+</style>

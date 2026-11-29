@@ -1,0 +1,48 @@
+/**
+ * 本地配置键 — electron-store 的唯一键表。
+ *
+ * 原版 1.2.2 用 5 个短码键存 credential / deviceIdentity / trustedClock /
+ * netLineSelect / asarHashCache，并带 legacy 键迁移。本仓不复用其短码与
+ * 授权语义（AGENTS.md 合规边界），只保留自主命名的用户偏好键。
+ */
+
+export const STORE_KEY = {
+  /** VaM 库根目录（可能多根） */
+  gameRoots: 'app.gameRoots',
+  /** 当前选中的库根 */
+  activeGameRoot: 'app.activeGameRoot',
+  /** 界面主题：dark / light / auto */
+  theme: 'ui.theme',
+  /** 主色（`#RRGGBB`）；hover/pressed 由 theme/color.ts 派生 */
+  primaryColor: 'ui.primaryColor',
+  /** 界面语言 */
+  locale: 'ui.locale',
+  /** 侧栏折叠、表格列宽等界面记忆 */
+  uiState: 'ui.state',
+  /** 网络线路偏好（自主实现，仅记录用户选择） */
+  netLine: 'net.line',
+  /** 更新检查：最近一次检查时间 */
+  lastUpdateCheck: 'update.lastCheck',
+  /** 是否在启动时检查更新 */
+  checkUpdateOnStart: 'update.checkOnStart',
+  /** 下载并发数与限速 */
+  downloadConcurrency: 'download.concurrency',
+  downloadSpeedLimitKBps: 'download.speedLimitKBps',
+  /** 精确依赖扫描模式（对应原版 global:set-precise-dependencies-mode） */
+  preciseDependenciesMode: 'dependencies.preciseMode',
+  /** LLM 端点配置（用户自填，默认空） */
+  llmConfig: 'llm.config',
+  /** 公告已读记录 */
+  announcementReadMap: 'announcement.readMap',
+  /** 公告最近拉取时间 */
+  announcementLastFetch: 'announcement.lastFetch',
+  /** 各库根的常用文件夹 */
+  commonFolders: 'start.commonFolders',
+  /** 各库根的自动/自定义游戏启动偏好 */
+  launchPreferences: 'start.launchPreferences'
+} as const
+
+export type StoreKey = (typeof STORE_KEY)[keyof typeof STORE_KEY]
+
+/** 键是否属于不允许渲染层直接读写的敏感面（保留给未来的凭据隔离）。 */
+export const RESERVED_STORE_KEYS: readonly string[] = []

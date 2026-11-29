@@ -1,0 +1,14 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# pnpm 11 的构建脚本白名单（取代旧的 onlyBuiltDependencies）。
+# 值必须是布尔：字符串占位（"set this to true or false"）会被判为未批准，
+# 导致 install 以 ERR_PNPM_IGNORED_BUILDS 退出、进而让 dev/build 全部启动失败。
+# 本仓只有 electron（下载二进制）、esbuild（下载平台包）、vue-demi（写 shim）
+# 和 electron-winstaller（打包辅助）需要执行安装脚本；无其它原生模块。
+allowBuilds:
+  electron: true
+  esbuild: true
+  vue-demi: true
+  electron-winstaller: true

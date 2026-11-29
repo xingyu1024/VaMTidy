@@ -1,0 +1,204 @@
+import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { shutdownAndCleanup } from './helpers'
+
+interface Fixture {
+  app: ElectronApplication
+  page: Page
+  root: string
+  userDataDir: string
+  cleanup: () => Promise<void>
+}
+
+async function launch(
+  files: ReadonlyArray<{ path: string; content?: string }> = [],
+  theme: 'dark' | 'light' = 'dark'
+): Promise<Fixture> {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'vamtidy-sweep-e2e-'))
+  const root = mkdtempSync(join(tmpdir(), 'vamtidy-sweep-root-'))
+  mkdirSync(join(root, 'AddonPackages'), { recursive: true })
+  for (const file of files) {
+    const target = join(root, file.path)
+    mkdirSync(join(target, '..'), { recursive: true })
+    writeFileSync(target, file.content ?? '')
+  }
+  writeFileSync(
+    join(userDataDir, 'config.json'),
+    JSON.stringify({
+      'app.gameRoots': [root],
+      'app.activeGameRoot': root,
+      'ui.theme': theme,
+      'ui.locale': 'zh-CN'
+    })
+  )
+
+  const app = await electron.launch({
+    args: ['.', `--user-data-dir=${userDataDir}`],
+    env: { ...process.env, NODE_ENV: 'test' }
+  })
+  const page = await app.firstWindow()
+  await page.waitForLoadState('domcontentloaded')
+  await page.waitForTimeout(700)
+  const browserWindow = await app.browserWindow(page)
+  await browserWindow.evaluate((window) => window.setContentSize(1100, 600))
+
+  return {
+    app,
+    page,
+    root,
+    userDataDir,
+    cleanup: () => shutdownAndCleanup(app, [userDataDir, root])
+  }
+}
+
+async function openRoute(page: Page, route: string): Promise<void> {
+  await page.evaluate((next) => {
+    window.location.hash = `#/${next}`
+  }, route)
+  await expect(page).toHaveURL(new RegExp(`#/${route}$`))
+}
+
+async function confirmDeletion(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '删除所选', exact: true }).click()
+  const dialog = page.locator('.n-dialog')
+  await expect(dialog).toContainText('此操作不可撤销')
+  await dialog.getByRole('button', { name: '删除', exact: true }).click()
+}
+
+test('递归扫描识别重复，切换保留项后仅删除组内其他文件', async () => {
+  const fixture = await launch(
+    [
+      { path: 'AddonPackages/Acme.Package.2.var', content: 'same' },
+      { path: 'AddonPackages/Nested/Acme.Package.10.latest.var', content: 'same' },
+      { path: 'AddonPackages/Beta.Conflict.1.var', content: 'one' },
+      { path: 'AddonPackages/Nested/Beta.Conflict.2.var', content: 'different-size' }
+    ],
+    'light'
+  )
+
+  try {
+    await openRoute(fixture.page, 'resources/sweep')
+    await fixture.page.getByRole('button', { name: '开始清理', exact: true }).first().click()
+    const groups = fixture.page.locator('.sweep__morph')
+    await expect(groups).toHaveCount(2)
+    await expect(groups.filter({ hasText: 'Acme.Package' })).toContainText('内容相同')
+    await expect(groups.filter({ hasText: 'Beta.Conflict' })).toContainText('内容冲突')
+
+    const acme = groups.filter({ hasText: 'Acme.Package' })
+    await acme.locator('.sweep__morph-main').click()
+    const newest = acme.locator('.sweep__occ').filter({ hasText: 'Acme.Package.10.latest.var' })
+    const older = acme.locator('.sweep__occ').filter({ hasText: 'Acme.Package.2.var' })
+    await expect(newest).toHaveAttribute('aria-pressed', 'true')
+    await older.click()
+    await expect(older).toHaveAttribute('aria-pressed', 'true')
+    await expect(newest).toHaveAttribute('aria-pressed', 'false')
+
+    await acme.locator('.sweep__morph-check').click()
+    await expect(fixture.page.locator('.sweep__summary')).toContainText('将删除 1 个文件')
+    await confirmDeletion(fixture.page)
+    await expect(groups).toHaveCount(1)
+    expect(existsSync(join(fixture.root, 'AddonPackages/Acme.Package.2.var'))).toBe(true)
+    expect(existsSync(join(fixture.root, 'AddonPackages/Nested/Acme.Package.10.latest.var'))).toBe(false)
+
+    const overflow = await fixture.page.locator('.app-content').evaluate((element) => ({
+      x: element.scrollWidth - element.clientWidth,
+      y: getComputedStyle(element).overflowY
+    }))
+    expect(overflow.x).toBeLessThanOrEqual(1)
+    expect(['hidden', 'clip']).toContain(overflow.y)
+    await expect(fixture.page.locator('html')).toHaveAttribute('data-theme', 'light')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('批量删除逐项返回结果，失败项保留在扫描缓存中', async () => {
+  const fixture = await launch([
+    { path: 'AddonPackages/Acme.First.1.var', content: 'first' },
+    { path: 'AddonPackages/Acme.First.2.var', content: 'first' },
+    { path: 'AddonPackages/Beta.Second.1.var', content: 'second' },
+    { path: 'AddonPackages/Beta.Second.2.var', content: 'second' }
+  ])
+
+  try {
+    await openRoute(fixture.page, 'resources/sweep')
+    await fixture.page.getByRole('button', { name: '开始清理', exact: true }).first().click()
+    const groups = fixture.page.locator('.sweep__morph')
+    await expect(groups).toHaveCount(2)
+    const checkboxes = groups.locator('.sweep__morph-check')
+    await checkboxes.nth(0).click()
+    await checkboxes.nth(1).click()
+
+    const failedPath = join(fixture.root, 'AddonPackages/Beta.Second.1.var')
+    rmSync(failedPath)
+    mkdirSync(failedPath)
+    await confirmDeletion(fixture.page)
+
+    await expect(fixture.page.locator('.n-message').filter({ hasText: '已删除 1 个文件，1 个文件删除失败' })).toBeVisible()
+    expect(existsSync(failedPath)).toBe(true)
+    expect(existsSync(join(fixture.root, 'AddonPackages/Beta.Second.2.var'))).toBe(true)
+    expect(existsSync(join(fixture.root, 'AddonPackages/Acme.First.1.var'))).toBe(false)
+    await expect(groups.filter({ hasText: 'Beta.Second' })).toHaveCount(1)
+    await expect(groups.filter({ hasText: 'Acme.First' })).toHaveCount(0)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('扫描可取消且取消后不发布部分结果', async () => {
+  const fixture = await launch()
+  try {
+    for (let index = 0; index < 120; index += 1) {
+      mkdirSync(join(fixture.root, 'AddonPackages', `Folder${index}`), { recursive: true })
+    }
+    await openRoute(fixture.page, 'resources/sweep')
+    const scanButton = fixture.page.getByRole('button', { name: '开始清理', exact: true }).first()
+    await scanButton.click()
+    const progress = fixture.page.locator('.task-progress')
+    await expect(progress).toBeVisible()
+    await progress.getByRole('button', { name: '停止扫描', exact: true }).click()
+    await expect(progress).toHaveCount(0)
+    await expect(scanButton).not.toHaveClass(/n-button--loading/)
+    await expect(fixture.page.locator('.sweep__morph')).toHaveCount(0)
+    await expect(fixture.page.locator('.sweep .empty-state')).toContainText('扫描结果')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('统计页复用扫描结果并随清理更新真实指标', async () => {
+  const fixture = await launch([
+    { path: 'AddonPackages/Acme.Package.1.var', content: '1234567890' },
+    { path: 'AddonPackages/Nested/Acme.Package.2.var', content: '1234567890' },
+    { path: 'AddonPackages/Beta.Other.1.var', content: '12345' }
+  ])
+
+  try {
+    await openRoute(fixture.page, 'launch/dataStatistics')
+    await expect(fixture.page.locator('.stats__progress')).toHaveCount(0)
+    const kpis = fixture.page.locator('.stats__kpi')
+    await expect(kpis.filter({ hasText: 'VAR 总数' })).toContainText('3')
+    await expect(kpis.filter({ hasText: '创作者数' })).toContainText('2')
+    await expect(kpis.filter({ hasText: '重复占用' })).toContainText('10 B')
+    await expect(fixture.page.locator('.stats__rank-list')).toContainText('Acme')
+    await expect(fixture.page.locator('.stats__version-list')).toContainText('2 / 1')
+    await expect(fixture.page.locator('.stats__health-copy')).toContainText('不代表依赖完整性')
+
+    await openRoute(fixture.page, 'resources/sweep')
+    await fixture.page.getByRole('button', { name: '开始清理', exact: true }).first().click()
+    const acme = fixture.page.locator('.sweep__morph').filter({ hasText: 'Acme.Package' })
+    await expect(acme).toBeVisible()
+    await acme.locator('.sweep__morph-check').click()
+    await confirmDeletion(fixture.page)
+    await expect(acme).toHaveCount(0)
+
+    await openRoute(fixture.page, 'launch/dataStatistics')
+    await expect(fixture.page.locator('.stats__progress')).toHaveCount(0)
+    await expect(kpis.filter({ hasText: 'VAR 总数' })).toContainText('2')
+    await expect(kpis.filter({ hasText: '重复占用' })).toContainText('0 B')
+  } finally {
+    await fixture.cleanup()
+  }
+})

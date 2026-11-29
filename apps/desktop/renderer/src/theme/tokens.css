@@ -1,0 +1,263 @@
+/* 设计令牌 —— 深色为默认，浅色覆盖在 [data-theme='light']。
+ *
+ * 取值依据：vambox 1.2.2 渲染层实测（docs/parity/ui-ux-design.md §1.1 / U10 取证）。
+ * 2026-11-24 重设计：圆角、间距、阴影、动画、状态色全部改为 asar CSS 实测值
+ * （原版卡片 4px、缩略图 4-8px、KPI 图标圆 10px、活动态主色 13%/18% 背景等）。
+ *
+ * 文本色用「白色 + 透明度」而非实色：原版文本是 alpha1..alpha5 阶梯
+ * （0.9 / 0.82 / 0.52 / 0.38 / 0.28），叠在任何背景层上都自然。
+ */
+
+:root {
+  /* ── 背景层级（实测：neutralBody / neutralCard / neutralModal / neutralPopover） ── */
+  --vt-bg-base: #101014;
+  --vt-bg-card: #18181c;
+  --vt-bg-modal: #2c2c32;
+  --vt-bg-popover: #48484e;
+  --vt-bg-sunken: #0b0b0f;
+
+  /* 半透明叠色：hover/pressed 叠在任何层上都成立 */
+  --vt-bg-hover: rgb(255 255 255 / 6%);
+  --vt-bg-active: rgb(255 255 255 / 10%);
+
+  /* 兼容旧名（部分页面仍用 --vt-bg-elevated 表示卡片） */
+  --vt-bg-elevated: var(--vt-bg-card);
+
+  /* ── 文本（对应原版 alpha1..alpha5） ── */
+  --vt-text-primary: rgb(255 255 255 / 90%);
+  --vt-text-secondary: rgb(255 255 255 / 82%);
+  --vt-text-tertiary: rgb(255 255 255 / 52%);
+  --vt-text-disabled: rgb(255 255 255 / 38%);
+  --vt-text-faint: rgb(255 255 255 / 28%);
+  --vt-text-inverse: #101014;
+
+  /* ── 主色（默认 #FF7692，用户可在主题页改；运行时由 naive.ts 注入派生） ── */
+  --vt-primary: #ff7692;
+  --vt-primary-text: #ff7692;
+  --vt-on-primary: #000000;
+  --vt-primary-hover: #ffacbd;
+  --vt-primary-pressed: #ff7c97;
+  --vt-primary-suppl: #ffbac8;
+  /* 主色低透明度底，用于选中行、标签背景 */
+  --vt-primary-soft: rgb(255 118 146 / 14%);
+
+  /* ── 语义色（原版未自定义，取 Naive 默认） ── */
+  --vt-success: #63e2b7;
+  --vt-warning: #f2c97d;
+  --vt-error: #e88080;
+  --vt-info: #70c0e8;
+
+  /* ── 边框与分隔 ── */
+  --vt-border: rgb(255 255 255 / 12%);
+  --vt-border-strong: rgb(255 255 255 / 20%);
+  --vt-divider: rgb(255 255 255 / 9%);
+
+  /* ── 圆角（实测：卡片/列表 4px、缩略图 4-8px、KPI 图标圆 10px） ── */
+  --vt-radius-xs: 2px; /* 骨架屏、极小元素 */
+  --vt-radius-sm: 4px; /* 卡片、列表项、徽章、输入框（原版主用值） */
+  --vt-radius-md: 6px; /* 出现位置卡片、路径显示、缩略图 */
+  --vt-radius-lg: 8px; /* 服饰卡片、启动磁贴、图标容器 */
+  --vt-radius-xl: 10px; /* KPI 图标圆 */
+  --vt-radius-pill: 16px; /* 搜索胶囊 */
+  --vt-radius-round: 999px; /* 进度条、分类条 */
+
+  /* ── 间距（保留 1..6 原序号含义以兼容既有页面；另补原版实测中间档） ── */
+  --vt-space-0: 2px;
+  --vt-space-1: 4px;
+  --vt-space-1-5: 6px;
+  --vt-space-2: 8px;
+  --vt-space-2-5: 10px;
+  --vt-space-3: 12px;
+  --vt-space-3-5: 14px;
+  --vt-space-4: 16px;
+  --vt-space-4-5: 20px;
+  --vt-space-5: 24px;
+  --vt-space-5-5: 22px;
+  --vt-space-6: 32px;
+
+  /* ── 外壳尺寸（实测：app-header 56px；app-sider 160 / 折叠 64；
+   *    app-bottom 20px 主色实底） ── */
+  --vt-sidebar-width: 160px;
+  --vt-sidebar-collapsed: 64px;
+  --vt-header-height: 56px;
+  --vt-status-bar-height: 20px;
+  --vt-toolbar-height: 48px;
+  --vt-footer-bar-height: 56px;
+  /* 页面内容内边距：原版各页 .inner-content 实测 padding: 24px */
+  --vt-page-padding: 24px;
+
+  /* ── 字体（原版内嵌 AlibabaPuHuiTi-3） ── */
+  --vt-font-family: 'Alibaba PuHuiTi 3', 'AlibabaPuHuiTi-3-Regular', 'MiSans', 'Microsoft YaHei', system-ui, sans-serif;
+  --vt-font-mono: 'Cascadia Code', 'Consolas', 'Monaco', monospace;
+  /* 保留 1..5 原序号含义以兼容既有页面 */
+  --vt-font-size-xs: 10px;
+  --vt-font-size-sm: 12px;
+  --vt-font-size-base: 14px;
+  --vt-font-size-lg: 16px;
+  --vt-font-size-xl: 20px;
+  /* 原版实测补充档 */
+  --vt-font-size-2xs: 11px;
+  --vt-font-size-md: 13px;
+  --vt-font-size-2xl: 22px;
+  --vt-font-size-3xl: 23px; /* KPI 值（原版 23px/650） */
+  /* 页面主标题：原版 .title-text.fontsize-32 实测 32px */
+  --vt-font-size-title: 32px;
+
+  /* ── 阴影（实测：0 2px 4px / 0 4px 8px / 0 6px 24px） ── */
+  --vt-shadow-sm: 0 1px 2px rgb(0 0 0 / 30%);
+  --vt-shadow-md: 0 4px 8px rgb(0 0 0 / 50%);
+  --vt-shadow-lg: 0 6px 24px rgb(0 0 0 / 55%);
+
+  /* ── 动画（实测：fade 0.5s、slideUp 0.3s、shine 0.6s、shimmer 0.7s） ── */
+  --vt-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --vt-dur-fade: 0.5s;
+  --vt-dur-slide: 0.3s;
+  --vt-dur-shine: 0.6s;
+  --vt-dur-shimmer: 0.7s;
+}
+
+[data-theme='light'] {
+  --vt-bg-base: #ffffff;
+  --vt-bg-card: #ffffff;
+  --vt-bg-modal: #ffffff;
+  --vt-bg-popover: #ffffff;
+  --vt-bg-sunken: #fafafc;
+
+  --vt-bg-hover: rgb(0 0 0 / 4%);
+  --vt-bg-active: rgb(0 0 0 / 7%);
+
+  /* 浅底文本用黑 + 透明度，与深色同构 */
+  --vt-text-primary: rgb(0 0 0 / 90%);
+  --vt-text-secondary: rgb(0 0 0 / 82%);
+  --vt-text-tertiary: rgb(0 0 0 / 60%);
+  --vt-text-disabled: rgb(0 0 0 / 38%);
+  --vt-text-faint: rgb(0 0 0 / 28%);
+  --vt-text-inverse: #ffffff;
+
+  /* 主色填充不变，文字与焦点使用单独的可访问派生色 */
+  --vt-primary-text: #b83255;
+  --vt-on-primary: #000000;
+  --vt-primary-soft: rgb(255 118 146 / 10%);
+
+  --vt-border: rgb(0 0 0 / 12%);
+  --vt-border-strong: rgb(0 0 0 / 20%);
+  --vt-divider: rgb(0 0 0 / 9%);
+
+  --vt-shadow-sm: 0 1px 2px rgb(0 0 0 / 6%);
+  --vt-shadow-md: 0 4px 8px rgb(0 0 0 / 8%);
+  --vt-shadow-lg: 0 6px 24px rgb(0 0 0 / 12%);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--vt-font-family);
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-primary);
+  background: var(--vt-bg-base);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+/* 数字统一等宽，对齐原版 tabular-nums 习惯 */
+.vt-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 滚动条：视觉 5px（与原版一致），但轨道占 10px、thumb 用透明边框内缩，
+ * 让可点区域达到 10px 而不显粗。 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--vt-border-strong);
+  background-clip: padding-box;
+  border: 2.5px solid transparent;
+  border-radius: var(--vt-radius-sm);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--vt-text-tertiary);
+  background-clip: padding-box;
+}
+
+/* 键盘可达性：焦点环在深浅底上都可见 */
+:focus-visible {
+  outline: 2px solid var(--vt-primary-text);
+  outline-offset: 2px;
+}
+
+/* ── 原版通用动画 ── */
+@keyframes vt-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.vt-fade-in {
+  animation: vt-fade-in var(--vt-dur-fade) ease-in-out both;
+}
+
+@keyframes vt-slide-up {
+  from {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.vt-slide-up {
+  animation: vt-slide-up var(--vt-dur-slide) var(--vt-ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* 光泽扫过：卡片悬停时的高光横向掠过（原版 grid-card / module-card） */
+@keyframes vt-shine-sweep {
+  0% {
+    transform: translateX(-60%);
+  }
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+/* shimmer：排行条悬停时的流光（原版 rank-row） */
+@keyframes vt-shimmer-pass {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(400%);
+  }
+}

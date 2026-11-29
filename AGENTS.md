@@ -1,0 +1,202 @@
+# VaMTidy — 项目约定
+
+> 唯一入口。读这一份就够，不必翻历史文档。
+
+## 目标
+
+复刻 `F:/vambox-v1.2.2/vambox.exe`（VaM Box **1.2.2**）的功能与界面，做成可独立运行的桌面软件。
+**行为等价优先，界面一致性并列**；目标版本锁定 1.2.2，事实一律以本地实测为准。
+
+## 技术栈（与 vambox 1.2.2 一致）
+
+运行时版本来自 `resources/app.asar/package.json` 实表与 `vambox.exe` 内嵌版本串，未臆测。
+
+| 层 | 选型 |
+| --- | --- |
+| 运行时 | **Electron 35.7.5**（Chromium 134） |
+| 渲染框架 | Vue 3.5.25 · **Naive UI** · Pinia 2.3.1 · vue-router 4.6.3 · vue-i18n 10.0.8 |
+| 图表 | ECharts 6.0.0 · vue-echarts 8.0.1 · @echarts-x/custom-word-cloud 1.0.1 |
+| 数据 | **electron-store 11.0.2**（主进程配置）· localStorage（少量 UI 状态） |
+| 文件 / 网络 | chokidar 4.0.3 · node-stream-zip 1.15.0 · axios 1.13.2 · electron-log 5.4.3 |
+| 工具 | mitt 3.0.1 · nanoid 5.1.6 |
+| 桥接 | @electron-toolkit/preload 3.0.2 · @electron-toolkit/utils 3.0.0 |
+| 构建 / 测试 | electron-vite · Vite 6 · TypeScript 5.9 · Vitest 3 · Playwright · electron-builder 26 |
+
+四点说明：
+
+1. **不引入** SQLite / better-sqlite3、其它 UI 库或状态管理库。旧仓自研后端已归档，不沿用。
+2. **Naive UI** 未列在 asar 生产依赖表，但 renderer bundle 内确认存在（`n-config-provider` 等），故按 bundle 事实锁定。
+3. **锁 Electron 35.7.5 是为了对齐 vambox 的 Chromium 134 渲染结果与 Electron API 行为**，让界面/行为对拍不产生系统性偏差，**不是兼容性限制**。本仓无原生模块，构建工具链与 Electron 版本解耦；若要改用最新 Electron，需接受 Chromium 与 Electron API 差异带来的像素/行为偏移。
+4. **不引入 Dexie**：对 1.2.2 的 73 个 renderer chunk 实测，应用层 Dexie 实例化次数为 **0**（仅库代码随依赖打入），实际持久化走 electron-store。详见 `docs/parity/deviations.md` D-11。
+
+## 目录
+
+```
+apps/desktop/main/            主进程
+  index.ts                    生命周期入口
+  window/                     窗口创建（1200×800 / min 1100×600 / #101014 / webviewTag）
+                              导航守卫：外链与 webview attach 走白名单（D-16）
+  ipc/                        每个命名空间一个文件；ipcMain.handle 只出现在 ipc/router.ts
+  services/                   业务实现（门控替身、服饰、依赖、文件搬运…），可独立测试
+    fs-transfer/              可中断复制 / 跨卷移动回退（零 electron 依赖，D-17）
+    diff/                     VAR 差异对比（清单缓存取数 + 批量并发，D-21/D-22）
+  net/whitelist.ts            出站白名单（仅 hub.virtamate.com / api.github.com）
+  store/                      electron-store 实例与键白名单
+  util/path-guard.ts          写操作路径守卫（normalize + relative，禁前缀比较）
+  log/                        按模块分域 logger
+
+apps/desktop/preload/         contextBridge 白名单桥，零业务逻辑
+  index.ts                    按契约生成 api.* 方法；**只暴露 `api`**，
+                              不透传 electron/ipcRenderer（D-16）
+
+apps/desktop/renderer/src/    Vue 3 + Naive UI
+  api/                        进程边界唯一出口（只此目录可访问 window.api）
+  router/                     5 shell 路由 + 3 分区 + 17 业务叶子 + 17 compat 跳转
+  layouts/ShellLayout.vue     侧栏 + 面包屑 + 库根显示
+  pages/shell/                loading · hello · bootstrap-{recovery,update,security}
+  pages/launch/               start · gameBody · demand · hub · dataStatistics · updates
+  pages/resources/            libraryDir · varfile · collection · download ·
+                              clothing · sweep · preset · favorites
+  pages/more/                 setting · theme · about
+  components/common/          PageTitle · PageContainer · AppIcon（自绘 SVG）· SidebarFooter
+  stores/app.ts               主题 / 语言 / 库根
+  i18n/locales/               zh-CN · en-US（键与 1.2.2 navigation.* 同形）
+  theme/                      tokens.css（深色默认 + 浅色覆盖）· naive.ts
+
+packages/contracts/           IPC 契约唯一事实源
+  src/channels.ts             182 个 handler + 17 个推送事件
+  src/errors.ts               三段式错误码（14 个）
+  src/store-keys.ts           15 个自主命名配置键
+  src/routes.ts               3 分区 / 17 叶子菜单表
+  src/types.ts                跨层域类型
+
+packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
+  src/var-name.ts             VAR 文件名解析 / 格式化 / 版本比较
+
+docs/parity/deviations.md     与 1.2.2 的 22 条刻意差异及理由
+docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
+docs/parity/capability-design.md   付费能力自研设计（P0–P4 已实现，P5–P8 待做）
+docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单）
+build/                        图标资源（自绘占位，待替换正式美术）
+_archive/                     历史资料（只读，已 gitignore）
+```
+
+## 命令
+
+```bash
+pnpm install         # 首次（会链接 workspace 包）
+pnpm dev             # 启动开发
+pnpm typecheck       # 主进程 + preload + packages（tsc）
+pnpm typecheck:vue   # 渲染层（vue-tsc）
+pnpm lint            # ESLint 9 flat config（eslint.config.mjs）
+pnpm test            # Vitest：unit + contract 两个 project
+pnpm test:e2e        # Playwright 驱动 Electron（临时 userData）
+pnpm build           # electron-vite 三段构建
+pnpm dist            # NSIS 安装包
+pnpm dist:portable   # 便携版
+```
+
+> **E2E 跑的是 `out/` 里的构建产物**，不是源码。改完 main/preload/renderer
+> 必须先 `pnpm build` 再 `pnpm test:e2e`，否则断言的是上一版行为
+> （本轮 review 就因此误判过一次）。
+>
+> **E2E 的关闭一律走 `tests/e2e/helpers.ts` 的 `shutdownAndCleanup`**。
+> 部分 Windows 环境（实时防护、冷启动）上 Electron `app.close()` 会拖几十秒——
+> 实测**空白 Electron 应用也要 76 秒**退出。裸 `await app.close()` 会把宿主
+> 延迟变成 `worker teardown timeout`，连带让后续用例误报超时。
+
+> **pnpm 11 的构建脚本白名单**：`pnpm-workspace.yaml` 的 `allowBuilds` 值必须是
+> **布尔**（`electron: true`）。若写成占位字符串
+> （`electron: set this to true or false`，`pnpm approve-builds` 生成的初始态），
+> pnpm 会判定为未批准，`pnpm install` 最后以 `ERR_PNPM_IGNORED_BUILDS` **exit 1**
+> 结束；而每个 `pnpm <script>` 在启动前都会跑一遍依赖状态检查，于是
+> **所有脚本都启动不起来**（报错信息里只有 `pnpm install` 失败，看不到脚本本身的问题）。
+> 旧的 `onlyBuiltDependencies` 在 pnpm 11 已被 `allowBuilds` 取代，不要再同时保留两份。
+
+## 实测基线（1.2.2，改动这些数字前先重新取证）
+
+| 项 | 值 | 取证方式 |
+| --- | --- | --- |
+| asar 内 version | 1.2.2 | 直接解析 asar 头部 package.json |
+| asar 大小 | 152,380,631 B | 文件系统 |
+| asar 总文件数 | 7,062 | 遍历 asar 树 |
+| `dist/` 应用层文件 | 99 | 同上 |
+| IPC handler | **182** | main bundle 内 `ipcMain["handle"]` 字面量 93 + 常量引用 46（去重后） |
+| 推送事件 | **17** | preload 内 `ipcRenderer.on` |
+| 业务路由 | **17** 叶子 / 3 分区 | renderer 入口 chunk 的 `menuRouteConfig` |
+| shell 路由 | 5 | 同上（`/loading` `/hello` `/bootstrap-*`） |
+| 隐藏菜单项 | 0 | `HIDDEN_MENU_ITEMS = []` |
+| 主进程 logger 域 | 16 | `createLogger("...")` 调用 |
+
+上述数字由 `packages/contracts/tests/contracts.test.ts` 断言守护。
+
+## 开发约定
+
+1. **契约先行**：新增 IPC 先改 `packages/contracts/src/channels.ts`，再改 main / preload / renderer。
+   `CHANNEL_COUNT` 守卫会在数量变化时让测试失败，必须同步更新。
+2. `ipcMain.handle` **只能**出现在 `apps/desktop/main/ipc/router.ts`（`handle()` 封装）。
+   新增通道在 `main/ipc/<domain>.ts` 里调用 `handle(CHANNEL.xxx, ...)`。
+3. `window.api` **只能**在 `renderer/src/api/` 出现；页面一律 `import { api } from '../../api'`。
+   **不得**再暴露 `window.electron` / `ipcRenderer` / `process.env`（D-16）。
+4. preload 不写业务；渲染层不直接调用 Node API。
+5. 写操作（复制/移动/删除/建软链）必须先过 `main/util/path-guard.ts` 的库根校验。
+   文件搬运统一走 `services/fs-transfer`（可中断 + 跨卷回退），不要直接用
+   `fsPromises.copyFile`（不可中断）或裸 `rename`（跨卷必失败）。
+6. 出站请求必须先过 `main/net/whitelist.ts`；不得新增主机而不更新 `ALLOWED_HOSTS` 与对应测试。
+   `shell.openExternal` 与 `webview` 挂载同样受白名单约束。
+7. 先写测试再实现，`pnpm test` 绿后提交；提交信息用中文简述。
+8. 事实以 `F:/vambox-v1.2.2/` 实测为准，不凭记忆、不臆测版本号。
+9. 任何与原版的刻意差异必须登记到 `docs/parity/deviations.md`（D-xx 编号）。
+10. 渲染层配置键一律用 `STORE_KEY.*`，禁止裸键字符串（`store-keys.test.ts` 守护）。
+
+## 合规边界
+
+- 只读探查 vambox；**不复制**其源码、常量表、加密协议；不移植会员/授权实现。
+- 不绕过授权、不连接 `vambox.top` 等服务端。会员与支付相关**只做外观一致的 UI**，功能明确标注未实现（`account:*` 返回 `local: true, serverAvailable: false`）。
+- 图标与文案使用自制或自主撰写内容（`components/common/AppIcon.vue` 为自绘 SVG）。
+- 不打包第三方提权二进制（原版随包 `elevate.exe` 不引入，D-08）。
+- 不实现 `node-machine-id` 之类设备指纹用于授权（已从依赖移除）。
+
+## 当前状态（2026-11-29）
+
+骨架已完成并可运行，界面已按 1.2.2 实测 CSS 全量重做（U10）：
+
+- **契约**：182 通道 / 17 推送 / 14 错误码 / 17 配置键 / 17 路由，全部有测试守护。
+- **主进程**：18 个 ipc 模块（另有 `index.ts` 注册入口与 `router.ts` 封装），
+  182 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
+- **preload**：白名单桥，**只暴露 `api` 一个命名空间**（D-16；不再透传
+  `electron`/`ipcRenderer`/`process.env`）。9 条契约测试守住「无裸字符串通道、
+  无 electronAPI 透传」。
+- **渲染层**：22 个页面（5 shell + 17 业务）全部可达（E2E 逐条验证）。
+  视觉按 `app.asar` 渲染层 CSS 实测重做：顶栏 56px、20px 底部状态条、
+  主色下划标题标记、缩略图卡片网格、KPI 卡 + 环图、骨架屏体系。
+  开始页已补齐双栏轮播/本地公告、分库根常用文件夹与 JSON 导入导出、
+  自动/自定义启动设置，以及顶栏与开始页共用的真实启动逻辑；启动条可区分
+  检测中/可启动/无库根/缺失文件并提供直达修复入口（U11、U12、D-20）。
+- **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
+  `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
+- **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
+  198 条单测/契约测试绿、39 条 E2E 绿、三段构建成功。
+
+**已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析与 zip 元数据读取、
+VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、
+预设 `.vap`/场景 `.json` 扫描与缺失依赖比对、依赖解析会话、
+预设 refs 文件列表、更新检查（GitHub API）、主题/语言切换、配置读写、
+文件监听、**可中断的文件复制/移动**（跨卷 EXDEV 回退，D-17）、
+软链创建（含分类失败建议）、路径守卫、**递归 VAR 重复扫描与安全清理**
+（最新版本默认保留、手动切换、哈希分类、进度/取消、包名保留复核、逐项删除）、
+**基础统计聚合**（VAR 数/字节/作者/重复占用/多版本包/大小分布，复用扫描结果；
+健康分仅衡量重复占用，D-19）、**VAR 差异对比**（P4：中央目录 size+CRC32
+集合 diff，单组 + 批量 ≤500 组、单组失败占位、进度推送；清理页组行「对比」
+弹窗支持 A/B 换选/交换/状态筛选/打包差异提示，D-21/D-22）。
+
+**待实现**（通道已注册，返回明确 `notImplemented` 或占位）：
+服饰解析（`c:c1`–`c:c15` 的解析部分）、依赖完整性扫描、
+完整自动选择（P5 的保存/删除目录与体积偏好信号）、变形分析、
+服饰索引与标签回写、下载管线（8 条通道 + 16 条推送）、完整备份导入导出
+（开始页常用文件夹备份已实现）、
+统计评分标注与趋势洞察、LLM 调用、缩略图压缩、
+差异批量结果的 UI 消费（「按差异筛选分组」，通道已实现）。
+
+下一步：按域补齐上述实现，每域先写 parity 测试再实现。
+界面侧的数据接入状态已在 `docs/parity/ui-ux-design.md` §13.5 列出。

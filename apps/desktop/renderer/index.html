@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!--
+      与 1.2.2 一致：只放开内联样式（Naive UI 的 CSS-in-JS 需要），脚本仍限 self。
+      不能只写 style-src —— 缺 default-src 时其余指令等于不设限，
+      script-src / frame-src / connect-src 会全部放开（曾因此形同虚设）。
+      frame-src 只放 VaM Hub（hub 页 webview）；connect-src 只需 self，
+      出站请求一律走主进程，受 net/whitelist.ts 约束。
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src https://hub.virtamate.com; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>VaMTidy</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

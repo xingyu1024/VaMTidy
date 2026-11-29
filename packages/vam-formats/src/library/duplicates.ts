@@ -1,0 +1,105 @@
+import type {
+  DuplicateGroup,
+  LibraryVarFile,
+  VarPackageId
+} from '@vamtidy/contracts'
+import { compareVarVersion } from '../var-name'
+
+export function varPackageKey(id: VarPackageId, includeVersion = true): string {
+  const parts = [id.creator.toLowerCase(), id.packageName.toLowerCase()]
+  if (includeVersion) parts.push(id.version)
+  return parts.join('::')
+}
+
+function compareCandidates(a: LibraryVarFile, b: LibraryVarFile): number {
+  const left = a.packageId
+  const right = b.packageId
+  if (!left || !right) return a.filePath.localeCompare(b.filePath)
+  const versionOrder = compareVarVersion(right.version, left.version)
+  if (versionOrder !== 0) return versionOrder
+  if (left.isLatest !== right.isLatest) return left.isLatest ? -1 : 1
+  return a.filePath.localeCompare(b.filePath)
+}
+
+export function buildDuplicateGroups(
+  files: readonly LibraryVarFile[],
+  includeOldVersions: boolean
+): DuplicateGroup[] {
+  const grouped = new Map<string, LibraryVarFile[]>()
+  for (const file of files) {
+    if (!file.packageId || file.isSymlink) continue
+    const key = varPackageKey(file.packageId, !includeOldVersions)
+    const bucket = grouped.get(key)
+    if (bucket) bucket.push(file)
+    else grouped.set(key, [file])
+  }
+
+  const groups: DuplicateGroup[] = []
+  for (const [key, candidates] of grouped) {
+    if (candidates.length < 2) continue
+    const sorted = [...candidates].sort(compareCandidates)
+    const first = sorted[0].packageId!
+    const hash = sorted[0].hash
+    const identical = Boolean(
+      hash && sorted.every((file) => file.hash === hash)
+    )
+    groups.push({
+      id: key,
+      packageName: `${first.creator}.${first.packageName}`,
+      type: identical ? 'identical' : 'conflict',
+      files: sorted,
+      keeperPath: sorted[0].filePath
+    })
+  }
+
+  return groups.sort((a, b) => a.packageName.localeCompare(b.packageName))
+}
+
+export function setDuplicateKeeper(
+  group: DuplicateGroup,
+  keeperPath: string
+): DuplicateGroup {
+  if (!group.files.some((file) => file.filePath === keeperPath)) {
+    throw new Error('保留项必须属于当前重复组')
+  }
+  return { ...group, keeperPath }
+}
+
+export function collectDuplicateDeletionPaths(
+  groups: readonly DuplicateGroup[],
+  selectedIds: readonly string[],
+  allFiles: readonly LibraryVarFile[] = groups.flatMap((group) => group.files),
+  checkDependencies = false
+): string[] {
+  const selected = new Set(selectedIds)
+  const paths: string[] = []
+  for (const group of groups) {
+    if (!selected.has(group.id)) continue
+    if (!group.files.some((file) => file.filePath === group.keeperPath)) {
+      throw new Error(`重复组 ${group.packageName} 的保留项无效`)
+    }
+    for (const file of group.files) {
+      if (file.filePath !== group.keeperPath) paths.push(file.filePath)
+    }
+  }
+
+  if (checkDependencies) {
+    const deleted = new Set(paths)
+    const remaining = new Map<string, number>()
+    for (const file of allFiles) {
+      if (!file.packageId || deleted.has(file.filePath)) continue
+      const key = varPackageKey(file.packageId, false)
+      remaining.set(key, (remaining.get(key) ?? 0) + 1)
+    }
+    for (const path of paths) {
+      const file = allFiles.find((candidate) => candidate.filePath === path)
+      if (!file?.packageId) continue
+      const key = varPackageKey(file.packageId, false)
+      if ((remaining.get(key) ?? 0) === 0) {
+        throw new Error(`删除后会缺失依赖包：${file.packageId.creator}.${file.packageId.packageName}`)
+      }
+    }
+  }
+
+  return [...new Set(paths)]
+}
