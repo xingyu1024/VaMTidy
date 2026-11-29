@@ -42,7 +42,7 @@ onMounted(async () => {
 
 <template>
   <section class="updates-page">
-    <PageTitle :title="t('pages.updates.title')" :subtitle="t('pages.updates.subtitle')">
+    <PageTitle :title="t('pages.updates.title')">
       <template #actions>
         <NButton type="primary" size="small" :loading="checking" @click="check">
           {{ t('pages.updates.checkNow') }}

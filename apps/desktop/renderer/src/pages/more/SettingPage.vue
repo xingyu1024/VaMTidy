@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NInputNumber, NSelect, NSwitch, useMessage } from 'naive-ui'
+import { NButton, NInputNumber, NRadio, NRadioGroup, NSelect, NSwitch, useMessage } from 'naive-ui'
 import PageTitle from '../../components/common/PageTitle.vue'
 import SettingsCard from '../../components/common/SettingsCard.vue'
 import { useAppStore } from '../../stores/app'
@@ -74,13 +74,28 @@ async function onLocale(value: LocaleCode): Promise<void> {
 
 <template>
   <section class="setting-page">
-    <PageTitle :title="t('pages.setting.title')" :subtitle="t('pages.setting.subtitle')">
+    <PageTitle :title="t('pages.setting.title')">
       <template #actions>
         <NButton type="primary" size="small" @click="persist">{{ t('common.save') }}</NButton>
       </template>
     </PageTitle>
 
     <div class="setting-page__body">
+      <SettingsCard :title="t('pages.setting.basic')">
+        <div class="field field--column">
+          <div class="field__text">
+            <div class="field__label">{{ t('pages.setting.preciseDependencies') }}</div>
+            <div class="field__hint">{{ t('pages.setting.preciseDependenciesHint') }}</div>
+          </div>
+          <NRadioGroup v-model:value="preciseDependencies" class="dep-modes">
+            <label v-for="opt in dependencyModeOptions" :key="opt.value" class="dep-mode">
+              <NRadio :value="opt.value" size="small">{{ opt.label }}</NRadio>
+              <span class="dep-mode__hint">{{ t(`pages.setting.dependencyMode${opt.value === 'off' ? 'Off' : opt.value === 'fallback' ? 'Fallback' : 'Full'}Hint`) }}</span>
+            </label>
+          </NRadioGroup>
+        </div>
+      </SettingsCard>
+
       <SettingsCard :title="t('pages.setting.general')">
         <div class="field">
           <span class="field__label">{{ t('pages.setting.language') }}</span>
@@ -109,19 +124,7 @@ async function onLocale(value: LocaleCode): Promise<void> {
         </div>
       </SettingsCard>
 
-      <SettingsCard :title="t('pages.setting.advanced')">
-        <div class="field field--top">
-          <div class="field__text">
-            <div class="field__label">{{ t('pages.setting.preciseDependencies') }}</div>
-            <div class="field__hint">{{ t('pages.setting.preciseDependenciesHint') }}</div>
-          </div>
-          <NSelect
-            v-model:value="preciseDependencies"
-            :options="dependencyModeOptions"
-            size="small"
-            style="width: 180px"
-          />
-        </div>
+      <SettingsCard :title="t('pages.setting.dataManagement')">
         <div class="field">
           <span class="field__label">{{ t('pages.setting.resetDefaults') }}</span>
           <NButton size="small" secondary @click="appStore.hydrate()">
@@ -177,6 +180,30 @@ async function onLocale(value: LocaleCode): Promise<void> {
 
 .field--top {
   align-items: flex-start;
+}
+
+.field--column {
+  flex-direction: column;
+  gap: var(--vt-space-3);
+  align-items: stretch;
+}
+
+.dep-modes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+}
+
+.dep-mode {
+  display: flex;
+  gap: var(--vt-space-3);
+  align-items: baseline;
+}
+
+.dep-mode__hint {
+  font-size: var(--vt-font-size-sm);
+  line-height: 1.5;
+  color: var(--vt-text-tertiary);
 }
 
 .field__text {

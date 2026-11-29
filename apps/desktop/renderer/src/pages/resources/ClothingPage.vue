@@ -165,7 +165,7 @@ function clearFilters(): void {
 
 <template>
   <div class="clothing">
-    <PageTitle :title="t('pages.clothing.title')" :subtitle="t('pages.clothing.subtitle')">
+    <PageTitle :title="t('pages.clothing.title')">
       <template #actions>
         <span class="clothing__meta">
           {{ t('pages.clothing.totalVariants') }}: {{ totalVariants }}

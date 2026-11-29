@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NIcon, useMessage } from 'naive-ui'
 import PageTitle from '../../components/common/PageTitle.vue'
@@ -7,13 +7,15 @@ import EmptyState from '../../components/common/EmptyState.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
+import type { DirDetailEntry } from '@vamtidy/contracts'
 
 /**
- * 库目录管理。
+ * 库目录管理（原版 libraryDir）。
  *
- * 视觉按 1.2.2 实测 library-card：32px 图标容器（圆角 8px、绿底）、
- * 名称 16px、路径 12px 等宽 / 圆角 6px / opacity .8、底部计数 20px/700 +
- * 12px 标签；网格 `auto-fill minmax(360px,1fr)`、gap 16px。
+ * 对齐原版 1.2.2 实测布局：标题下左对齐「添加库目录」描边按钮；每张目录卡
+ * 头部为图标 + 名称 + 修改/删除图标按钮，中部路径条，底部左侧「N VARs +
+ * 有效/无效」徽章、右侧「打开」按钮。VAR 计数取 AddonPackages 顶层 .var
+ * 文件数（轻量 readDir，不做递归扫描）；有效性按库根是否存在判定。
  */
 
 const { t } = useI18n()
@@ -22,16 +24,57 @@ const appStore = useAppStore()
 
 const roots = computed(() => appStore.gameRoots)
 
+interface RootInfo {
+  valid: boolean
+  count: number | null
+}
+const info = reactive<Record<string, RootInfo>>({})
+
 function rootName(path: string): string {
   const parts = path.replace(/\\/g, '/').split('/').filter(Boolean)
   return parts[parts.length - 1] ?? path
 }
+
+async function loadInfo(root: string): Promise<void> {
+  try {
+    const valid = (await api.fs.exists(root)) as boolean
+    let count: number | null = null
+    if (valid) {
+      const addonDir = (await api.path.join(root, 'AddonPackages')) as string
+      try {
+        const entries = (await api.fs.readDir(addonDir)) as DirDetailEntry[]
+        count = entries.filter((e) => !e.isDirectory && e.name.toLowerCase().endsWith('.var')).length
+      } catch {
+        count = 0
+      }
+    }
+    info[root] = { valid, count }
+  } catch {
+    info[root] = { valid: false, count: null }
+  }
+}
+
+function loadAll(): void {
+  for (const root of roots.value) void loadInfo(root)
+}
+
+onMounted(loadAll)
+watch(roots, loadAll)
 
 async function addRoot(): Promise<void> {
   const picked = await api.path.selectFolder()
   if (typeof picked !== 'string' || !picked) return
   await appStore.addGameRoot(picked)
   message.success(`已添加：${picked}`)
+}
+
+async function editRoot(oldPath: string): Promise<void> {
+  const picked = await api.path.selectFolder()
+  if (typeof picked !== 'string' || !picked || picked === oldPath) return
+  const wasActive = appStore.activeGameRoot === oldPath
+  await appStore.removeGameRoot(oldPath)
+  await appStore.addGameRoot(picked)
+  if (wasActive) await appStore.setActiveRoot(picked)
 }
 
 async function removeRoot(path: string): Promise<void> {
@@ -41,17 +84,22 @@ async function removeRoot(path: string): Promise<void> {
 async function setActive(path: string): Promise<void> {
   await appStore.setActiveRoot(path)
 }
+
+async function openRoot(path: string): Promise<void> {
+  await api.path.openFolder(path)
+}
 </script>
 
 <template>
   <section class="library-page">
-    <PageTitle :title="t('pages.libraryDir.title')" :subtitle="t('pages.libraryDir.subtitle')">
-      <template #actions>
-        <NButton type="primary" size="small" @click="addRoot">
-          {{ t('pages.libraryDir.addRoot') }}
-        </NButton>
-      </template>
-    </PageTitle>
+    <PageTitle :title="t('pages.libraryDir.title')" />
+
+    <div class="library-page__toolbar">
+      <NButton size="small" @click="addRoot">
+        <template #icon><NIcon><AppIcon name="folder" /></NIcon></template>
+        {{ t('pages.libraryDir.addRoot') }}
+      </NButton>
+    </div>
 
     <div class="library">
       <div v-if="roots.length > 0" class="library__grid">
@@ -69,6 +117,12 @@ async function setActive(path: string): Promise<void> {
             <span v-if="root === appStore.activeGameRoot" class="library__badge">
               {{ t('pages.libraryDir.active') }}
             </span>
+            <NButton quaternary circle size="tiny" :aria-label="t('pages.libraryDir.editRoot')" @click="editRoot(root)">
+              <template #icon><NIcon size="15"><AppIcon name="settings" /></NIcon></template>
+            </NButton>
+            <NButton quaternary circle size="tiny" type="error" :aria-label="t('pages.libraryDir.removeRoot')" @click="removeRoot(root)">
+              <template #icon><NIcon size="15"><AppIcon name="sweep" /></NIcon></template>
+            </NButton>
           </header>
 
           <div class="library__body">
@@ -78,16 +132,29 @@ async function setActive(path: string): Promise<void> {
           </div>
 
           <footer class="library__foot">
-            <NButton
-              size="small"
-              :disabled="root === appStore.activeGameRoot"
-              @click="setActive(root)"
-            >
-              {{ t('pages.libraryDir.setActive') }}
-            </NButton>
-            <NButton size="small" quaternary type="error" @click="removeRoot(root)">
-              {{ t('pages.libraryDir.removeRoot') }}
-            </NButton>
+            <div class="library__meta">
+              <span class="library__count vt-num">{{ info[root]?.count ?? '—' }}</span>
+              <span class="library__unit">{{ t('pages.libraryDir.varsUnit') }}</span>
+              <span
+                class="library__valid"
+                :class="info[root]?.valid ? 'library__valid--ok' : 'library__valid--bad'"
+              >
+                {{ info[root]?.valid ? t('pages.libraryDir.valid') : t('pages.libraryDir.invalid') }}
+              </span>
+            </div>
+            <div class="library__actions">
+              <NButton
+                size="small"
+                :disabled="root === appStore.activeGameRoot"
+                @click="setActive(root)"
+              >
+                {{ t('pages.libraryDir.setActive') }}
+              </NButton>
+              <NButton size="small" @click="openRoot(root)">
+                <template #icon><NIcon><AppIcon name="folder" /></NIcon></template>
+                {{ t('pages.libraryDir.open') }}
+              </NButton>
+            </div>
           </footer>
         </article>
       </div>
@@ -109,9 +176,14 @@ async function setActive(path: string): Promise<void> {
 .library-page {
   display: flex;
   flex-direction: column;
-  gap: var(--vt-space-4);
+  gap: var(--vt-space-3);
   height: 100%;
   min-height: 0;
+}
+
+.library-page__toolbar {
+  display: flex;
+  flex: none;
 }
 
 .library {
@@ -120,9 +192,6 @@ async function setActive(path: string): Promise<void> {
   overflow: auto;
 }
 
-/* 库根磁贴网格。
- * 用 auto-fit 而不是 auto-fill：只有一个库根时 auto-fill 仍保留空轨道、
- * 卡片只占半行（实测 480px / 1024px），auto-fit 会折叠空轨道让卡片铺满。 */
 .library__grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
@@ -130,7 +199,6 @@ async function setActive(path: string): Promise<void> {
   padding-bottom: var(--vt-space-5);
 }
 
-/* 原版 library-card：卡片底、圆角 4px */
 .library__card {
   display: flex;
   flex-direction: column;
@@ -144,7 +212,6 @@ async function setActive(path: string): Promise<void> {
   border-color: color-mix(in srgb, var(--vt-primary) 42%, transparent);
 }
 
-/* 原版 card-header：padding 16px 16px 0 */
 .library__head {
   display: flex;
   gap: var(--vt-space-2-5);
@@ -152,7 +219,6 @@ async function setActive(path: string): Promise<void> {
   padding: var(--vt-space-4) var(--vt-space-4) 0;
 }
 
-/* 原版 icon-wrapper：32px、圆角 8px、绿底 */
 .library__icon {
   display: flex;
   flex: none;
@@ -165,7 +231,6 @@ async function setActive(path: string): Promise<void> {
   border-radius: var(--vt-radius-lg);
 }
 
-/* 原版 library-name：16px、省略 */
 .library__name {
   flex: 1;
   min-width: 0;
@@ -184,7 +249,6 @@ async function setActive(path: string): Promise<void> {
   border-radius: var(--vt-radius-sm);
 }
 
-/* 原版 card-body：padding 12px 16px 16px */
 .library__body {
   display: flex;
   flex: 1;
@@ -193,7 +257,6 @@ async function setActive(path: string): Promise<void> {
   padding: var(--vt-space-3) var(--vt-space-4) var(--vt-space-4);
 }
 
-/* 原版 path-display：padding 6px 10px、圆角 6px、等宽 12px、opacity .8 */
 .library__path {
   display: flex;
   align-items: center;
@@ -212,12 +275,49 @@ async function setActive(path: string): Promise<void> {
   opacity: 0.8;
 }
 
-/* 原版 card-footer */
 .library__foot {
   display: flex;
   gap: var(--vt-space-2);
   align-items: center;
   justify-content: space-between;
   padding: 0 var(--vt-space-4) var(--vt-space-4);
+}
+
+.library__meta {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: baseline;
+}
+
+.library__count {
+  font-size: var(--vt-font-size-xl);
+  font-weight: 700;
+}
+
+.library__unit {
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+}
+
+.library__valid {
+  padding: 2px 8px;
+  font-size: var(--vt-font-size-xs);
+  border-radius: var(--vt-radius-sm);
+}
+
+.library__valid--ok {
+  color: var(--vt-success);
+  background: color-mix(in srgb, var(--vt-success) 14%, transparent);
+}
+
+.library__valid--bad {
+  color: var(--vt-error);
+  background: color-mix(in srgb, var(--vt-error) 14%, transparent);
+}
+
+.library__actions {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
 }
 </style>

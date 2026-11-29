@@ -228,7 +228,7 @@ watch(
 
 <template>
   <div class="sweep">
-    <PageTitle :title="t('pages.sweep.title')" :subtitle="t('pages.sweep.subtitle')" />
+    <PageTitle :title="t('pages.sweep.title')" />
 
     <SplitPageLayout :aside-width="320" class="sweep__layout">
       <template #aside>

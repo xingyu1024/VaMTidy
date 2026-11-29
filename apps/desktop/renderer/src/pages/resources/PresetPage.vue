@@ -266,7 +266,7 @@ function onSelectionChange(keys: (string | number)[]): void {
 
 <template>
   <div class="preset">
-    <PageTitle :title="t('pages.preset.title')" :subtitle="t('pages.preset.subtitle')" />
+    <PageTitle :title="t('pages.preset.title')" />
 
     <div class="preset__workbench">
       <!-- 类型侧栏：原版 mock-sidebar 200px / type-item 38px -->

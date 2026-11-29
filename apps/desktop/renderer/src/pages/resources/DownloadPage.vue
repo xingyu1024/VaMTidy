@@ -110,7 +110,7 @@ onMounted(async () => {
 
 <template>
   <div class="download">
-    <PageTitle :title="t('pages.download.title')" :subtitle="t('pages.download.subtitle')">
+    <PageTitle :title="t('pages.download.title')">
       <template #actions>
         <NButton size="small" secondary @click="depsCollapsed = !depsCollapsed">
           {{ t('pages.download.depsPanel') }}

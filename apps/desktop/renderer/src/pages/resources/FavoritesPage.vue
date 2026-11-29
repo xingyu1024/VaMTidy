@@ -60,7 +60,7 @@ onMounted(load)
 
 <template>
   <section class="fav-page">
-    <PageTitle :title="t('pages.favorites.title')" :subtitle="t('pages.favorites.subtitle')">
+    <PageTitle :title="t('pages.favorites.title')">
       <template #actions>
         <NButton size="small" secondary :loading="loading" :disabled="!hasRoot" @click="load">
           {{ t('common.refresh') }}

@@ -41,7 +41,7 @@ function create(): void {
 
 <template>
   <section class="collection-page">
-    <PageTitle :title="t('pages.collection.title')" :subtitle="t('pages.collection.subtitle')" />
+    <PageTitle :title="t('pages.collection.title')" />
 
     <!-- 工具栏面板：新建入口收进带边框的卡片（原版列表页都是这个结构） -->
     <Panel class="collection-page__toolbar">

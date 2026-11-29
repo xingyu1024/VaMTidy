@@ -145,7 +145,7 @@ onMounted(refresh)
 
 <template>
   <div class="stats">
-    <PageTitle :title="t('pages.dataStatistics.title')" :subtitle="t('pages.dataStatistics.subtitle')">
+    <PageTitle :title="t('pages.dataStatistics.title')">
       <template #actions>
         <NButton size="small" secondary :loading="loading" :disabled="!hasRoot" @click="refresh(true)">
           {{ t('pages.dataStatistics.refresh') }}

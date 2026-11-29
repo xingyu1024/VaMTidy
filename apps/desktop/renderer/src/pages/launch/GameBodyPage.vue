@@ -1,72 +1,133 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NIcon } from 'naive-ui'
+import { NButton, NIcon, useMessage } from 'naive-ui'
 import PageTitle from '../../components/common/PageTitle.vue'
-import Panel from '../../components/common/Panel.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
-import type { AppVersions } from '@vamtidy/contracts'
 
 /**
- * 游戏本体信息。
+ * 我的游戏本体（原版 gameBody）。
  *
- * 视觉按 1.2.2 实测卡体系重做：分组卡片（圆角 4px）+ 字段行
- * （标签 13px 次要色 / 值 14px），替代 Naive 的 bordered Descriptions，
- * 避免表格线带来的「后台表格」观感。
+ * 对齐原版 1.2.2 实测布局：标题下「录入游戏本体」主按钮；每个本体一张卡，
+ * 头部图标 + 名称 + 打开位置/修改/删除按钮，中部 VaM.exe 路径条，底部
+ * 「路径有效/无效」徽章。本仓以库根作为一个本体，exe 取根目录下 VaM.exe，
+ * 有效性按该 exe 是否存在判定（原版另有 NTFS 硬盘标签，本仓不做文件系统
+ * 类型探测，见 D-23）。
  */
 
 const { t } = useI18n()
+const message = useMessage()
 const appStore = useAppStore()
-const versions = ref<AppVersions | null>(null)
 
-const hasRoot = computed(() => Boolean(appStore.activeGameRoot))
+const roots = computed(() => appStore.gameRoots)
 
-onMounted(async () => {
-  versions.value = (await api.app.versions()) as AppVersions
-})
+const exePath = reactive<Record<string, string>>({})
+const valid = reactive<Record<string, boolean>>({})
+
+function rootName(path: string): string {
+  const parts = path.replace(/\\/g, '/').split('/').filter(Boolean)
+  return parts[parts.length - 1] ?? path
+}
+
+async function loadBody(root: string): Promise<void> {
+  const exe = (await api.path.join(root, 'VaM.exe')) as string
+  exePath[root] = exe
+  try {
+    valid[root] = (await api.fs.exists(exe)) as boolean
+  } catch {
+    valid[root] = false
+  }
+}
+
+function loadAll(): void {
+  for (const root of roots.value) void loadBody(root)
+}
+
+onMounted(loadAll)
+watch(roots, loadAll)
+
+async function addBody(): Promise<void> {
+  const picked = await api.path.selectFolder()
+  if (typeof picked !== 'string' || !picked) return
+  await appStore.addGameRoot(picked)
+  message.success(`已录入：${picked}`)
+}
+
+async function editBody(oldPath: string): Promise<void> {
+  const picked = await api.path.selectFolder()
+  if (typeof picked !== 'string' || !picked || picked === oldPath) return
+  const wasActive = appStore.activeGameRoot === oldPath
+  await appStore.removeGameRoot(oldPath)
+  await appStore.addGameRoot(picked)
+  if (wasActive) await appStore.setActiveRoot(picked)
+}
+
+async function removeBody(path: string): Promise<void> {
+  await appStore.removeGameRoot(path)
+}
+
+async function openLocation(path: string): Promise<void> {
+  await api.path.openFolder(path)
+}
 </script>
 
 <template>
   <section class="body-page">
-    <PageTitle :title="t('pages.gameBody.title')" :subtitle="t('pages.gameBody.subtitle')" />
+    <PageTitle :title="t('pages.gameBody.title')" />
+
+    <div class="body-page__toolbar">
+      <NButton type="primary" size="small" @click="addBody">
+        <template #icon><NIcon><AppIcon name="cube" /></NIcon></template>
+        {{ t('pages.gameBody.addBody') }}
+      </NButton>
+    </div>
 
     <div class="body-page__body">
-      <Panel v-if="versions" :title="t('pages.gameBody.environment')">
-        <div class="info-card__rows">
-          <div class="info-row">
-            <span class="info-row__label">{{ t('pages.gameBody.version') }}</span>
-            <span class="info-row__value vt-num">{{ versions.app }}</span>
+      <div v-if="roots.length > 0" class="body-list">
+        <article v-for="root in roots" :key="root" class="body-card">
+          <header class="body-card__head">
+            <span class="body-card__icon">
+              <NIcon size="18"><AppIcon name="cube" /></NIcon>
+            </span>
+            <span class="body-card__name">{{ rootName(root) }}</span>
+            <div class="body-card__actions">
+              <NButton size="small" @click="openLocation(root)">
+                <template #icon><NIcon><AppIcon name="folder" /></NIcon></template>
+                {{ t('pages.gameBody.openLocation') }}
+              </NButton>
+              <NButton size="small" @click="editBody(root)">
+                {{ t('pages.gameBody.edit') }}
+              </NButton>
+              <NButton size="small" quaternary type="error" @click="removeBody(root)">
+                {{ t('pages.gameBody.delete') }}
+              </NButton>
+            </div>
+          </header>
+
+          <div class="body-card__path" :title="exePath[root]">
+            <NIcon size="14" class="body-card__path-icon"><AppIcon name="file" /></NIcon>
+            <span class="body-card__path-text">{{ exePath[root] ?? root }}</span>
           </div>
-          <div class="info-row">
-            <span class="info-row__label">{{ t('pages.about.electron') }}</span>
-            <span class="info-row__value vt-num">{{ versions.electron }}</span>
-          </div>
-          <div class="info-row">
-            <span class="info-row__label">{{ t('pages.about.chrome') }}</span>
-            <span class="info-row__value vt-num">{{ versions.chrome }}</span>
-          </div>
-          <div class="info-row">
-            <span class="info-row__label">{{ t('pages.setting.library') }}</span>
-            <span class="info-row__value" :class="{ 'info-row__value--muted': !hasRoot }">
-              {{ appStore.activeGameRoot || t('pages.gameBody.notDetected') }}
+
+          <div class="body-card__tags">
+            <span
+              class="body-tag"
+              :class="valid[root] ? 'body-tag--ok' : 'body-tag--bad'"
+            >
+              {{ valid[root] ? t('pages.gameBody.pathValid') : t('pages.gameBody.pathInvalid') }}
             </span>
           </div>
-        </div>
-      </Panel>
+        </article>
+      </div>
 
-      <EmptyState v-else :description="t('common.loading')" />
-
-      <Panel :title="t('pages.gameBody.plugins')">
-        <div class="info-card__empty">
-          <span class="info-card__empty-icon">
-            <NIcon size="20"><AppIcon name="symlink" /></NIcon>
-          </span>
-          <span class="info-card__empty-text">{{ t('common.empty') }}</span>
-        </div>
-      </Panel>
+      <EmptyState v-else :description="t('pages.gameBody.notDetected')">
+        <template #action>
+          <NButton type="primary" @click="addBody">{{ t('pages.gameBody.addBody') }}</NButton>
+        </template>
+      </EmptyState>
     </div>
   </section>
 </template>
@@ -75,70 +136,115 @@ onMounted(async () => {
 .body-page {
   display: flex;
   flex-direction: column;
-  gap: var(--vt-space-4);
+  gap: var(--vt-space-3);
   height: 100%;
   min-height: 0;
 }
 
-.body-page__body {
+.body-page__toolbar {
   display: flex;
+  flex: none;
+}
+
+.body-page__body {
   flex: 1;
-  flex-direction: column;
-  gap: var(--vt-space-3);
   min-height: 0;
   overflow: auto;
 }
 
-.info-card__rows {
+.body-list {
   display: flex;
   flex-direction: column;
+  gap: var(--vt-space-3);
+  padding-bottom: var(--vt-space-5);
 }
 
-.info-row {
+.body-card {
   display: flex;
-  gap: var(--vt-space-4);
-  align-items: baseline;
-  padding: var(--vt-space-2-5) var(--vt-space-4);
-  border-bottom: 1px solid var(--vt-divider);
+  flex-direction: column;
+  gap: var(--vt-space-3);
+  padding: var(--vt-space-4);
+  background: var(--vt-bg-card);
+  border: 1px solid var(--vt-divider);
+  border-radius: var(--vt-radius-sm);
 }
 
-/* 首尾行贴齐面板边（Panel 已给标题条分隔线，这里不再叠内边距） */
-.info-row:last-child {
-  border-bottom: none;
+.body-card__head {
+  display: flex;
+  gap: var(--vt-space-2-5);
+  align-items: center;
 }
 
-.info-row__label {
-  flex: 0 0 140px;
-  font-size: var(--vt-font-size-md);
-  color: var(--vt-text-tertiary);
+.body-card__icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  color: var(--vt-primary-text);
+  background: color-mix(in srgb, var(--vt-primary) 15%, transparent);
+  border-radius: var(--vt-radius-lg);
 }
 
-.info-row__value {
+.body-card__name {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
   font-size: var(--vt-font-size-lg);
-  word-break: break-all;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.info-row__value--muted {
-  color: var(--vt-text-tertiary);
+.body-card__actions {
+  display: flex;
+  flex: none;
+  gap: var(--vt-space-2);
 }
 
-.info-card__empty {
+.body-card__path {
   display: flex;
   gap: var(--vt-space-2);
   align-items: center;
-  justify-content: center;
-  padding: 40px 20px;
+  padding: 6px 10px;
+  background: var(--vt-bg-hover);
+  border-radius: var(--vt-radius-md);
+}
+
+.body-card__path-icon {
+  flex: none;
   color: var(--vt-text-tertiary);
 }
 
-.info-card__empty-icon {
-  display: flex;
-  align-items: center;
+.body-card__path-text {
+  width: 100%;
+  overflow: hidden;
+  font-family: var(--vt-font-mono);
+  font-size: var(--vt-font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.8;
 }
 
-.info-card__empty-text {
-  font-size: var(--vt-font-size-md);
+.body-card__tags {
+  display: flex;
+  gap: var(--vt-space-2);
+}
+
+.body-tag {
+  padding: 2px 10px;
+  font-size: var(--vt-font-size-xs);
+  border-radius: var(--vt-radius-sm);
+}
+
+.body-tag--ok {
+  color: var(--vt-success);
+  background: color-mix(in srgb, var(--vt-success) 14%, transparent);
+}
+
+.body-tag--bad {
+  color: var(--vt-error);
+  background: color-mix(in srgb, var(--vt-error) 14%, transparent);
 }
 </style>

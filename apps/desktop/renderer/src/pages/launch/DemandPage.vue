@@ -58,7 +58,7 @@ async function scan(): Promise<void> {
 
 <template>
   <section class="demand-page">
-    <PageTitle :title="t('pages.demand.title')" :subtitle="t('pages.demand.subtitle')">
+    <PageTitle :title="t('pages.demand.title')">
       <template #actions>
         <label class="demand-page__toggle">
           <NSwitch v-model:value="onlyMissing" size="small" />

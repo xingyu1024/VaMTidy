@@ -131,7 +131,7 @@ watch(
 
 <template>
   <section class="var-page">
-    <PageTitle :title="t('pages.varfile.title')" :subtitle="t('pages.varfile.subtitle')" />
+    <PageTitle :title="t('pages.varfile.title')" />
 
     <!-- 工具栏面板：原版把搜索/视图切换/操作收在一块带边框的卡片里 -->
     <Panel class="var-page__toolbar">
