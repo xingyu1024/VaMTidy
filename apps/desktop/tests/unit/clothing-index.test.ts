@@ -201,7 +201,7 @@ describe('ClothingIndexService', () => {
     expect(Object.keys(raw.vars)).toHaveLength(3)
   })
 
-  it('schema 1 → 2 迁移保留用户标签，并强制重建', async () => {
+  it('schema 1 → 3 迁移保留用户标签，并强制重建', async () => {
     const { service, indexPath } = setup({ [CLOTH_VAR]: manifest(CLOTH_VAR, clothingPaths) })
     writeFileSync(
       indexPath,

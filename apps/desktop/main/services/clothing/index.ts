@@ -75,9 +75,9 @@ function isIndexFile(value: unknown): value is IndexFile {
 }
 
 /**
- * schema 1 迁移：旧索引没有 sizeBytes/textureOnly，但用户标签只存在这里。
- * 保留旧条目、把 size/mtime 置 -1 强制重建；`buildIndex` 会按 internalPath
- * 继承 userTags，重建完成后写回 schema 2。
+ * schema 1/2 迁移：旧索引没有变体 thumbnailPath（1/2）或 sizeBytes/textureOnly（1），
+ * 但用户标签只存在这里。保留旧条目、把 size/mtime 置 -1 强制重建；
+ * `buildIndex` 会按 internalPath 继承 userTags，重建完成后写回 schema 3。
  */
 function migrateLegacyIndex(value: unknown): IndexFile | null {
   if (typeof value !== 'object' || value === null) return null
