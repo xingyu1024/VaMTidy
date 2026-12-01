@@ -71,7 +71,7 @@ apps/desktop/renderer/src/    Vue 3 + Naive UI
   theme/                      tokens.css（深色默认 + 浅色覆盖）· naive.ts
 
 packages/contracts/           IPC 契约唯一事实源
-  src/channels.ts             182 个 handler + 17 个推送事件
+  src/channels.ts             179 个 handler + 16 个推送事件
   src/errors.ts               三段式错误码（14 个）
   src/store-keys.ts           18 个自主命名配置键
   src/routes.ts               3 分区 / 17 叶子菜单表
@@ -80,9 +80,9 @@ packages/contracts/           IPC 契约唯一事实源
 packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
   src/var-name.ts             VAR 文件名解析 / 格式化 / 版本比较
 
-docs/parity/deviations.md     与 1.2.2 的 22 条刻意差异及理由
+docs/parity/deviations.md     与 1.2.2 的 29 条刻意差异及理由
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
-docs/parity/capability-design.md   付费能力自研设计（P0–P4 已实现，P5–P8 待做）
+docs/parity/capability-design.md   付费能力自研设计（P0–P7 已实现，P8 待做）
 docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单）
 docs/parity/alignment-plan.md      与 1.2.2 未对齐项的清单与执行计划（含工作量/依赖）
 docs/parity/performance-plan.md    架构与性能优化清单（含实测数据与验收方式）
@@ -170,15 +170,15 @@ pnpm dist:portable   # 便携版
 - 不打包第三方提权二进制（原版随包 `elevate.exe` 不引入，D-08）。
 - 不实现 `node-machine-id` 之类设备指纹用于授权（已从依赖移除）。
 
-## 当前状态（2026-11-30）
+## 当前状态（2026-12-01）
 
 骨架已完成并可运行，界面已按 1.2.2 实测 CSS 全量重做（U10）：
 
-- **契约**：182 通道 / 17 推送 / 14 错误码 / 18 配置键 / 17 路由，全部有测试守护。
-- **主进程**：18 个 ipc 模块（另有 `index.ts` 注册入口与 `router.ts` 封装），
-  182 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
+- **契约**：179 通道 / 16 推送 / 14 错误码 / 18 配置键 / 17 路由，全部有测试守护。
+- **主进程**：17 个 ipc 模块（另有 `index.ts` 注册入口与 `router.ts` 封装），
+  179 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
 - **preload**：白名单桥，**只暴露 `api` 一个命名空间**（D-16；不再透传
-  `electron`/`ipcRenderer`/`process.env`）。9 条契约测试守住「无裸字符串通道、
+  `electron`/`ipcRenderer`/`process.env`）。7 条契约测试守住「无裸字符串通道、
   无 electronAPI 透传」。
 - **渲染层**：22 个页面（5 shell + 17 业务）全部可达（E2E 逐条验证）。
   视觉按 `app.asar` 渲染层 CSS 实测重做：顶栏 56px、20px 底部状态条、
@@ -191,7 +191,7 @@ pnpm dist:portable   # 便携版
   切换，新增 `ui.statusBarGray` 键（D-23 记录外壳/设置页剩余差异）。
   U14 逐页布局对齐：全页移除副标题；关于/库目录/游戏本体/设置四页按原版卡片与
   按钮结构重写（设置依赖模式改三态 radio）；清理页补四标签导航；Var 文件/预设
-  补 20/页分页（D-24 记录目录树/方案/分组等仍属功能待实现）。
+  补 20/页分页（目录树与合集分组由 U15 补齐，方案管理由 U16 重写；D-24）。
   U15 功能深度补齐：Var 文件页补左侧资源库目录树（按 AddonPackages 相对目录聚合、
   点击过滤、与搜索/分页叠加）；合集标注重写为分组管理器（内置收藏夹/未分组 +
   自定义分组 + 新建合集/全选/批量改组/批量删除，localStorage 持久化）。
@@ -202,6 +202,9 @@ pnpm dist:portable   # 便携版
   重写为方案管理器（分组树/已选清单/生成链接/环境检查）；收藏和隐藏重写为筛选下拉
   + 总数/60 页分页 + 多选删除引用文件；服饰补两标签/标签筛选卡/来源树/按 VAR 分组；
   Hub 改 66px 头 + 通栏 webview；更新内容改发布页版式。
+  U17 对齐计划收口：A2–A8 / B1–B6 / C1–C6 落地（A1 下载管线除外）；服饰升级为
+  `.vam` 粒度并补「原文」抽屉，自动选择、变形分析、评分标注与趋势、LLM 流式、
+  方案/合集备份、差异批量面板全部接入；趋势快照放独立 `StatisticsDatabase`（D-29）。
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
@@ -235,12 +238,12 @@ pnpm dist:portable   # 便携版
 内容不变不重复记；快照放独立库 `StatisticsDatabase`，D-29）、
 **LLM 调用 / 流式**（端点用户自填，运行时登记进白名单，D-28）。
 
-**待实现**（通道已注册，返回明确 `notImplemented` 或占位）：
-下载管线（8 条 invoke + 14 条推送）、
-完整备份导入导出（开始页常用文件夹 + 合集 + 按需方案已实现）、
-缩略图压缩（用户已选 pick-and-compress 方案）、
-依赖完整性扫描的进一步覆盖、
-差异批量结果的「按差异筛选分组」UI。
+**待实现**：
+- 下载管线（8 条 invoke + 14 条推送；`download.start` 抛 `notImplemented`，推送未接线）
+- 缩略图压缩（已选 pick-and-compress；`image.compressThumbnail` 仍抛 `notImplemented`）
+- AddonPackages 自动分类 K-1…K-7（设计已定，需新增 `classify.apply`，179 → 180）
+- 服饰深水区 C-3…C-7（重复 uid / 使用率 / 体积归因 / 材质替换 / 预设→服饰图）
+- 服饰标签写回包内 + 回滚（P8，Q3 默认先不做）
 
 逐项的「原版做法 / 本仓现状 / 差在哪 / 验收方式 / 工作量」见
 `docs/parity/alignment-plan.md`（含批次顺序与需先决策项）。

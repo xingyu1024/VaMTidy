@@ -1,6 +1,7 @@
 # AddonPackages 自动分类 —— 可行性与设计
 
 > 状态：**设计与建议，不含代码改动**。实测日 2026-11-30。
+> **实施状态（2026-12-01）**：设计与 Q1–Q6 决策已完成，K-1…K-7 未开工。
 > 取证：解包本机真实库 `F:/VAM` 的 4,140 个 VAR（路径总量 26 万条目 / 16.4 MB），
 > 用 `ilspycmd` 反编译 `VaM_Data/Managed/Assembly-CSharp.dll` 核对 VaM 的扫描与注册逻辑，
 > 并用用户自建的 `_Meta/index.csv`（3,764 行人工标注）对拍分类规则。
@@ -351,7 +352,7 @@ abc_tits/abc tits.2B_sex1.1.var        ← 目录 abc_tits，creator "abc tits"
 | Q1 | 目标布局 | **两套并列，用户自选**：类型优先 / 作者优先（§1）。页面单选组，切换即重算，不设默认偏好 |
 | Q2 | 是否自动执行 | **只分析不移动**。出方案 → 用户勾选分类 → 点「执行移动」才落盘 |
 | Q3 | 低置信度包（场景等） | **留在原地**。不归 `Scenes/`、不归 `Unsorted/`，只在方案里列为「不移动」并给出原因 |
-| Q4 | `categories.json` 写入方式 | **新增 1 条通道** `classify.apply`（通道数 182 → 183）。理由见 §7.1 |
+| Q4 | `categories.json` 写入方式 | **新增 1 条通道** `classify.apply`（现基线 179 → 180）。理由见 §7.1 |
 | Q5 | 撤销 | **支持**。执行后写台账，一键按 `to → from` 反向移动 |
 | Q6 | 157 个错误作者目录 | **一并修正**：`abc_tits/abc tits.X.var` → `<布局>/abc tits/abc tits.X.var` |
 
@@ -362,10 +363,10 @@ abc_tits/abc tits.2B_sex1.1.var        ← 目录 abc_tits，creator "abc tits"
 台账，路径固定为 `<库根>/AddonPackages/_VaMTidy/categories.json`，在整理流程里
 每次执行都要写一次。让用户为它选目录既无意义又容易写错位置。
 
-代价是契约基线从 182 变 183，需要同步四处：
+代价是契约基线从 179 变 180，需要同步四处：
 
 1. `packages/contracts/src/channels.ts` 加 `classifyApply: 'classify.apply'`；
-2. `packages/contracts/tests/contracts.test.ts` 的 `expect(CHANNEL_COUNT).toBe(182)` → `183`；
+2. `packages/contracts/tests/contracts.test.ts` 的 `expect(CHANNEL_COUNT).toBe(179)` → `180`；
 3. `apps/desktop/main/ipc/classify.ts` 新建并注册进 `ipc/index.ts`；
 4. `apps/desktop/preload/index.ts` 加 `classify: { apply: … }` 白名单方法。
 

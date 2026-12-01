@@ -1,6 +1,8 @@
 # 服饰资源设计 + VaM 使用痛点与功能建议
 
 > 状态：**设计与建议文档，不含代码改动**。实测日 2026-11-30。
+> **实施状态（2026-12-01）**：C-1 已完成（alignment-plan A7）；C-2 仅完成变体按主干
+> 归属，变体缩略图未做；C-3…C-7 未开工。§6 的 Q1–Q4 仍未决。
 > 取证方式：直接扫描本机真实 VaM 库 `F:/VAM`，逐个解包读 `AddonPackages/**/*.var` 内的
 > 中央目录与 `.vam` / `.vaj` / `.vap` 真实内容，并读取 `Custom/` 下的散装资产与
 > `Custom/Atom/Person/Clothing/` 的 68 个服装预设。**表中每个数字都可由 §8 的命令复现。**
@@ -9,7 +11,7 @@
 > - [alignment-plan.md](./alignment-plan.md) **A7**（服饰 `.vam` 解析 / 变体树）——实施批次与工作量口径以 A7 为准，本文只定义数据模型、页面与优先级。
 > - [capability-design.md](./capability-design.md) **§6**（服饰索引的输入输出、构建规则、缓存与分页、用户标签写入）。
 > - [performance-plan.md](./performance-plan.md)（索引分批提交与扫描吞吐）。
-> - `deviations.md` **D-25**（当前目录粒度索引与本文 uid 粒度的差异）。
+> - `deviations.md` **D-25**（`.vam` 粒度索引与本文 uid 跨包聚合设计的差异）。
 
 ---
 

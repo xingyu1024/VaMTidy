@@ -19,9 +19,9 @@ describe('通道表', () => {
    * 渲染层零调用。1.2.2 有 182 条是事实，但本仓不需要靠复制死通道来对齐——
    * 保留它们只会让「契约未覆盖」检查失去意义。见 deviations D-27。
    *
-   * 新增 1 条 `fs.readTextFile`（备份导入需要读 JSON）→ 177 + 1 = 178。
+   * 新增 `fs.readTextFile`（备份导入读 JSON）与 `var.readText`（服饰原文）→ 177 + 2 = 179。
    */
-  it('基线为 178 个 handler（182 − 5 死通道 + 1 备份读取）', () => {
+  it('基线为 179 个 handler（182 − 5 死通道 + 2 读取通道）', () => {
     expect(CHANNEL_COUNT).toBe(179)
   })
 
