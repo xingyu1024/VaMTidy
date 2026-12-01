@@ -6,6 +6,10 @@ const mocks = vi.hoisted(() => ({
   syncDependenciesInBackground: vi.fn(),
   cancelLibrarySync: vi.fn(() => true),
   canCancelLibrarySync: vi.fn(() => false),
+  pauseLibrarySync: vi.fn(() => true),
+  resumeLibrarySync: vi.fn(() => true),
+  pauseDependencySync: vi.fn(() => true),
+  resumeDependencySync: vi.fn(() => true),
   countPackages: vi.fn(async () => 0)
 }))
 
@@ -13,7 +17,11 @@ vi.mock('../../renderer/src/db/library-sync', () => ({
   syncLibraryOnce: mocks.syncLibraryOnce,
   syncDependenciesInBackground: mocks.syncDependenciesInBackground,
   cancelLibrarySync: mocks.cancelLibrarySync,
-  canCancelLibrarySync: mocks.canCancelLibrarySync
+  canCancelLibrarySync: mocks.canCancelLibrarySync,
+  pauseLibrarySync: mocks.pauseLibrarySync,
+  resumeLibrarySync: mocks.resumeLibrarySync,
+  pauseDependencySync: mocks.pauseDependencySync,
+  resumeDependencySync: mocks.resumeDependencySync
 }))
 
 vi.mock('../../renderer/src/db/repositories', () => ({
@@ -42,6 +50,10 @@ describe('library sync background task lifecycle', () => {
     mocks.countPackages.mockResolvedValue(0)
     mocks.canCancelLibrarySync.mockReturnValue(false)
     mocks.cancelLibrarySync.mockReturnValue(true)
+    mocks.pauseLibrarySync.mockReturnValue(true)
+    mocks.resumeLibrarySync.mockReturnValue(true)
+    mocks.pauseDependencySync.mockReturnValue(true)
+    mocks.resumeDependencySync.mockReturnValue(true)
   })
 
   afterEach(() => {
@@ -74,6 +86,67 @@ describe('library sync background task lifecycle', () => {
     })
     expect(store.backgroundTasks).toEqual([])
     expect(store.lastLibrarySyncSummary).toEqual(summary)
+  })
+
+  it('扫描阶段暂停/继续会调用 library-sync 并更新任务文案', async () => {
+    const store = useAppStore()
+    store.activeGameRoot = 'C:/VaM'
+    mocks.syncLibraryOnce.mockImplementation(
+      (
+        _root: string,
+        _options: { force?: boolean },
+        onProgress?: (progress: { done: number; total: number; current: string }) => void
+      ) => {
+        onProgress?.({ done: 1, total: 2, current: 'a.var' })
+        return new Promise((resolve) => setTimeout(() => resolve(summary), 50))
+      }
+    )
+
+    const pending = store.runLibrarySync()
+    store.pauseSync()
+
+    expect(mocks.pauseLibrarySync).toHaveBeenCalledWith('C:/VaM')
+    expect(store.syncState.paused).toBe(true)
+    expect(store.backgroundTasks[0]?.message).toBe('扫描已暂停 1/2')
+
+    store.resumeSync()
+    expect(mocks.resumeLibrarySync).toHaveBeenCalledWith('C:/VaM')
+    expect(store.syncState.paused).toBe(false)
+    expect(store.backgroundTasks[0]?.message).toBe('正在扫描 1/2')
+
+    await pending
+  })
+
+  it('依赖阶段暂停会走 pauseDependencySync', async () => {
+    const store = useAppStore()
+    store.activeGameRoot = 'C:/VaM'
+    mocks.syncLibraryOnce.mockResolvedValue(summary)
+    let resolveDeps!: (value: number) => void
+    mocks.syncDependenciesInBackground.mockImplementation(
+      async (
+        _root: string,
+        onProgress?: (progress: { done: number; total: number; current: string }) => void
+      ) => {
+        onProgress?.({ done: 1, total: 2, current: 'b.var' })
+        return new Promise<number>((resolve) => (resolveDeps = resolve))
+      }
+    )
+
+    const pending = store.startLibrarySync()
+    await vi.waitFor(() => expect(store.syncState.phase).toBe('dependencies'))
+    await vi.waitFor(() => expect(store.backgroundTasks[0]?.message).toBe('正在解析依赖 1/2'))
+
+    store.pauseSync()
+    expect(mocks.pauseDependencySync).toHaveBeenCalledWith('C:/VaM')
+    expect(store.syncState.paused).toBe(true)
+    expect(store.backgroundTasks[0]?.message).toBe('依赖解析已暂停 1/2')
+
+    store.resumeSync()
+    expect(mocks.resumeDependencySync).toHaveBeenCalledWith('C:/VaM')
+    expect(store.syncState.paused).toBe(false)
+
+    resolveDeps(0)
+    await pending
   })
 
   it('旧批次收尾不会删掉新批次的状态条任务', async () => {

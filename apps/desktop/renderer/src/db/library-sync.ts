@@ -16,11 +16,46 @@ import {
 
 type ProgressHandler = (progress: LibrarySyncProgress) => void
 
+/** 批次边界暂停闸门：暂停后 wait() 挂起，恢复/取消时统一放行。 */
+interface PauseGate {
+  wait: () => Promise<void>
+  pause: () => void
+  resume: () => void
+  isPaused: () => boolean
+}
+
 interface InFlightSync {
   pending: Promise<LibrarySyncSummary>
   listeners: Set<ProgressHandler>
   /** 取消这一轮同步（状态条的「取消」按钮，alignment-plan B1）。 */
   cancel: () => void
+  pause: () => void
+  resume: () => void
+  isPaused: () => boolean
+}
+
+function createPauseGate(): PauseGate {
+  let paused = false
+  const waiters = new Set<() => void>()
+  const release = (): void => {
+    for (const resolve of waiters) resolve()
+    waiters.clear()
+  }
+  return {
+    wait: async () => {
+      while (paused) {
+        await new Promise<void>((resolve) => waiters.add(resolve))
+      }
+    },
+    pause: () => {
+      paused = true
+    },
+    resume: () => {
+      paused = false
+      release()
+    },
+    isPaused: () => paused
+  }
 }
 
 const inFlight = new Map<string, InFlightSync>()
@@ -54,14 +89,26 @@ export function syncLibraryOnce(
   // 每次同步持有一个 controller：取消时 abort，`syncPackageLibrary` 在批次边界
   // 检查 signal，已完成的部分保留在库里（与 1.2.2 的「取消后保留已扫描部分」一致）。
   const controller = new AbortController()
+  const gate = createPauseGate()
   const pending = syncPackageLibrary(
     root,
-    { ...options, signal: controller.signal },
+    { ...options, signal: controller.signal, pause: gate.wait },
     notify
   ).finally(() => {
     if (inFlight.get(root)?.pending === pending) inFlight.delete(root)
   })
-  inFlight.set(root, { pending, listeners, cancel: () => controller.abort() })
+  inFlight.set(root, {
+    pending,
+    listeners,
+    pause: gate.pause,
+    resume: gate.resume,
+    isPaused: gate.isPaused,
+    cancel: () => {
+      // 暂停中的循环必须被放行，否则 abort 后 wait() 永远不返回
+      gate.resume()
+      controller.abort()
+    }
+  })
   return pending
 }
 
@@ -87,9 +134,33 @@ export function canCancelLibrarySync(root: string): boolean {
   return inFlight.has(root)
 }
 
+/** 暂停指定库根的扫描；在批次边界生效。 */
+export function pauseLibrarySync(root: string): boolean {
+  const entry = inFlight.get(root)
+  if (!entry) return false
+  entry.pause()
+  return true
+}
+
+/** 恢复指定库根的扫描。 */
+export function resumeLibrarySync(root: string): boolean {
+  const entry = inFlight.get(root)
+  if (!entry) return false
+  entry.resume()
+  return true
+}
+
+export function isLibrarySyncPaused(root: string): boolean {
+  return inFlight.get(root)?.isPaused() ?? false
+}
+
 // ── 第二阶段：依赖补齐（性能计划 P2） ──────────────────────────────
 
-let dependencySync: { root: string; pending: Promise<number> } | null = null
+let dependencySync: {
+  root: string
+  pending: Promise<number>
+  gate: PauseGate
+} | null = null
 
 /**
  * 在后台补齐当前库根的依赖计数。
@@ -105,7 +176,8 @@ export function syncDependenciesInBackground(
   if (dependencySync?.root === root) {
     return dependencySync.pending
   }
-  const pending = syncDependencies(root, {}, onProgress)
+  const gate = createPauseGate()
+  const pending = syncDependencies(root, { pause: gate.wait }, onProgress)
     .catch((error: unknown) => {
       console.error('[library-sync] 依赖补齐失败', error)
       return 0
@@ -113,6 +185,22 @@ export function syncDependenciesInBackground(
     .finally(() => {
       if (dependencySync?.pending === pending) dependencySync = null
     })
-  dependencySync = { root, pending }
+  dependencySync = { root, pending, gate }
   return pending
+}
+
+export function pauseDependencySync(root: string): boolean {
+  if (dependencySync?.root !== root) return false
+  dependencySync.gate.pause()
+  return true
+}
+
+export function resumeDependencySync(root: string): boolean {
+  if (dependencySync?.root !== root) return false
+  dependencySync.gate.resume()
+  return true
+}
+
+export function isDependencySyncPaused(root: string): boolean {
+  return dependencySync?.root === root ? dependencySync.gate.isPaused() : false
 }

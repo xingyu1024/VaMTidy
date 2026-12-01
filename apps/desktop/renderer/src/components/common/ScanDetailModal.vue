@@ -73,6 +73,7 @@ const percentage = computed(() =>
 )
 
 const statusText = computed(() => {
+  if (appStore.syncState.paused) return t('shell.scanDetail.statusPaused')
   if (hasError.value) return t('shell.scanDetail.statusFailed')
   if (appStore.syncState.phase === 'scanning') return t('shell.scanDetail.statusScanning')
   if (appStore.syncState.phase === 'dependencies') {
@@ -91,11 +92,13 @@ const rootRows = computed<RootRow[]>(() => {
       root,
       info: root,
       status: active
-        ? busy
-          ? t('shell.scanDetail.rowActive')
-          : appStore.lastLibrarySyncSummary
-            ? t('shell.scanDetail.rowDone')
-            : t('shell.scanDetail.rowWaiting')
+        ? appStore.syncState.paused
+          ? t('shell.scanDetail.rowPaused')
+          : busy
+            ? t('shell.scanDetail.rowActive')
+            : appStore.lastLibrarySyncSummary
+              ? t('shell.scanDetail.rowDone')
+              : t('shell.scanDetail.rowWaiting')
         : t('shell.scanDetail.rowWaiting')
     }
   })
@@ -118,10 +121,6 @@ const columns = computed<DataTableColumns<RootRow>>(() => [
 
 function rowKey(row: RootRow): string {
   return row.root
-}
-
-function cancelScan(): void {
-  appStore.cancelSync()
 }
 
 function rescan(): void {
@@ -192,6 +191,7 @@ function rescan(): void {
 
       <div class="scan-detail__hint">
         <NText v-if="hasError" type="error">{{ currentText }}</NText>
+        <NText v-else-if="appStore.syncState.paused">{{ currentText }}</NText>
         <NText v-else depth="3">{{ t('shell.scanDetail.scanningDisk') }}</NText>
       </div>
     </div>
@@ -201,9 +201,11 @@ function rescan(): void {
         type="line"
         :percentage="percentage"
         indicator-placement="inside"
-        :processing="appStore.syncState.phase !== 'idle'"
-        :status="hasError ? 'error' : 'default'"
-        :color="hasError ? undefined : appStore.primaryColor"
+        :processing="appStore.syncState.phase !== 'idle' && !appStore.syncState.paused"
+        :status="appStore.syncState.paused ? 'warning' : hasError ? 'error' : 'default'"
+        :color="
+          appStore.syncState.paused || hasError ? undefined : appStore.primaryColor
+        "
         style="margin-bottom: 24px"
       />
 
@@ -247,11 +249,18 @@ function rescan(): void {
       <NSpace justify="end">
         <NButton @click="rescan">{{ t('shell.scanDetail.rescan') }}</NButton>
         <NButton
-          v-if="appStore.syncState.phase === 'scanning'"
-          type="warning"
-          @click="cancelScan"
+          v-if="appStore.syncState.paused"
+          type="primary"
+          @click="appStore.resumeSync()"
         >
-          {{ t('shell.scanDetail.cancelScan') }}
+          {{ t('shell.scanDetail.resumeScan') }}
+        </NButton>
+        <NButton
+          v-else-if="appStore.canPauseSync"
+          type="warning"
+          @click="appStore.pauseSync()"
+        >
+          {{ t('shell.scanDetail.pauseScan') }}
         </NButton>
       </NSpace>
     </template>

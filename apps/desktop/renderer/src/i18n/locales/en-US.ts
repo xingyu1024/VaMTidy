@@ -14,6 +14,8 @@ export default {
     scanComplete: 'Scan complete',
     syncComplete: 'Sync complete',
     syncFailed: 'Index sync failed',
+    scanPaused: 'Scan paused {done}/{total}',
+    dependenciesPaused: 'Dependency scan paused {done}/{total}',
     viewDetails: 'View details',
     scanDetail: {
       title: 'Background scan monitor',
@@ -32,6 +34,8 @@ export default {
       lastProcessed: 'Last processed: ',
       waiting: 'Waiting…',
       rescan: 'Rescan',
+      pauseScan: 'Pause scan',
+      resumeScan: 'Resume scan',
       cancelScan: 'Cancel scan',
       rescanTitle: 'Confirm rescan',
       rescanContent:
@@ -40,6 +44,7 @@ export default {
       rescanSuccess: 'Database cleared; starting a full scan…',
       rescanFailed: 'Rescan failed',
       statusScanning: 'Scanning',
+      statusPaused: 'Paused',
       statusDependencies: 'Resolving dependencies',
       statusIdle: 'Idle / complete',
       statusFailed: 'Index sync failed',
@@ -47,6 +52,7 @@ export default {
       columnLibrary: 'Library',
       columnInfo: 'Info',
       rowActive: 'In progress',
+      rowPaused: 'Paused',
       rowWaiting: 'Waiting',
       rowDone: 'Complete'
     },

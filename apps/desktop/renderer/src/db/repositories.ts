@@ -229,6 +229,8 @@ export interface SyncOptions {
   /** 强制重新解析全部包（忽略 mtime 命中） */
   force?: boolean
   signal?: AbortSignal
+  /** 批次边界等待：暂停时由调用方持有，恢复/取消后 resolve。 */
+  pause?: () => Promise<void>
   /**
    * 是否在本次同步里顺带解析依赖（默认 false）。
    *
@@ -274,6 +276,8 @@ export async function syncPackageLibrary(
     skipped: 0
   }
   if (!((await api.fs.exists(addonDir)) as boolean)) return summary
+  await options.pause?.()
+  if (options.signal?.aborted) return summary
 
   const files = ((await api.fs.getAllFiles(addonDir, ['.var'])) as string[]).filter((file) =>
     VAR_EXT.test(file)
@@ -291,6 +295,8 @@ export async function syncPackageLibrary(
   const mtimes = new Map<string, number>()
   let read = 0
   await mapConcurrent(files, MTIME_CONCURRENCY, async (filePath) => {
+    await options.pause?.()
+    if (options.signal?.aborted) return
     try {
       mtimes.set(filePath, (await api.fs.mtime(filePath)) as number)
     } catch {
@@ -354,6 +360,7 @@ export async function syncPackageLibrary(
   const withDependencies = options.withDependencies === true
 
   for (let offset = 0; offset < changed.length; offset += BATCH_SIZE) {
+    await options.pause?.()
     if (options.signal?.aborted) break
     const batch = changed.slice(offset, offset + BATCH_SIZE)
     // 第一阶段默认不解析依赖：省掉每批串行的会话往返（P2）
@@ -467,7 +474,7 @@ export interface DependencySyncProgress {
  */
 export async function syncDependencies(
   root: string,
-  options: { force?: boolean; signal?: AbortSignal } = {},
+  options: { force?: boolean; signal?: AbortSignal; pause?: () => Promise<void> } = {},
   onProgress?: (progress: DependencySyncProgress) => void
 ): Promise<number> {
   const db = getPackageDatabase()
@@ -480,6 +487,7 @@ export async function syncDependencies(
 
   let updated = 0
   for (let offset = 0; offset < targets.length; offset += BATCH_SIZE) {
+    await options.pause?.()
     if (options.signal?.aborted) break
     const batch = targets.slice(offset, offset + BATCH_SIZE)
     const paths = batch.map((row) => row.filepath)

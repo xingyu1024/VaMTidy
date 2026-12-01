@@ -17,6 +17,8 @@ export default {
     scanComplete: '扫描完成',
     syncComplete: '同步完成',
     syncFailed: '索引同步失败',
+    scanPaused: '扫描已暂停 {done}/{total}',
+    dependenciesPaused: '依赖解析已暂停 {done}/{total}',
     viewDetails: '点击查看详情',
     scanDetail: {
       title: '后台扫描详情监控',
@@ -35,6 +37,8 @@ export default {
       lastProcessed: '最后处理：',
       waiting: '等待中…',
       rescan: '重新扫描',
+      pauseScan: '暂停扫描',
+      resumeScan: '继续扫描',
       cancelScan: '取消扫描',
       rescanTitle: '确认重新扫描',
       rescanContent:
@@ -43,6 +47,7 @@ export default {
       rescanSuccess: '数据库已清空，正在启动全量扫描…',
       rescanFailed: '重扫失败',
       statusScanning: '扫描中',
+      statusPaused: '已暂停',
       statusDependencies: '正在解析依赖',
       statusIdle: '空闲 / 完成',
       statusFailed: '索引同步失败',
@@ -50,6 +55,7 @@ export default {
       columnLibrary: '资源库',
       columnInfo: '信息',
       rowActive: '进行中',
+      rowPaused: '已暂停',
       rowWaiting: '等待',
       rowDone: '完成'
     },

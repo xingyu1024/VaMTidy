@@ -115,8 +115,8 @@ test('底部状态条显示 Database 计数，启动同步后即为库内包数'
   }
 })
 
-test('状态条「点击查看详情」打开后台扫描详情弹窗', async () => {
-  const { page, root, cleanup } = await launch(260)
+test('状态条「点击查看详情」打开后台扫描详情弹窗，可暂停/继续', async () => {
+  const { page, root, cleanup } = await launch(520)
   try {
     const link = page.locator('.app-bottom__link')
     await expect(link).toBeVisible({ timeout: 20_000 })
@@ -128,9 +128,16 @@ test('状态条「点击查看详情」打开后台扫描详情弹窗', async ()
     await expect(modal).toContainText('遍历库目录')
     await expect(modal).toContainText('解析与索引')
     await expect(modal).toContainText(root)
+
+    // 暂停后按钮切换为「继续扫描」，状态显示「已暂停」；继续后完成。
+    await modal.getByRole('button', { name: '暂停扫描' }).click()
+    await expect(modal).toContainText('已暂停')
+    await expect(modal.getByRole('button', { name: '继续扫描' })).toBeVisible()
+    await modal.getByRole('button', { name: '继续扫描' }).click()
+
     // 扫描结束后弹窗原地切到「完成」步骤，进度与摘要不能归零。
-    await expect(modal).toContainText('空闲 / 完成', { timeout: 60_000 })
-    await expect(modal).toContainText('260 / 260')
+    await expect(modal).toContainText('空闲 / 完成', { timeout: 90_000 })
+    await expect(modal).toContainText('520 / 520')
   } finally {
     await cleanup()
   }

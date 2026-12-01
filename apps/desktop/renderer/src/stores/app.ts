@@ -13,6 +13,10 @@ import { countPackages, type LibrarySyncSummary } from '../db/repositories'
 import {
   canCancelLibrarySync,
   cancelLibrarySync,
+  pauseDependencySync,
+  pauseLibrarySync,
+  resumeDependencySync,
+  resumeLibrarySync,
   syncDependenciesInBackground,
   syncLibraryOnce
 } from '../db/library-sync'
@@ -83,7 +87,18 @@ export const useAppStore = defineStore('app', () => {
     phase: 'idle' | 'scanning' | 'dependencies'
     done: number
     total: number
-  }>({ phase: 'idle', done: 0, total: 0 })
+    /** 暂停只停在批次边界；暂停期间同步 Promise 仍未结束。 */
+    paused: boolean
+  }>({ phase: 'idle', done: 0, total: 0, paused: false })
+
+  function setSyncState(
+    phase: 'idle' | 'scanning' | 'dependencies',
+    done = 0,
+    total = 0,
+    paused = false
+  ): void {
+    syncState.value = { phase, done, total, paused }
+  }
 
   /**
    * 状态条后台任务列表（1.2.2 的 `backgroundTasks`）。
@@ -105,8 +120,13 @@ export const useAppStore = defineStore('app', () => {
     return !!root && !syncCanceled.value && canCancelLibrarySync(root)
   })
 
-  /** 是否有同步在跑（页面按钮的 loading 与状态条共用）。 */
+  /** 是否有同步在跑（页面按钮的 loading 与状态条共用；暂停仍算在跑）。 */
   const isSyncing = computed(() => syncState.value.phase !== 'idle')
+
+  const isSyncPaused = computed(() => syncState.value.paused)
+
+  /** 只有真正在跑的扫描/依赖阶段才能暂停。 */
+  const canPauseSync = computed(() => syncState.value.phase !== 'idle')
 
   /** 用户已点过取消：用于让状态条立刻反馈，并避免把取消误报成失败。 */
   const syncCanceled = ref(false)
@@ -256,16 +276,17 @@ export const useAppStore = defineStore('app', () => {
       status: 'running'
     })
     try {
-      syncState.value = { phase: 'scanning', done: 0, total: 0 }
+      setSyncState('scanning')
       // 分片同步：每批提交后刷新计数，状态条的 Database: N 边扫边涨（与 1.2.2 一致）
       const summary = await syncLibraryOnce(
         root,
         { force },
         (progress) => {
           if (!isCurrent()) return
-          syncState.value = { phase: 'scanning', done: progress.done, total: progress.total }
+          const paused = syncState.value.paused
+          setSyncState('scanning', progress.done, progress.total, paused)
           updateBackgroundTask(PACKAGE_SYNC_TASK_ID, {
-            message: i18n.global.t('shell.scanning', {
+            message: i18n.global.t(paused ? 'shell.scanPaused' : 'shell.scanning', {
               done: progress.done,
               total: progress.total
             }),
@@ -286,14 +307,14 @@ export const useAppStore = defineStore('app', () => {
           i18n.global.t('shell.scanComplete')
         )
       }
-      syncState.value = { phase: 'idle', done: 0, total: 0 }
+      setSyncState('idle')
       return summary
     } catch (error) {
       // 同步失败不阻断界面，但必须留痕：静默吞掉会让状态条永远停在 0
       console.error('[library-sync] 索引同步失败', error)
       if (isCurrent()) {
         finishBackgroundTask(PACKAGE_SYNC_TASK_ID, 'error', i18n.global.t('shell.syncFailed'))
-        syncState.value = { phase: 'idle', done: 0, total: 0 }
+        setSyncState('idle')
       }
       throw error
     }
@@ -329,7 +350,7 @@ export const useAppStore = defineStore('app', () => {
 
     // 第二阶段：依赖后台补齐，不阻塞首屏可用（性能计划 P2）。
     // 失败只影响 dependenciesCount，已由 syncDependenciesInBackground 吞掉。
-    syncState.value = { phase: 'dependencies', done: 0, total: 0 }
+    setSyncState('dependencies')
     addOrUpdateBackgroundTask({
       id: PACKAGE_SYNC_TASK_ID,
       title: i18n.global.t('shell.packageSyncTitle'),
@@ -339,16 +360,16 @@ export const useAppStore = defineStore('app', () => {
     try {
       await syncDependenciesInBackground(root, (progress) => {
         if (syncTaskEpoch !== epoch) return
-        syncState.value = {
-          phase: 'dependencies',
-          done: progress.done,
-          total: progress.total
-        }
+        const paused = syncState.value.paused
+        setSyncState('dependencies', progress.done, progress.total, paused)
         updateBackgroundTask(PACKAGE_SYNC_TASK_ID, {
-          message: i18n.global.t('shell.syncingDependencies', {
-            done: progress.done,
-            total: progress.total
-          }),
+          message: i18n.global.t(
+            paused ? 'shell.dependenciesPaused' : 'shell.syncingDependencies',
+            {
+              done: progress.done,
+              total: progress.total
+            }
+          ),
           progress: { current: progress.done, total: progress.total }
         })
       })
@@ -359,9 +380,54 @@ export const useAppStore = defineStore('app', () => {
           'success',
           i18n.global.t('shell.syncComplete')
         )
-        syncState.value = { phase: 'idle', done: 0, total: 0 }
+        setSyncState('idle')
       }
     }
+  }
+
+  /**
+   * 暂停当前扫描/依赖补齐。只停在批次边界，不丢已写入的索引；
+   * 与取消不同，暂停后 Promise 仍挂着，可继续。
+   */
+  function pauseSync(): void {
+    const root = activeGameRoot.value
+    if (!root) return
+    const phase = syncState.value.phase
+    const applied =
+      phase === 'scanning'
+        ? pauseLibrarySync(root)
+        : phase === 'dependencies'
+          ? pauseDependencySync(root)
+          : false
+    if (!applied) return
+    syncState.value = { ...syncState.value, paused: true }
+    updateBackgroundTask(PACKAGE_SYNC_TASK_ID, {
+      message: i18n.global.t(
+        phase === 'scanning' ? 'shell.scanPaused' : 'shell.dependenciesPaused',
+        { done: syncState.value.done, total: syncState.value.total }
+      )
+    })
+  }
+
+  /** 继续被暂停的扫描/依赖补齐。 */
+  function resumeSync(): void {
+    const root = activeGameRoot.value
+    if (!root) return
+    const phase = syncState.value.phase
+    const applied =
+      phase === 'scanning'
+        ? resumeLibrarySync(root)
+        : phase === 'dependencies'
+          ? resumeDependencySync(root)
+          : false
+    if (!applied) return
+    syncState.value = { ...syncState.value, paused: false }
+    updateBackgroundTask(PACKAGE_SYNC_TASK_ID, {
+      message: i18n.global.t(
+        phase === 'scanning' ? 'shell.scanning' : 'shell.syncingDependencies',
+        { done: syncState.value.done, total: syncState.value.total }
+      )
+    })
   }
 
   /**
@@ -374,6 +440,7 @@ export const useAppStore = defineStore('app', () => {
     const root = activeGameRoot.value
     if (!root) return
     syncCanceled.value = true
+    syncState.value = { ...syncState.value, paused: false }
     // 让旧批次收尾时不再写状态条；扫描会在批次边界结束。
     syncTaskEpoch++
     removeBackgroundTask(PACKAGE_SYNC_TASK_ID)
@@ -481,7 +548,11 @@ export const useAppStore = defineStore('app', () => {
     canCancelSync,
     syncState,
     isSyncing,
+    isSyncPaused,
+    canPauseSync,
     syncCanceled,
+    pauseSync,
+    resumeSync,
     cancelSync,
     addOrUpdateBackgroundTask,
     updateBackgroundTask,
