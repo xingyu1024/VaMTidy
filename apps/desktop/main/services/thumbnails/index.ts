@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import type { ThumbnailResult } from '@vamtidy/contracts'
 
 /**
  * 缩略图压缩（alignment-plan B3，用户选定 `pick-and-compress`）。
@@ -23,8 +24,21 @@ import { createRequire } from 'node:module'
 /** 缩略图长边上限（px）。原版卡片最宽 160px，2 倍图足够。 */
 const THUMB_EDGE = 256
 const WEBP_QUALITY = 72
+/** 低于这个体积的图直接返回原图，不做无意义的重编码。 */
+export const DEFAULT_THUMBNAIL_MAX_BYTES = 512 * 1024
 /** 超过这个尺寸的条目直接不压缩（解码要吃掉几百 MB 内存）。 */
-const MAX_DECODE_BYTES = 32 * 1024 * 1024
+export const MAX_THUMBNAIL_SOURCE_BYTES = 32 * 1024 * 1024
+const MAX_DECODE_BYTES = MAX_THUMBNAIL_SOURCE_BYTES
+
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47])
+const JPEG_SIG = Buffer.from([0xff, 0xd8, 0xff])
+
+/** 从文件头判断 mime，避免信任扩展名。 */
+export function detectImageMime(buffer: Buffer): 'image/png' | 'image/jpeg' | null {
+  if (buffer.subarray(0, 4).equals(PNG_SIG)) return 'image/png'
+  if (buffer.subarray(0, 3).equals(JPEG_SIG)) return 'image/jpeg'
+  return null
+}
 
 let ready: Promise<{
   decodePng: (data: ArrayBuffer) => Promise<ImageData>
@@ -97,7 +111,7 @@ async function ensureReady(): Promise<NonNullable<typeof ready>> {
 export async function compressThumbnail(
   data: Buffer,
   ext: 'png' | 'jpeg'
-): Promise<{ base64: string; mime: string } | null> {
+): Promise<ThumbnailResult | null> {
   if (data.byteLength > MAX_DECODE_BYTES) return null
   try {
     const tools = await ensureReady()
@@ -121,7 +135,9 @@ export async function compressThumbnail(
     )
     return {
       base64: Buffer.from(encoded).toString('base64'),
-      mime: 'image/webp'
+      mime: 'image/webp',
+      width: resized.width,
+      height: resized.height
     }
   } catch {
     return null

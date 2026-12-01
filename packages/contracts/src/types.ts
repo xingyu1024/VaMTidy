@@ -49,9 +49,10 @@ export interface VarMeta {
 }
 
 export interface ThumbnailResult {
-  /** PNG/JPEG 字节的 base64（不含 data: 前缀） */
+  /** PNG/JPEG/WebP 字节的 base64（不含 data: 前缀） */
   base64: string
-  mime: 'image/png' | 'image/jpeg'
+  mime: 'image/png' | 'image/jpeg' | 'image/webp'
+  /** 压缩后的实际尺寸；原图直返时缺省 */
   width?: number
   height?: number
 }

@@ -26,6 +26,16 @@ export { VarManifestCache } from './manifest-cache'
 export { ZipPool } from './zip-pool'
 export { readZipEntries } from './fs-reader'
 
+/** 读取包内单个条目；句柄池的统一出口（缩略图 / 文本 / 原图共用）。 */
+export async function readZipEntry(filePath: string, entryName: string): Promise<Buffer> {
+  const reader = await zipPool.acquire(filePath)
+  try {
+    return await reader.read(entryName)
+  } finally {
+    zipPool.release(reader)
+  }
+}
+
 /**
  * 带缓存的中央目录读取 —— 优先走清单缓存（性能计划 S5）。
  *

@@ -24,7 +24,7 @@
 | A8 | 设置页「清空数据库」 | 功能缺失 | 中 | 小（0.5 天） | **已完成** |
 | B1 | 状态条 `[取消]` 按钮 | 交互缺失 | 弱 | 小（0.5 天） | **已完成** |
 | B2 | 依赖完整性扫描（下载页「检索缺失依赖」） | 功能缺失 | 中 | 中（1–2 天） | **已完成** |
-| B3 | 缩略图压缩 | 依赖解码库 | 弱 | 小 | 待实现（已选 pick-and-compress） |
+| B3 | 缩略图压缩 | 依赖解码库 | 弱 | 小 | **已完成**（WASM WebP 256px，D-31） |
 | B4 | LLM 调用 / 流式 | 功能缺失 | 弱 | 中（1 天） | **已完成** |
 | B5 | 统计「评分标注 / 趋势洞察」 | 功能缺失 | 中 | 中（2 天） | **已完成** |
 | B6 | 差异批量结果的 UI 消费 | 接线缺失 | 弱 | 小（1 天） | **已完成** |
@@ -40,7 +40,7 @@
 **批次建议**：先做 A2/A3/A8/C3/C4/B1（都是半天级、用户能立刻感知），
 再按 A1 → A4/A6 → A5 → A7 推进大件。A1 与 A7 互不依赖，可并行。
 
-> **2026-12-01 更新**：A1–A8、B1–B6、C1–C6 已完成（B3 缩略图压缩除外）；
+> **2026-12-01 更新**：A1–A8、B1–B6、C1–C6 全部完成；
 > 后续工作见 `capability-design.md` P8 与 `clothing-and-usage-design.md` C-3…C-7，
 > 以及 `addonpackages-auto-classify.md` K-1…K-7。
 
@@ -426,12 +426,24 @@ store 增加 `syncCanceled`，取消后跳过依赖阶段并刷新计数——
 
 ### B3 缩略图压缩
 
-`image.compressThumbnail`：小于阈值直返，否则 `not_implemented`
-（无原生图像库）。
+**已完成（2026-12-01，用户选定 pick-and-compress）**。
 
-**需先决策**：要么引入 `sharp`（破坏「无原生模块」前提），要么纯 JS
-（`@jsquash/*` 是 WASM，体积 +3 MB），要么保持现状（列表里有些包缩略图偏大）。
-**建议**：先量一次真实库里超大缩略图的占比，占比低就不做。
+- `services/thumbnails/index.ts`：`@jsquash/*`（WASM，非原生模块）解码 PNG/JPEG →
+  256px 长边 → WebP q72；WASM 显式 `WebAssembly.compile` 后注入，避开 Node 下
+  `fetch(file://)` 失败。
+- `services/thumbnails/var-thumbnail.ts`：`var.getThumbnail` 先用
+  `pickThumbnailEntry` 选封面（根 `screenshot|thumbnail` → 同名图 →
+  `Saves/scene` → 根目录图 → 排除贴图关键词），>512 KB 才压缩；
+  解码失败/超大（>32 MB）回退原图。
+- `image.compressThumbnail` 从 `not_implemented` 改为真实实现；preload 暴露
+  `api.image.compressThumbnail`。
+- `ThumbnailResult.mime` 增加 `image/webp`，压缩结果带 `width/height`。
+- 测试：`thumbnail-compress.test.ts` 9 条（选图优先级、PNG→WebP WASM 链路、
+  64px 不放大、坏图回退、真实 ZIP 集成）；E2E 探针确认卡片 `src` 为
+  `data:image/webp`（探针已删）。
+
+**取舍**：不引入 `sharp`（保持无原生模块）；`@jsquash/*` 早已在依赖表中，
+无新增依赖与出站请求。差异见 D-31。
 
 ---
 
@@ -656,9 +668,8 @@ graph LR
 
 **第二批**：C6 接线 → A1（下载）、A4 的 `old`/`unused` 两标签、A7、B5。
 
-**仍需决策 / 待开工**：B3 已选 pick-and-compress，
-落地方式（WASM/纯 JS）待定。A5 策略顺序与 B4 LLM 白名单例外已于 2026-11-30
-分别随 A5 / D-28 落地。
+**仍需决策 / 待开工**：A/B/C 三批已全部收口；后续为服饰深水区
+C-3…C-7 与 AddonPackages 自动分类 K-1…K-7（见对应设计文档）。
 
 ---
 

@@ -21,6 +21,7 @@ import {
   type MorphItem,
   type MorphSummary,
   type SceneClothingRef,
+  type ThumbnailResult,
   type VarDiffBatchItem,
   type VarDiffResult,
   type VarPackageInfo
@@ -130,7 +131,8 @@ const api = {
         entryName,
         maxBytes
       ),
-    thumbnail: (filePath: string) => invoke(CHANNEL.varGetThumbnail, filePath),
+    thumbnail: (filePath: string) =>
+      invoke<ThumbnailResult | null>(CHANNEL.varGetThumbnail, filePath),
     allImages: (filePath: string) => invoke(CHANNEL.varGetAllImages, filePath),
     /** 列出库根下含人物变形的 VAR（A6）；只读中央目录条目名 */
     listMorphPackages: (root: string) =>
@@ -250,6 +252,11 @@ const api = {
     }) => invoke<string[]>(CHANNEL.capsuleAutoSelect, input)
   },
   /** LLM：端点由用户自填，本仓不内置任何厂商（alignment-plan B4）。 */
+  image: {
+    /** 小于阈值直返原图；超过阈值缩到 256px 长边 + WebP q72。 */
+    compressThumbnail: (filePath: string, maxBytes?: number) =>
+      invoke<ThumbnailResult>(CHANNEL.imageCompressThumbnail, filePath, maxBytes)
+  },
   llm: {
     testConnection: (baseUrl: string) =>
       invoke<{ ok: boolean; endpoint: string; host: string; method: string }>(

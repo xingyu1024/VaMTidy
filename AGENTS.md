@@ -80,7 +80,7 @@ packages/contracts/           IPC 契约唯一事实源
 packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
   src/var-name.ts             VAR 文件名解析 / 格式化 / 版本比较
 
-docs/parity/deviations.md     与 1.2.2 的 30 条刻意差异及理由
+docs/parity/deviations.md     与 1.2.2 的 31 条刻意差异及理由
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
 docs/parity/capability-design.md   付费能力自研设计（P0–P7 已实现，P8 待做）
 docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单）
@@ -208,7 +208,7 @@ pnpm dist:portable   # 便携版
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **360 条单测/契约测试绿、53 条 E2E 绿**、三段构建成功。
+  **369 条单测/契约测试绿、53 条 E2E 绿**、三段构建成功。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、
@@ -239,10 +239,11 @@ pnpm dist:portable   # 便携版
 **LLM 调用 / 流式**（端点用户自填，运行时登记进白名单，D-28）、
 **下载管线**（A1：Hub 包查询、进程内 HTTP 队列 3 并发/5 次退避重试/Range 续传/
 同名同大小跳过/500ms 聚合推送、外部浏览器分批打开；下载后由渲染层强制同步索引；
-第三方 CDN 受白名单限制，D-30）。
+第三方 CDN 受白名单限制，D-30）、
+**缩略图选图与压缩**（B3：`pick-and-compress`，优先封面而非贴图；>512 KB 经
+`@jsquash/*` WASM 解码后缩到 256px 长边 + WebP q72，失败/超大回退原图；D-31）。
 
 **待实现**：
-- 缩略图压缩（已选 pick-and-compress；`image.compressThumbnail` 仍抛 `notImplemented`）
 - AddonPackages 自动分类 K-1…K-7（设计已定，需新增 `classify.apply`，179 → 180）
 - 服饰深水区 C-3…C-7（重复 uid / 使用率 / 体积归因 / 材质替换 / 预设→服饰图）
 - 服饰标签写回包内 + 回滚（P8，Q3 默认先不做）
