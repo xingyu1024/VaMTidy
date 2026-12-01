@@ -10,8 +10,13 @@ export default {
     quit: '退出'
   },
   shell: {
+    packageSyncTitle: '库索引同步',
+    preparingScan: '准备扫描…',
     scanning: '正在扫描 {done}/{total}',
     syncingDependencies: '正在解析依赖 {done}/{total}',
+    scanComplete: '扫描完成',
+    syncComplete: '同步完成',
+    syncFailed: '索引同步失败',
     cancel: '取消'
   },
   navigation: {

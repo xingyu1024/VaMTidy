@@ -25,7 +25,6 @@ import { mapConcurrent } from '../../utils/concurrency'
 import { joinRoot } from '../../utils/path'
 import type { VarPackageInfo } from '@vamtidy/contracts'
 import { queryPackages, type LibrarySyncSummary, type PackageRecord } from '../../db/repositories'
-import { syncLibraryOnce } from '../../db/library-sync'
 import { formatBytes } from '../../utils/format'
 
 /**
@@ -338,11 +337,10 @@ async function scan(force = false): Promise<void> {
     void loadFavorites()
     await appStore.refreshDatabaseCount()
     // 与启动同步共享同一个 Promise：重复进页不会重复解析
-    const summary = await syncLibraryOnce(root, { force })
+    const summary = await appStore.runLibrarySync(force)
+    if (!summary) return
     packages.value = (await queryPackages(root)).map(toPackageInfo)
     lastSync.value = summary
-    // 状态条的 Database: N 跟随索引行数刷新
-    await appStore.refreshDatabaseCount()
     if (summary.failed > 0) {
       message.warning(
         t('pages.varfile.syncPartial', { failed: summary.failed, total: summary.total })

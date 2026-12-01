@@ -9,17 +9,39 @@ import {
   type ThemeMode
 } from '@vamtidy/contracts'
 import { api } from '../api'
-import { countPackages } from '../db/repositories'
+import { countPackages, type LibrarySyncSummary } from '../db/repositories'
 import {
+  canCancelLibrarySync,
   cancelLibrarySync,
   syncDependenciesInBackground,
   syncLibraryOnce
 } from '../db/library-sync'
-import { setLocale } from '../i18n'
+import { i18n, setLocale } from '../i18n'
 import { DEFAULT_PRIMARY } from '../theme/color'
 
 /** 主色格式守卫：只接受 `#RRGGBB`。 */
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/
+
+/** 状态条后台任务 ID：与 1.2.2 的 `PACKAGE_SYNC_TASK_ID` 同名。 */
+export const PACKAGE_SYNC_TASK_ID = 'package-sync'
+
+/** 状态条任务状态；原版成功后立即移除，失败保留供用户看到。 */
+export type BackgroundTaskStatus = 'running' | 'success' | 'error'
+
+/** 1.2.2 `backgroundTasks` 的元素形状。 */
+export interface BackgroundTask {
+  id: string
+  title: string
+  message: string
+  status: BackgroundTaskStatus
+  /** 原版为 `{ current, total }`；扫描进度用它，不参与展示逻辑。 */
+  progress?: { current: number; total: number }
+  timestamp: number
+}
+
+type BackgroundTaskInput = Omit<BackgroundTask, 'timestamp' | 'progress'> & {
+  progress?: { current: number; total: number }
+}
 
 /**
  * 应用级 store：主题、语言、库根、门控状态。
@@ -50,8 +72,8 @@ export const useAppStore = defineStore('app', () => {
   /**
    * 索引同步的**唯一状态源**（性能计划 P10）。
    *
-   * 早期状态条读 `librarySync`、VAR 页自己维护 `syncing: boolean`，两边互不感知：
-   * 页面转圈时状态条可能已经停了。现在两处都读这里。
+   * 早期状态条和 VAR 页各维护一份进度，两边互不感知：页面转圈时状态条
+   * 可能已经停了。现在进度只写这里，状态条任务从同一轮同步派生。
    *
    * - `phase: 'idle'` 空闲
    * - `phase: 'scanning'` 第一阶段（写包行）
@@ -63,19 +85,85 @@ export const useAppStore = defineStore('app', () => {
     total: number
   }>({ phase: 'idle', done: 0, total: 0 })
 
-  /** 兼容旧字段：状态条模板读 `librarySync` 判断是否显示「正在扫描 x/y」。 */
-  const librarySync = computed<{ done: number; total: number } | null>(() =>
-    syncState.value.phase === 'idle'
-      ? null
-      : { done: syncState.value.done, total: syncState.value.total }
-  )
+  /**
+   * 状态条后台任务列表（1.2.2 的 `backgroundTasks`）。
+   *
+   * 渲染顺序就是插入/更新时间顺序；`addOrUpdateBackgroundTask` 按 id 原位
+   * 替换，避免每次进度更新都让任务在状态条上跳来跳去。
+   */
+  const backgroundTasks = ref<BackgroundTask[]>([])
+
+  /** 状态条当前是否可取消扫描（页面触发的同步也算）。 */
+  const canCancelSync = computed(() => {
+    const root = activeGameRoot.value
+    return !!root && !syncCanceled.value && canCancelLibrarySync(root)
+  })
 
   /** 是否有同步在跑（页面按钮的 loading 与状态条共用）。 */
   const isSyncing = computed(() => syncState.value.phase !== 'idle')
 
   /** 用户已点过取消：用于让状态条立刻反馈，并避免把取消误报成失败。 */
   const syncCanceled = ref(false)
+  /**
+   * 当前状态条任务所属的同步批次。
+   *
+   * 切库或页面再次触发同步时旧批次可能还在收尾；没有这个序号，旧批次的
+   * 进度/成功/失败会覆盖新批次的任务（状态条显示上一轮的名字或把新任务删掉）。
+   */
+  let syncTaskEpoch = 0
   const ready = ref(false)
+
+  /**
+   * 新增或按 id 更新任务。
+   *
+   * 与 1.2.2 一致：省略的 `progress` / `status` 保留旧值，时间戳总是刷新。
+   */
+  function addOrUpdateBackgroundTask(task: BackgroundTaskInput): void {
+    const index = backgroundTasks.value.findIndex((item) => item.id === task.id)
+    const next = { ...task, timestamp: Date.now() }
+    if (index === -1) {
+      backgroundTasks.value.push(next)
+      return
+    }
+    const previous = backgroundTasks.value[index]
+    backgroundTasks.value.splice(index, 1, {
+      ...previous,
+      ...next,
+      progress: task.progress ?? previous.progress,
+      status: task.status ?? previous.status
+    })
+  }
+
+  /** 更新已有任务；id 不存在时静默忽略（原版行为）。 */
+  function updateBackgroundTask(
+    id: string,
+    patch: Partial<Omit<BackgroundTask, 'id' | 'timestamp'>>
+  ): void {
+    const index = backgroundTasks.value.findIndex((item) => item.id === id)
+    if (index === -1) return
+    const previous = backgroundTasks.value[index]
+    backgroundTasks.value.splice(index, 1, {
+      ...previous,
+      ...patch,
+      progress: patch.progress ?? previous.progress,
+      status: patch.status ?? previous.status,
+      timestamp: Date.now()
+    })
+  }
+
+  function removeBackgroundTask(id: string): void {
+    backgroundTasks.value = backgroundTasks.value.filter((item) => item.id !== id)
+  }
+
+  function clearBackgroundTasks(): void {
+    backgroundTasks.value = []
+  }
+
+  /** 结束任务：成功即移除（原版 finishBackgroundTask 语义），失败保留。 */
+  function finishBackgroundTask(id: string, status: BackgroundTaskStatus, message: string): void {
+    updateBackgroundTask(id, { status, message, progress: undefined })
+    if (status === 'success') removeBackgroundTask(id)
+  }
 
   /** 实际生效的深浅色：`auto` 跟随系统，其余取自身。 */
   const effectiveTheme = computed<'dark' | 'light'>(() => {
@@ -138,6 +226,68 @@ export const useAppStore = defineStore('app', () => {
   }
 
   /**
+   * 跑一轮库索引扫描，并把进度挂到状态条任务上。
+   *
+   * 所有会触发同步的页面都走这里（VAR 刷新、下载完成、清理/分类之后），
+   * 保证「状态条在扫」与「页面在扫」是同一个事实源。返回摘要供调用方
+   * 展示失败数，失败时同时把任务标红保留在状态条。
+   */
+  async function runLibrarySync(force = false): Promise<LibrarySyncSummary | null> {
+    const root = activeGameRoot.value
+    if (!root) return null
+    const epoch = ++syncTaskEpoch
+    const isCurrent = (): boolean => epoch === syncTaskEpoch
+    syncCanceled.value = false
+    addOrUpdateBackgroundTask({
+      id: PACKAGE_SYNC_TASK_ID,
+      title: i18n.global.t('shell.packageSyncTitle'),
+      message: i18n.global.t('shell.preparingScan'),
+      status: 'running'
+    })
+    try {
+      syncState.value = { phase: 'scanning', done: 0, total: 0 }
+      // 分片同步：每批提交后刷新计数，状态条的 Database: N 边扫边涨（与 1.2.2 一致）
+      const summary = await syncLibraryOnce(
+        root,
+        { force },
+        (progress) => {
+          if (!isCurrent()) return
+          syncState.value = { phase: 'scanning', done: progress.done, total: progress.total }
+          updateBackgroundTask(PACKAGE_SYNC_TASK_ID, {
+            message: i18n.global.t('shell.scanning', {
+              done: progress.done,
+              total: progress.total
+            }),
+            progress: { current: progress.done, total: progress.total }
+          })
+          void refreshDatabaseCount()
+        }
+      )
+      await refreshDatabaseCount()
+      if (!isCurrent()) return summary
+      if (syncCanceled.value) {
+        removeBackgroundTask(PACKAGE_SYNC_TASK_ID)
+      } else {
+        finishBackgroundTask(
+          PACKAGE_SYNC_TASK_ID,
+          'success',
+          i18n.global.t('shell.scanComplete')
+        )
+      }
+      syncState.value = { phase: 'idle', done: 0, total: 0 }
+      return summary
+    } catch (error) {
+      // 同步失败不阻断界面，但必须留痕：静默吞掉会让状态条永远停在 0
+      console.error('[library-sync] 索引同步失败', error)
+      if (isCurrent()) {
+        finishBackgroundTask(PACKAGE_SYNC_TASK_ID, 'error', i18n.global.t('shell.syncFailed'))
+        syncState.value = { phase: 'idle', done: 0, total: 0 }
+      }
+      throw error
+    }
+  }
+
+  /**
    * 启动期库索引同步（1.2.2 的 `startInitialPackageSync`）。
    *
    * 只同步当前库根：多库根下逐个同步会让启动变慢，而用户看到的列表本来
@@ -146,46 +296,59 @@ export const useAppStore = defineStore('app', () => {
   async function startLibrarySync(force = false): Promise<void> {
     const root = activeGameRoot.value
     if (!root) return
-    syncCanceled.value = false
+    const epoch = syncTaskEpoch + 1
+    let summary: LibrarySyncSummary | null
     try {
-      syncState.value = { phase: 'scanning', done: 0, total: 0 }
-      // 分片同步：每批提交后刷新计数，状态条的 Database: N 边扫边涨（与 1.2.2 一致）
-      await syncLibraryOnce(
-        root,
-        { force },
-        (progress) => {
-          syncState.value = { phase: 'scanning', done: progress.done, total: progress.total }
-          void refreshDatabaseCount()
-        }
-      )
-      await refreshDatabaseCount()
-    } catch (error) {
-      // 同步失败不阻断界面，但必须留痕：静默吞掉会让状态条永远停在 0
-      console.error('[library-sync] 索引同步失败', error)
-      syncState.value = { phase: 'idle', done: 0, total: 0 }
+      summary = await runLibrarySync(force)
+    } catch {
+      // runLibrarySync 已把任务标红；启动阶段不弹窗打断首屏。
       return
     }
 
-    // 用户取消：已完成的部分保留在库里，不继续跑依赖阶段
-    if (syncCanceled.value) {
-      syncState.value = { phase: 'idle', done: 0, total: 0 }
-      await refreshDatabaseCount()
+    // 用户取消或已有新批次：已完成的部分保留在库里，不继续跑依赖阶段
+    if (
+      !summary ||
+      syncCanceled.value ||
+      activeGameRoot.value !== root ||
+      syncTaskEpoch !== epoch
+    ) {
       return
     }
 
     // 第二阶段：依赖后台补齐，不阻塞首屏可用（性能计划 P2）。
     // 失败只影响 dependenciesCount，已由 syncDependenciesInBackground 吞掉。
     syncState.value = { phase: 'dependencies', done: 0, total: 0 }
+    addOrUpdateBackgroundTask({
+      id: PACKAGE_SYNC_TASK_ID,
+      title: i18n.global.t('shell.packageSyncTitle'),
+      message: i18n.global.t('shell.syncingDependencies', { done: 0, total: 0 }),
+      status: 'running'
+    })
     try {
       await syncDependenciesInBackground(root, (progress) => {
+        if (syncTaskEpoch !== epoch) return
         syncState.value = {
           phase: 'dependencies',
           done: progress.done,
           total: progress.total
         }
+        updateBackgroundTask(PACKAGE_SYNC_TASK_ID, {
+          message: i18n.global.t('shell.syncingDependencies', {
+            done: progress.done,
+            total: progress.total
+          }),
+          progress: { current: progress.done, total: progress.total }
+        })
       })
     } finally {
-      syncState.value = { phase: 'idle', done: 0, total: 0 }
+      if (syncTaskEpoch === epoch) {
+        finishBackgroundTask(
+          PACKAGE_SYNC_TASK_ID,
+          'success',
+          i18n.global.t('shell.syncComplete')
+        )
+        syncState.value = { phase: 'idle', done: 0, total: 0 }
+      }
     }
   }
 
@@ -199,6 +362,9 @@ export const useAppStore = defineStore('app', () => {
     const root = activeGameRoot.value
     if (!root) return
     syncCanceled.value = true
+    // 让旧批次收尾时不再写状态条；扫描会在批次边界结束。
+    syncTaskEpoch++
+    removeBackgroundTask(PACKAGE_SYNC_TASK_ID)
     cancelLibrarySync(root)
   }
 
@@ -296,11 +462,17 @@ export const useAppStore = defineStore('app', () => {
     gameRoots,
     activeGameRoot,
     databasePackageCount,
-    librarySync,
+    backgroundTasks,
+    packageSyncTaskId: PACKAGE_SYNC_TASK_ID,
+    canCancelSync,
     syncState,
     isSyncing,
     syncCanceled,
     cancelSync,
+    addOrUpdateBackgroundTask,
+    updateBackgroundTask,
+    removeBackgroundTask,
+    clearBackgroundTasks,
     ready,
     effectiveTheme,
     isDark,
@@ -313,6 +485,7 @@ export const useAppStore = defineStore('app', () => {
     addGameRoot,
     removeGameRoot,
     setActiveRoot,
+    runLibrarySync,
     startLibrarySync,
     refreshDatabaseCount,
     defaultPathFor,

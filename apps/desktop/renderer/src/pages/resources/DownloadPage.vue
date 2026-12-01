@@ -9,7 +9,6 @@ import TagTabs from '../../components/common/TagTabs.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import { api, ApiError } from '../../api'
 import { queryPackages } from '../../db/repositories'
-import { syncLibraryOnce } from '../../db/library-sync'
 import { useAppStore } from '../../stores/app'
 
 /**
@@ -158,8 +157,7 @@ async function refreshLibraryAfterDownload(): Promise<void> {
   const root = appStore.activeGameRoot
   if (!root) return
   try {
-    await syncLibraryOnce(root, { force: true })
-    await appStore.refreshDatabaseCount()
+    await appStore.runLibrarySync(true)
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   }

@@ -7,8 +7,13 @@ export default {
     quit: 'Quit'
   },
   shell: {
+    packageSyncTitle: 'Library index sync',
+    preparingScan: 'Preparing to scan…',
     scanning: 'Scanning {done}/{total}',
     syncingDependencies: 'Resolving dependencies {done}/{total}',
+    scanComplete: 'Scan complete',
+    syncComplete: 'Sync complete',
+    syncFailed: 'Index sync failed',
     cancel: 'Cancel'
   },
   navigation: {

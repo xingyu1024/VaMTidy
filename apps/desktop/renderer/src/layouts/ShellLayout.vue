@@ -234,21 +234,16 @@ function cycleTheme(): void {
         <span class="app-bottom__text app-bottom__text--bold">
           Database: <span class="app-bottom__count vt-num">{{ appStore.databasePackageCount }}</span>
         </span>
-        <!-- 原版 backgroundTasks 段：`│ 正在扫描 x/y`（1.2.2 用 n-divider vertical 分隔）。
-             第二阶段（补依赖）用不同文案，避免用户以为列表还在扫（性能计划 P2/P10）。 -->
-        <template v-if="appStore.librarySync">
+        <!-- 原版 backgroundTasks 段：每个任务前一条竖向分隔（n-divider vertical），
+             先标题后动态消息；成功后任务移除，失败保留（1.2.2 finishBackgroundTask）。 -->
+        <template v-for="task in appStore.backgroundTasks" :key="task.id">
           <span class="app-bottom__divider" aria-hidden="true"></span>
-          <span class="app-bottom__text">
-            {{
-              appStore.syncState.phase === 'dependencies'
-                ? t('shell.syncingDependencies', appStore.librarySync)
-                : t('shell.scanning', appStore.librarySync)
-            }}
-          </span>
-          <!-- 取消按钮（alignment-plan B1）：只有扫描阶段可取消；
+          <span class="app-bottom__text" :data-task-id="task.id">{{ task.title }}</span>
+          <span class="app-bottom__text" :title="task.message">{{ task.message }}</span>
+          <!-- 取消按钮（alignment-plan B1）：只给可中断的扫描任务；
                依赖阶段是纯补数，中断它没有用户价值。 -->
           <button
-            v-if="appStore.syncState.phase === 'scanning' && !appStore.syncCanceled"
+            v-if="task.id === appStore.packageSyncTaskId && appStore.canCancelSync"
             type="button"
             class="app-bottom__cancel"
             @click="appStore.cancelSync()"

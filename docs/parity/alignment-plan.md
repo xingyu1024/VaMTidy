@@ -594,23 +594,30 @@ powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass \
 **计划**：把队列状态提到 pinia 的独立 store（`useSyncStore`），
 VAR 页/状态条/清理页共用一份；如需跨窗口存续再考虑下沉主进程。
 
-### C5 完成情况（2026-11-30，按最小改动收口）
+### C5 完成情况（2026-11-30 基线，2026-12-01 补状态条任务）
 
 用户选了这一项，但核查后**原始问题已经不存在**：
 
 - 计划里说的「VAR 页自己又有一份 `syncing`」在 P10 就删掉了。现在全仓只有
-  `appStore.syncState`（`phase: idle | scanning | dependencies`）这一份状态，
-  状态条读它、VAR 页 `isSyncing` 读它、取消按钮读 `syncCanceled`。
+  `appStore.syncState`（`phase: idle | scanning | dependencies`）这一份进度，
+  VAR 页 `isSyncing` 读它、取消按钮读 `syncCanceled`；状态条任务由同一轮
+  同步写入 `backgroundTasks`。
   已用 `rg 'syncing'` 全仓确认没有第二处私有标志。
 - 「状态提到独立 store」没做，因为没有必要：`syncState` 已在 app store 里，
   再拆一个 `useSyncStore` 只会多一层跳转。状态条与 VAR 页共用同一实例
   （pinia 单例），跨路由天然一致。
+- **2026-12-01 补状态条任务段**：`appStore.backgroundTasks` 按 1.2.2 的
+  `addOrUpdateBackgroundTask` / `updateBackgroundTask` 语义按 id 合并，
+  成功后移除、失败保留；所有 UI 触发的同步（启动、VAR 刷新、下载完成、
+  清理/分类后）统一走 `runLibrarySync`，任务与页面的 `isSyncing` 读同一轮。
+  批次序号保证切库/重扫时旧批次收尾不会覆盖或删掉新任务。
 
 **没做、且明确记录为不做**：把同步循环搬到主进程。理由：
 1. 单窗口应用，窗口关掉应用就退出，主进程没有「比渲染层活得更久」的场景；
 2. 搬运后每次进度更新都要走 IPC（当前扫描 4,140 个包会产生数千次进度事件），
    而现在的实现是渲染层内同步调用，零 IPC；
-3. 「背景任务队列（可并行多任务）」是原版多窗口架构的产物，本仓没有对应需求。
+3. 原版「可跨窗口共享的背景任务队列」是多窗口架构的产物；本仓只做渲染层
+   单窗口任务列表，不做跨窗口共享/关窗续跑。
 
 如果将来要做**多窗口**或**窗口关闭后继续扫描**，再按计划下沉主进程，
 届时状态形状（`phase/done/total/current`）与推送通道可原样复用。
@@ -701,7 +708,7 @@ AddonPackages 自动分类 K-1…K-7 已完成。剩余项只有已登记的刻�
 | 能力 | 状态 |
 | --- | --- |
 | IndexedDB 5 库 / 表 / 版本 / 索引串 | 与 1.2.2 逐字一致，`db-schema.test.ts` 守护 |
-| 状态条 `Database: N` + `正在扫描 x/y` | 已对齐（B1 取消按钮已补） |
+| 状态条 `Database: N` + 后台任务段 | 已对齐（B1 取消按钮 + 2026-12-01 任务列表） |
 | 启动期索引同步 | 已实现（分批提交，边扫边涨） |
 | VAR 列表无 500 上限 | 已修，E2E 用 520 个包验证 |
 | 依赖解析三态（off/full/fallback） | 真实现 |

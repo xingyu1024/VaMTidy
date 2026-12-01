@@ -43,7 +43,6 @@ import BatchDiffPanel from '../../components/sweep/BatchDiffPanel.vue'
 import { useAppStore } from '../../stores/app'
 import { useLibraryStore } from '../../stores/library'
 import { api } from '../../api'
-import { syncLibraryOnce } from '../../db/library-sync'
 import {
   findStaleVersions,
   findUnusedPackages,
@@ -370,7 +369,7 @@ async function performClassifyApply(
       try {
         // 路径变了，PackageDatabase 里的 filePath 必须立即重同步；
         // 否则用户刷新页面后点「分析」仍会看到旧路径。
-        await syncLibraryOnce(root, { force: true })
+        await appStore.runLibrarySync(true)
       } catch (error) {
         message.warning(
           t('pages.sweep.classifySyncWarning', {
@@ -546,7 +545,7 @@ async function performUndoClassify(): Promise<void> {
     }
 
     const result = await api.fs.moveFiles(allowed)
-    await syncLibraryOnce(root, { force: true })
+    await appStore.runLibrarySync(true)
     classifyPlan.value = null
     classifyInputs.value = []
     classifyChecked.value = []
