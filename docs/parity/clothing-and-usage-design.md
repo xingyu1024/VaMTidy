@@ -547,8 +547,8 @@ print({k: round(v / 1024, 1) for k, v in sorted(by.items(), key=lambda kv: -kv[1
   页面显示什么、按什么优先级」。
 - **capability-design §6** 是索引构建的实现规则（分页、缓存、标签写入）；本文的
   `uidKey` / `itemType` 性别判定 / `texturePack` 分类是对它的**输入补充**。
-- **D-25** 记录的是「当前实现为目录粒度」这一偏差；C-1 完成后应改写为
-  「已升级到 uid 粒度，保留目录路径作回退」。
+- **D-25** 记录粒度从「目录」升级为「一份 `.vam` 一条」（无 `.vam` 的目录回退），
+  并保留「跨包同 uid 只检测不合并」的差异（C-3、D-33）；缓存通道的简化见 D-34。
 - 本文的实测数字可被 `packages/contracts/tests/` 或未来的 parity 测试断言守护。
 
 ---

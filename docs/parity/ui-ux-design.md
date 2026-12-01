@@ -887,5 +887,11 @@ IPC 仍为 182 条；配置键从 15 增至 17（`start.commonFolders` /
 
 ### 16.5 仍缺（明确未实现，不伪造）
 
-预设缩略图（通道返回 null）、
-AddonPackages 自动分类 K-1…K-7 已实现（清理页第 5 标签，2026-12-01）。
+> 2026-12-01 校正：原条目把「AddonPackages 自动分类」误列在「仍缺」，
+> 该项已落地（清理页第 5 标签，K-1…K-7，D-32）。
+
+- 预设缩略图：`preset.getThumbnail` / `getThumbnailBase64` 仍返回 `null`。
+- 场景引用入口：`clothing.scanForeignScene` / `matchForeignScene` 通道已通，
+  页面未放按钮。
+- 差异批量取消：结果消费已由 B6 接通，IPC 取消通道仍未做。
+- 状态条后台任务段（`backgroundTasks`）未实现。

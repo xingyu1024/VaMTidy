@@ -439,10 +439,12 @@ isMorphOnly
 
 ## 6. 服饰索引
 
-> **实施状态（2026-11-29）**：P7 首版已实现，但粒度为「服饰物品目录」
-> （`Custom/Clothing/<性别>/<作者>/<物品>/`，仅中央目录路径），**不读 `.vam`**；
-> 未索引检测弹窗、逐包写索引落盘、分页/搜索/性别筛选、缩略图、用户标签回写均已可用。
-> 本节下述 `.vam` 聚合 / uid / 变体树为后续轮次目标，首版取舍见 deviations D-25。
+> **实施状态（2026-12-01）**：C-1 已把索引粒度从「服饰物品目录」升级为
+> **一份 `.vam` 一条**（无 `.vam` 的目录回退目录粒度），读取包内 JSON 的
+> `uid` / `itemType` / `displayName` / `tags`；变体按 `<vam 主干>_<变体名>` 归属，
+> 变体缩略图与浏览器由 C-2 接通。跨包同 `uid` **只检测不合并**（C-3），
+> 与「原版按 uid 聚合」仍然不同（D-25 / D-33）。分页 / 搜索 / 性别筛选 /
+> 缩略图 / 标签旁车均已可用；缓存通道的简化见 D-34。
 
 ### 6.1 输入输出
 
@@ -462,7 +464,11 @@ tags / gender / files{vam,vaj,vab,jpg} / variants[]`。
 7. 缩略图：同目录同名 .jpg > 条目内 _thumb.jpg > 第一条图片
 ```
 
-### 6.3 缓存与分页（对齐原版行为）
+> 规则 3 是原版行为。本仓因一个目录可含多份 `.vam`（实测最多 69 份），
+> 改为以 `varPath + internalPath` 为条目主键，`uid` 只用于跨包重复检测
+> （D-25、D-33）。
+
+### 6.3 缓存与分页
 
 原版缓存上限 **64 MB**、有 `prepareIndex / getCacheMeta / getCachePage /
 updateCacheItem` 一套分页接口。
@@ -511,12 +517,21 @@ getCacheMeta()                   // { total, scannedAt, userTags[], otherTags[] 
 实现版本已升至 **schema 3**（C-2 增加变体 `thumbnailPath`；C-5/C-6 增加 `sizeBytes` / `textureOnly`）；
 schema 1 读取时保留条目与用户标签、强制重建，见 `clothing-and-usage-design.md` §9。
 
-存储位置：`userData/cache/clothing-index.json`，**不入 electron-store**
+存储位置：`userData/clothing-index.json`，**不入 electron-store**
 （64 MB 级数据会拖垮 config.json 的读写）。写入用「临时文件 + rename」
 保证原子性；读取时校验 `schemaVersion` 与 JSON 可解析，失败则丢弃重建。
 
-`updateCacheItem` 只改单条并标脏，`unloadCache` 释放内存，
-`clearCache` 删文件。这与原版四个通道的语义一致。
+本仓实现（D-34）：
+
+- `prepareIndex / getCacheMeta / getCachePage` 为真实现；分页在内存中对已加载索引
+  切片，`getCachePage` 支持关键词 / 标签 / 性别 / 纯贴图过滤，页大小上限 100。
+- `updateCacheItem` 只把用户标签写回单条并落盘（`ClothingIndexService.updateTags`）；
+  页面当前走 `clothing.saveUserTags`，不调该通道。
+- `getCache` 恒 `null`，`setCache` / `unloadCache` 恒 `true`：渲染层只调
+  `prepareIndex / getCacheMeta / getCachePage`，这三个通道保留契约形状，
+  不作为可依赖的持久化 API。
+- 持久化是单个 JSON 文件 `userData/clothing-index.json`（schema 3），
+  不做 64 MB 分级缓存或内存卸载；写入用临时文件 + rename，`clearCache` 删文件。
 
 ### 6.4 用户标签写入（P8，已实现）
 

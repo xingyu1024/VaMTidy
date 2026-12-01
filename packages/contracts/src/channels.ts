@@ -5,7 +5,8 @@
  * 短码只作为取证对象存在于 `evidence/static/ipc-channels.json`（构建产物外），
  * 不进入本仓源码，见 docs/parity/deviations.md D-01。
  *
- * 规模基线（1.2.2 实测）：182 个已注册 handler + 17 个仅推送事件。
+ * 规模基线（1.2.2 实测）：182 个已注册 handler + 17 个仅推送事件；
+ * 本仓推送为 16 条（删 `push.session.expired`，D-27），由 `PUSH_COUNT` 测试守护。
  * 这里按能力域平铺，`CHANNEL` 的值即 wire 名，改动必须同步 main/preload/renderer。
  */
 

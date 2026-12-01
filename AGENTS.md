@@ -80,7 +80,7 @@ packages/contracts/           IPC 契约唯一事实源
 packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
   src/var-name.ts             VAR 文件名解析 / 格式化 / 版本比较
 
-docs/parity/deviations.md     与 1.2.2 的 31 条刻意差异及理由
+docs/parity/deviations.md     与 1.2.2 的 34 条刻意差异及理由（D-01…D-34）
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
 docs/parity/capability-design.md   付费能力自研设计（P0–P8 已实现）
 docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单）
@@ -135,13 +135,14 @@ pnpm dist:portable   # 便携版
 | asar 总文件数 | 7,062 | 遍历 asar 树 |
 | `dist/` 应用层文件 | 99 | 同上 |
 | IPC handler | **182** | main bundle 内 `ipcMain["handle"]` 字面量 93 + 常量引用 46（去重后） |
-| 推送事件 | **17** | preload 内 `ipcRenderer.on` |
+| 推送事件 | **17**（原版；本仓 16，删 `push.session.expired`，D-27） | preload 内 `ipcRenderer.on` |
 | 业务路由 | **17** 叶子 / 3 分区 | renderer 入口 chunk 的 `menuRouteConfig` |
 | shell 路由 | 5 | 同上（`/loading` `/hello` `/bootstrap-*`） |
 | 隐藏菜单项 | 0 | `HIDDEN_MENU_ITEMS = []` |
 | 主进程 logger 域 | 16 | `createLogger("...")` 调用 |
 
-上述数字由 `packages/contracts/tests/contracts.test.ts` 断言守护。
+原版基线取自 asar 实测；本仓契约数由 `packages/contracts/tests/contracts.test.ts`
+断言守护（handler 182 / 推送 16）。
 
 ## 开发约定
 
