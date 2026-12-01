@@ -564,6 +564,21 @@ export default {
       allGender: 'All',
       indexedVars: '{n} VARs indexed',
       checkIndex: 'Check index',
+      sceneCheck: 'Scene refs',
+      sceneModal: {
+        title: 'Scene clothing references',
+        desc: 'Pick a scene or clothing preset JSON to match its clothing references against the library index by internalId.',
+        pick: 'Choose scene file',
+        change: 'Choose another',
+        file: 'Current file',
+        emptyRefs: 'No library clothing references in this scene (built-in clothing is skipped).',
+        matched: 'In library',
+        missing: 'Missing',
+        disabled: 'Disabled in scene',
+        hint: 'Matching uses internalId (case-insensitive); package paths may be stale after upgrades and are shown for reference only.',
+        error: 'Failed to read scene: {message}',
+        close: 'Close'
+      },
       indexModal: {
         title: 'Unindexed clothing VARs found',
         desc: 'These VAR packages have no clothing index yet. Analyze and write the index now? Once indexed you can search and filter by clothing.',

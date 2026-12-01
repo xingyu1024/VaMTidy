@@ -889,9 +889,8 @@ IPC 仍为 182 条；配置键从 15 增至 17（`start.commonFolders` /
 
 > 2026-12-01 校正：原条目把「AddonPackages 自动分类」误列在「仍缺」，
 > 该项已落地（清理页第 5 标签，K-1…K-7，D-32）；预设卡片缩略图也已补齐
-> （同名 `.jpg` → JPEG data URL，`preset.getThumbnail` / `getThumbnailBase64`）。
+> （同名 `.jpg` → JPEG data URL，`preset.getThumbnail` / `getThumbnailBase64`）；
+> 场景引用入口已接（服饰页「场景引用」按钮 + 存在 / 缺失 / 已关闭三分组弹窗）。
 
-- 场景引用入口：`clothing.scanForeignScene` / `matchForeignScene` 通道已通，
-  页面未放按钮。
 - 差异批量取消：结果消费已由 B6 接通，IPC 取消通道仍未做。
 - 状态条后台任务段（`backgroundTasks`）未实现。

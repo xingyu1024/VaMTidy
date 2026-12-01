@@ -567,6 +567,21 @@ export default {
       allGender: '全部',
       indexedVars: '已索引 {n} 个 VAR',
       checkIndex: '检查索引',
+      sceneCheck: '场景引用',
+      sceneModal: {
+        title: '场景引用检查',
+        desc: '选择一个场景或服装预设 JSON，按 internalId 与库内衣饰索引比对。',
+        pick: '选择场景文件',
+        change: '重新选择',
+        file: '当前文件',
+        emptyRefs: '场景里没有库内衣饰引用（内置服饰不计）。',
+        matched: '库内存在',
+        missing: '缺失',
+        disabled: '场景内已关闭',
+        hint: '匹配按 internalId（忽略大小写）；包路径可能因升级失配，仅作参考。',
+        error: '读取场景失败：{message}',
+        close: '关闭'
+      },
       indexModal: {
         title: '扫描到未索引的服饰 VAR',
         desc: '以下 VAR 包尚未建立服饰索引，是否立即分析并写入索引？索引完成后即可按服饰搜索与筛选。',

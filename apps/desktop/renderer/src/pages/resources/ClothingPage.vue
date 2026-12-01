@@ -26,6 +26,7 @@ import Skeleton from '../../components/common/Skeleton.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import ClothingIndexModal from '../../components/clothing/ClothingIndexModal.vue'
 import ClothingInsightsPanel from '../../components/clothing/ClothingInsightsPanel.vue'
+import ClothingSceneModal from '../../components/clothing/ClothingSceneModal.vue'
 import ClothingVariantsPanel from '../../components/clothing/ClothingVariantsPanel.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
@@ -115,6 +116,7 @@ async function openRaw(item: ClothingItem): Promise<void> {
 }
 
 const showIndexModal = ref(false)
+const showSceneModal = ref(false)
 const unindexed = ref<UnindexedClothingVar[]>([])
 const indexing = ref(false)
 const indexDone = ref(0)
@@ -520,6 +522,9 @@ onMounted(async () => {
       <NButton size="medium" :loading="loading || checking" :disabled="!hasRoot" @click="rescan">
         {{ t('pages.clothing.checkIndex') }}
       </NButton>
+      <NButton size="medium" :disabled="!hasRoot" @click="showSceneModal = true">
+        {{ t('pages.clothing.sceneCheck') }}
+      </NButton>
       <NButton
         size="medium"
         secondary
@@ -821,6 +826,8 @@ onMounted(async () => {
       :done="indexDone"
       @start="startIndex"
     />
+
+    <ClothingSceneModal v-model:show="showSceneModal" />
 
     <NModal
       v-model:show="showTagModal"

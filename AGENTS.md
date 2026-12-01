@@ -209,8 +209,7 @@ pnpm dist:portable   # 便携版
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **411 条单测/契约测试绿、55 条 E2E 绿（本轮扩展了预设依赖 E2E，未新增用例）**、
-  三段构建成功。
+  **411 条单测/契约测试绿、56 条 E2E 绿**、三段构建成功。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、
@@ -228,7 +227,8 @@ pnpm dist:portable   # 便携版
 `.vam`（最多 69 份），按目录合并会丢条目；`displayName` 空则回退目录名/文件名；
 性别以 `itemType` 为准；缩略图按同名主干配对；变体按 `<vam 主干>_<变体名>` 归属；
 「原文」抽屉经 `var.readText` 读包内文本，1 MB 上限；场景引用按 `internalId`
-匹配；散装 `Custom/Clothing` 单独解析。D-25）、
+匹配（服饰页「场景引用」按钮，存在 / 缺失 / 已关闭三分组）；散装
+`Custom/Clothing` 单独解析。D-25）、
 **按需启动方案管理**（方案/分组落 IndexedDB、已选清单、生成
 `VaM.exe -onDemand="…"` 文本、环境检查走 `system.checkAdmin` 真实探测）、
 **收藏和隐藏引用管理**（`.fav/.hide/.prefs` 列举、类型筛选、分页、

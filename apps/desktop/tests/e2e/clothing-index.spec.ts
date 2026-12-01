@@ -74,6 +74,66 @@ async function openRoute(page: Page, route: string): Promise<void> {
   await expect(page).toHaveURL(new RegExp(`#/${route}$`))
 }
 
+test('场景引用：按 internalId 分为库内存在 / 缺失 / 场景内已关闭', async () => {
+  const { app, page, root, cleanup } = await launch()
+  try {
+    await openRoute(page, 'resources/clothing')
+    const indexModal = page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })
+    await expect(indexModal).toBeVisible()
+    await indexModal.getByRole('button', { name: '开始索引' }).click()
+    await expect(indexModal).toBeHidden()
+
+    const sceneDir = join(root, 'Saves', 'scene')
+    mkdirSync(sceneDir, { recursive: true })
+    const scenePath = join(sceneDir, 'refs.json')
+    writeFileSync(
+      scenePath,
+      JSON.stringify({
+        atoms: [
+          {
+            storables: [
+              {
+                id: 'geometry',
+                clothing: [
+                  {
+                    id: 'Acme.ClothingPack.2:/Custom/Clothing/Female/Acme/DressA/Dress.vam',
+                    internalId: 'Acme:DressA',
+                    enabled: 'true'
+                  },
+                  { id: 'Ghost.1:/x', internalId: 'Acme:Ghost', enabled: 'true' },
+                  { id: 'Lost.1:/y', internalId: 'Acme:Lost', enabled: 'false' }
+                ]
+              }
+            ]
+          }
+        ]
+      })
+    )
+
+    // 原生文件对话框在 E2E 里无法点击；只替换主进程的这一个方法。
+    await app.evaluate(({ dialog }, filePath) => {
+      const target = dialog as unknown as {
+        showOpenDialog: () => Promise<{ canceled: boolean; filePaths: string[] }>
+      }
+      target.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] })
+    }, scenePath)
+
+    await page.locator('.clothing__toolbar button').filter({ hasText: '场景引用' }).click()
+    const modal = page.locator('.n-modal').filter({ hasText: '场景引用检查' })
+    await expect(modal).toBeVisible()
+    await modal.getByRole('button', { name: '选择场景文件' }).click()
+
+    await expect(modal).toContainText('库内存在 1')
+    await expect(modal).toContainText('缺失 1')
+    await expect(modal).toContainText('场景内已关闭 1')
+    await expect(modal.locator('.scene-modal__group--matched')).toContainText('Acme:DressA')
+    await expect(modal.locator('.scene-modal__group--missing')).toContainText('Acme:Ghost')
+    await expect(modal.locator('.scene-modal__group--disabled')).toContainText('Acme:Lost')
+  } finally {
+    await cleanup()
+  }
+})
+
 test('服饰索引：未索引弹窗→开始索引→落盘持久化→搜索与标签', async () => {
   const { page, root, cleanup } = await launch()
   try {
