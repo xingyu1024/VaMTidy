@@ -220,7 +220,7 @@ UI 侧引导用户「改用复制」。
 | `PackageDatabase` | `syncPackageLibrary` | 按 mtime 增量；坏包写 `parsingStatus: 'Failed'` 但**保留行**；磁盘上消失的包连同 path/dependency 行一起删；**每 200 个包提交一次**，状态条 `Database: N` 边扫边涨 |
 | `PresetDatabase` | `replacePresets` | 每次重扫整库替换；`dependencies` 存在扩展字段里，供离线算缺口 |
 | `CollectionDatabase` | `saveCollections` | 合集/分组/成员三表，成员写 `collectionItemTable`（`[collectionId+varFilename]` 复合索引） |
-| `DemandDatabase` | `saveDemand` | 方案/分组；原版还有 `demandUsingPlanTable`，本仓暂不写 |
+| `DemandDatabase` | `saveDemand` / `saveUsingPlans` | 方案/分组 + 按库根的「使用中方案」；原版 `demandUsingPlanTable` 已接 |
 
 **同时消掉的旧缺陷**：`VarFilePage` 原先 `files.slice(0, 500)` 现场解析，
 **超过 500 个 VAR 的库会少列**；现在列表一律查 `basePackageTable`，E2E 用
@@ -709,7 +709,8 @@ C-3 已提供跨包重复 uid **检测与标注**（只检测、不合并，D-33
 - 按需启动：原版是**启动方案管理器**（标题行 + 库根下拉/管理/转移文件 +
   环境检查胶囊；`653:315` 两栏，左「方案列表」（时间/搜索/新建方案分组 +
   分组树），右「已选方案（N）」（生成链接/全部取消 + 空态「在左侧选择方案」））。
-  本仓按此重排，方案/分组落 localStorage，环境检查走既有
+  本仓按此重排，方案/分组落 `DemandDatabase`，勾选的「使用中方案」按库根
+  写 `demandUsingPlanTable`，环境检查走既有
   `system.checkAdmin`（真实探测，无权限时给退化说明）；生成链接只把
   `VaM.exe -onDemand="…"` 文本写入剪贴板，不注入进程。
 - 收藏和隐藏：原版标题行（根下拉 200 + 管理）→「筛选收藏隐藏」多选 →

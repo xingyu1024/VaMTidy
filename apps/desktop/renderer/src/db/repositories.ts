@@ -20,6 +20,7 @@ import {
   type CommonFolderRow,
   type DemandGroupRow,
   type DemandPlanRow,
+  type DemandUsingPlanRow,
   type PackageDependencyRow,
   type PackagePathRow,
   type GameDirectoryRow,
@@ -960,14 +961,19 @@ export interface DemandPlanView {
   createdAt: number
 }
 
-export async function loadDemand(): Promise<{
+export async function loadDemand(gameRoot = ''): Promise<{
   groups: DemandGroupView[]
   plans: DemandPlanView[]
+  /** 当前库根下「使用中」的方案 id；原版存在 demandUsingPlanTable */
+  usingPlanIds: string[]
 }> {
   const db = getDemandDatabase()
-  const [groups, plans] = await Promise.all([
+  const [groups, plans, using] = await Promise.all([
     db.demandGroupTable.toArray(),
-    db.demandPlanTable.toArray()
+    db.demandPlanTable.toArray(),
+    gameRoot
+      ? db.demandUsingPlanTable.where('belongGameId').equals(gameRoot).toArray()
+      : Promise.resolve([] as DemandUsingPlanRow[])
   ])
   return {
     groups: groups
@@ -980,8 +986,34 @@ export async function loadDemand(): Promise<{
         name: row.name,
         groupId: row.belongGroupId,
         createdAt: row.createdAt
-      }))
+      })),
+    usingPlanIds: using.map((row) => row.planId)
   }
+}
+
+/**
+ * 持久化当前库根的「使用中方案」。
+ *
+ * 原版每次勾选方案都会写一行 `DemandUsingPlan`（planId + belongGameId），
+ * 重新打开页面时按库根读回；本仓此前只把 selected 放在内存，切页即丢。
+ * 先删该库根的旧行再批量写，避免取消勾选后残留。
+ */
+export async function saveUsingPlans(gameRoot: string, planIds: readonly string[]): Promise<void> {
+  if (!gameRoot) return
+  const db = getDemandDatabase()
+  const ids = [...new Set(planIds.filter((id) => id.length > 0))]
+  const now = Date.now()
+  await db.transaction('rw', db.demandUsingPlanTable, async () => {
+    await db.demandUsingPlanTable.where('belongGameId').equals(gameRoot).delete()
+    if (ids.length === 0) return
+    const rows: DemandUsingPlanRow[] = ids.map((planId) => ({
+      id: `${gameRoot}::${planId}`,
+      planId,
+      belongGameId: gameRoot,
+      createdAt: now
+    }))
+    await db.demandUsingPlanTable.bulkPut(rows)
+  })
 }
 
 export async function saveDemand(

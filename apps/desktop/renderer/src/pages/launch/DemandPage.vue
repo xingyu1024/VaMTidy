@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { NButton, NInput, NModal, NSelect, useMessage } from 'naive-ui'
@@ -13,7 +13,7 @@ import {
   parseDemandBackup,
   serializeDemandBackup
 } from '../../utils/backup'
-import { loadDemand, saveDemand } from '../../db/repositories'
+import { loadDemand, saveDemand, saveUsingPlans } from '../../db/repositories'
 import { formatDate } from '../../utils/format'
 
 /**
@@ -79,9 +79,10 @@ function schemesOf(groupId: string): Scheme[] {
 
 async function load(): Promise<void> {
   try {
-    const data = await loadDemand()
+    const data = await loadDemand(appStore.activeGameRoot)
     groups.value = data.groups
     schemes.value = data.plans
+    selected.value = new Set(data.usingPlanIds)
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   }
@@ -150,11 +151,20 @@ async function createScheme(): Promise<void> {
   showNew.value = false
 }
 
+async function persistUsing(next: Set<string>): Promise<void> {
+  selected.value = next
+  try {
+    await saveUsingPlans(appStore.activeGameRoot, [...next])
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
 function toggleScheme(id: string): void {
   const next = new Set(selected.value)
   if (next.has(id)) next.delete(id)
   else next.add(id)
-  selected.value = next
+  void persistUsing(next)
 }
 
 function toggleGroup(groupId: string): void {
@@ -169,11 +179,11 @@ function selectAllVisible(): void {
   for (const scheme of [...schemesOf(''), ...groups.value.flatMap((g) => schemesOf(g.id))]) {
     next.add(scheme.id)
   }
-  selected.value = next
+  void persistUsing(next)
 }
 
 function clearAll(): void {
-  selected.value = new Set()
+  void persistUsing(new Set())
 }
 
 const selectedSchemes = computed(() =>
@@ -216,6 +226,14 @@ async function checkEnvironment(): Promise<void> {
 }
 
 onMounted(() => void load())
+
+/** 切换库根后重新读该根的使用中方案，避免把上一个库的勾选带过来。 */
+watch(
+  () => appStore.activeGameRoot,
+  (next, prev) => {
+    if (next !== prev) void load()
+  }
+)
 </script>
 
 <template>
