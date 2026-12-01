@@ -36,7 +36,6 @@ export default {
       rescan: 'Rescan',
       pauseScan: 'Pause scan',
       resumeScan: 'Resume scan',
-      cancelScan: 'Cancel scan',
       rescanTitle: 'Confirm rescan',
       rescanContent:
         'This clears all recorded package dependencies and index data, then re-reads them from disk. It may take a while for large libraries. Continue?',
@@ -49,12 +48,12 @@ export default {
       statusIdle: 'Idle / complete',
       statusFailed: 'Index sync failed',
       columnStatus: 'Status',
-      columnLibrary: 'Library',
+      columnFile: 'File',
       columnInfo: 'Info',
-      rowActive: 'In progress',
-      rowPaused: 'Paused',
-      rowWaiting: 'Waiting',
-      rowDone: 'Complete'
+      logSuccess: 'Success',
+      logSkip: 'Skipped',
+      logError: 'Failed',
+      noLogs: 'No parse logs yet'
     },
     cancel: 'Cancel'
   },

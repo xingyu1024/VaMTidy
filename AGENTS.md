@@ -208,7 +208,7 @@ pnpm dist:portable   # 便携版
   方案/合集备份、差异批量面板全部接入；趋势快照放独立 `StatisticsDatabase`（D-29）。
   底部状态条后台任务段（`backgroundTasks`）按 1.2.2 语义实现：任务标题 + 动态消息、
   成功移除、失败保留、扫描可取消；所有 UI 触发的同步统一走 `runLibrarySync`。
-  「点击查看详情」弹窗按原版结构补步骤条、进度、资源库表格、重新扫描与
+  「点击查看详情」弹窗按原版结构补步骤条、进度、逐包日志表格、重新扫描与
   暂停/继续（批次边界暂停，不丢已写入索引）。
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。

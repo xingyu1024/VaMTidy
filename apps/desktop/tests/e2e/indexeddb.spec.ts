@@ -138,6 +138,9 @@ test('状态条「点击查看详情」打开后台扫描详情弹窗，可暂�
     // 扫描结束后弹窗原地切到「完成」步骤，进度与摘要不能归零。
     await expect(modal).toContainText('空闲 / 完成', { timeout: 90_000 })
     await expect(modal).toContainText('520 / 520')
+    // 详情表显示逐包日志（状态/文件/信息），不是静态占位表。
+    await expect(modal).toContainText('文件')
+    await expect(modal).toContainText('成功')
   } finally {
     await cleanup()
   }

@@ -67,9 +67,17 @@ describe('library sync background task lifecycle', () => {
     mocks.syncLibraryOnce.mockImplementation(
       async (
         _root: string,
-        _options: { force?: boolean },
+        _options: {
+          force?: boolean
+          onLog?: (entry: {
+            status: 'success' | 'skip' | 'error'
+            filename: string
+            message: string
+          }) => void
+        },
         onProgress?: (progress: { done: number; total: number; current: string }) => void
       ) => {
+        _options.onLog?.({ status: 'success', filename: 'a.var', message: '' })
         onProgress?.({ done: 1, total: 2, current: 'a.var' })
         during = store.backgroundTasks[0]
         return summary
@@ -86,6 +94,9 @@ describe('library sync background task lifecycle', () => {
     })
     expect(store.backgroundTasks).toEqual([])
     expect(store.lastLibrarySyncSummary).toEqual(summary)
+    expect(store.scanLogs).toEqual([
+      { status: 'success', filename: 'a.var', message: '' }
+    ])
   })
 
   it('扫描阶段暂停/继续会调用 library-sync 并更新任务文案', async () => {

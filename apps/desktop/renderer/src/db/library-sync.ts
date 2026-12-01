@@ -2,6 +2,7 @@ import {
   syncDependencies,
   syncPackageLibrary,
   type DependencySyncProgress,
+  type LibraryScanLog,
   type LibrarySyncProgress,
   type LibrarySyncSummary
 } from './repositories'
@@ -68,7 +69,7 @@ const inFlight = new Map<string, InFlightSync>()
  */
 export function syncLibraryOnce(
   root: string,
-  options: { force?: boolean } = {},
+  options: { force?: boolean; onLog?: (entry: LibraryScanLog) => void } = {},
   onProgress?: ProgressHandler
 ): Promise<LibrarySyncSummary> {
   const existing = inFlight.get(root)

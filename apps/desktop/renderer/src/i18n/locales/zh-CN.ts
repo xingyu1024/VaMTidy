@@ -39,7 +39,6 @@ export default {
       rescan: '重新扫描',
       pauseScan: '暂停扫描',
       resumeScan: '继续扫描',
-      cancelScan: '取消扫描',
       rescanTitle: '确认重新扫描',
       rescanContent:
         '这将清空当前已记录的所有资源包依赖和索引数据，然后自动重新从硬盘读取。如果库很大，耗时可能较长。确定继续？',
@@ -52,12 +51,12 @@ export default {
       statusIdle: '空闲 / 完成',
       statusFailed: '索引同步失败',
       columnStatus: '状态',
-      columnLibrary: '资源库',
+      columnFile: '文件',
       columnInfo: '信息',
-      rowActive: '进行中',
-      rowPaused: '已暂停',
-      rowWaiting: '等待',
-      rowDone: '完成'
+      logSuccess: '成功',
+      logSkip: '跳过',
+      logError: '失败',
+      noLogs: '暂无解析日志'
     },
     cancel: '取消'
   },

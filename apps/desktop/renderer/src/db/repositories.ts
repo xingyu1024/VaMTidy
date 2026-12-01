@@ -34,6 +34,7 @@ import {
  */
 
 const VAR_EXT = /\.var$/i
+const infoFailureMessage = '无法读取包元数据'
 const DEP_SESSION_CHUNK = 2000
 const MTIME_CONCURRENCY = 8
 const PARSE_CONCURRENCY = 8
@@ -225,12 +226,20 @@ async function fetchDependencies(paths: readonly string[]): Promise<Map<string, 
   return result
 }
 
+export interface LibraryScanLog {
+  status: 'success' | 'skip' | 'error'
+  filename: string
+  message: string
+}
+
 export interface SyncOptions {
   /** 强制重新解析全部包（忽略 mtime 命中） */
   force?: boolean
   signal?: AbortSignal
   /** 批次边界等待：暂停时由调用方持有，恢复/取消后 resolve。 */
   pause?: () => Promise<void>
+  /** 逐包解析日志（详情弹窗消费）；不带日志时零额外分配。 */
+  onLog?: (entry: LibraryScanLog) => void
   /**
    * 是否在本次同步里顺带解析依赖（默认 false）。
    *
@@ -315,6 +324,18 @@ export async function syncPackageLibrary(
   summary.updated = changed.filter((filePath) => baseByPath.has(filePath.toLowerCase())).length
   summary.added = changed.length - summary.updated
 
+  await options.pause?.()
+  if (options.signal?.aborted) return summary
+
+  if (options.onLog) {
+    const changedSet = new Set(changed)
+    for (const filePath of files) {
+      if (!changedSet.has(filePath)) {
+        options.onLog({ status: 'skip', filename: baseNameOf(filePath), message: '' })
+      }
+    }
+  }
+
   // 磁盘上已消失的包先删，避免中途失败留下「库里有、磁盘没有」的行
   const onDisk = new Set(files.map((filePath) => filePath.toLowerCase()))
   const stalePathRows = pathRows.filter((row) => !onDisk.has(row.filepath.toLowerCase()))
@@ -382,6 +403,7 @@ export async function syncPackageLibrary(
       let size = prev?.filesize ?? 0
       let contentTypes = prev?.categoryList ?? []
       let status = 'Failed'
+      let logMessage = ''
       try {
         const info = toParsedVar(await api.var.parse(filePath))
         if (info) {
@@ -393,10 +415,19 @@ export async function syncPackageLibrary(
           contentTypes = info.contentTypes
           status = 'Normal'
         }
-      } catch {
+      } catch (error) {
         // 坏包：保留行并标 Failed，与原始列表行为一致
+        logMessage = error instanceof Error ? error.message : String(error)
       }
-      if (status === 'Failed') summary.failed += 1
+      if (status === 'Failed') {
+        summary.failed += 1
+        if (!logMessage) logMessage = infoFailureMessage
+      }
+      options.onLog?.({
+        status: status === 'Failed' ? 'error' : 'success',
+        filename: fileName,
+        message: logMessage
+      })
       const filename = stemOf(fileName)
       packages.push({
         id: prev?.id,

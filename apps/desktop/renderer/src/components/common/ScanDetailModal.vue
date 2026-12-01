@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, h } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   NButton,
@@ -12,28 +12,23 @@ import {
   NSpin,
   NStep,
   NSteps,
+  NTag,
   NText,
   useDialog,
   useMessage,
   type DataTableColumns
 } from 'naive-ui'
 import { useAppStore } from '../../stores/app'
-import { clearPackageIndex } from '../../db/repositories'
+import { clearPackageIndex, type LibraryScanLog } from '../../db/repositories'
 import AppIcon from './AppIcon.vue'
 
 /**
  * 后台扫描详情弹窗（1.2.2 的 `ScanDetailModal`）。
  *
- * 原版展示解析调度器的处理进度与日志；本仓的解析在 `var.parse` 里逐包完成，
- * 没有独立的解析器队列。这里保留原版的步骤条/进度/状态/资源库表格结构，
- * 数据取当前库根与 `syncState`，不伪造不存在的解析日志。
+ * 原版展示解析调度器的处理进度与日志；本仓没有独立调度器，但 `var.parse`
+ * 逐包结果会通过 `onLog` 收集成同形状的 状态/文件/信息 日志。步骤条、进度、
+ * 状态与日志表格均取真实数据，不伪造。
  */
-
-interface RootRow {
-  root: string
-  status: string
-  info: string
-}
 
 const appStore = useAppStore()
 const { t } = useI18n()
@@ -84,44 +79,35 @@ const statusText = computed(() => {
 
 const currentText = computed(() => task.value?.message ?? t('shell.scanDetail.waiting'))
 
-const rootRows = computed<RootRow[]>(() => {
-  const busy = appStore.syncState.phase !== 'idle'
-  return appStore.gameRoots.map((root) => {
-    const active = root === appStore.activeGameRoot
-    return {
-      root,
-      info: root,
-      status: active
-        ? appStore.syncState.paused
-          ? t('shell.scanDetail.rowPaused')
-          : busy
-            ? t('shell.scanDetail.rowActive')
-            : appStore.lastLibrarySyncSummary
-              ? t('shell.scanDetail.rowDone')
-              : t('shell.scanDetail.rowWaiting')
-        : t('shell.scanDetail.rowWaiting')
-    }
-  })
-})
-
-const columns = computed<DataTableColumns<RootRow>>(() => [
-  { title: t('shell.scanDetail.columnStatus'), key: 'status', width: 90 },
+const logColumns = computed<DataTableColumns<LibraryScanLog>>(() => [
   {
-    title: t('shell.scanDetail.columnLibrary'),
-    key: 'root',
+    title: t('shell.scanDetail.columnStatus'),
+    key: 'status',
+    width: 80,
+    render: (row) => {
+      const type = row.status === 'success' ? 'success' : row.status === 'skip' ? 'warning' : 'error'
+      const label =
+        row.status === 'success'
+          ? t('shell.scanDetail.logSuccess')
+          : row.status === 'skip'
+            ? t('shell.scanDetail.logSkip')
+            : t('shell.scanDetail.logError')
+      return h(NTag, { type, size: 'small', bordered: false }, { default: () => label })
+    }
+  },
+  {
+    title: t('shell.scanDetail.columnFile'),
+    key: 'filename',
     ellipsis: { tooltip: true }
   },
   {
     title: t('shell.scanDetail.columnInfo'),
-    key: 'info',
+    key: 'message',
     width: 240,
-    ellipsis: { tooltip: true }
+    ellipsis: { tooltip: true },
+    render: (row) => row.message || '-'
   }
 ])
-
-function rowKey(row: RootRow): string {
-  return row.root
-}
 
 function rescan(): void {
   dialog.warning({
@@ -233,14 +219,14 @@ function rescan(): void {
       </div>
 
       <NDataTable
-        :columns="columns"
-        :data="rootRows"
+        :columns="logColumns"
+        :data="appStore.scanLogs"
         :max-height="200"
         size="small"
-        :row-key="rowKey"
+        virtual-scroll
       >
         <template #empty>
-          <NText depth="3">{{ t('shell.scanDetail.noLibraries') }}</NText>
+          <NText depth="3">{{ t('shell.scanDetail.noLogs') }}</NText>
         </template>
       </NDataTable>
     </div>

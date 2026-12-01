@@ -9,7 +9,11 @@ import {
   type ThemeMode
 } from '@vamtidy/contracts'
 import { api } from '../api'
-import { countPackages, type LibrarySyncSummary } from '../db/repositories'
+import {
+  countPackages,
+  type LibraryScanLog,
+  type LibrarySyncSummary
+} from '../db/repositories'
 import {
   canCancelLibrarySync,
   cancelLibrarySync,
@@ -113,6 +117,10 @@ export const useAppStore = defineStore('app', () => {
 
   /** 最近一轮扫描摘要：详情弹窗在扫描完成后仍要显示失败/跳过数。 */
   const lastLibrarySyncSummary = ref<LibrarySyncSummary | null>(null)
+
+  /** 最近一轮逐包解析日志；弹窗表格消费，限制长度避免大库常驻内存。 */
+  const SCAN_LOG_LIMIT = 500
+  const scanLogs = ref<LibraryScanLog[]>([])
 
   /** 状态条当前是否可取消扫描（页面触发的同步也算）。 */
   const canCancelSync = computed(() => {
@@ -269,6 +277,15 @@ export const useAppStore = defineStore('app', () => {
     const isCurrent = (): boolean => epoch === syncTaskEpoch
     syncCanceled.value = false
     lastLibrarySyncSummary.value = null
+    scanLogs.value = []
+    // 逐包日志先攒在普通数组里，按进度节流刷进响应式状态，避免 4000 次唤醒。
+    const pendingLogs: LibraryScanLog[] = []
+    const flushScanLogs = (): void => {
+      if (pendingLogs.length === 0) return
+      const merged = [...scanLogs.value, ...pendingLogs]
+      scanLogs.value = merged.slice(-SCAN_LOG_LIMIT)
+      pendingLogs.length = 0
+    }
     addOrUpdateBackgroundTask({
       id: PACKAGE_SYNC_TASK_ID,
       title: i18n.global.t('shell.packageSyncTitle'),
@@ -280,9 +297,17 @@ export const useAppStore = defineStore('app', () => {
       // 分片同步：每批提交后刷新计数，状态条的 Database: N 边扫边涨（与 1.2.2 一致）
       const summary = await syncLibraryOnce(
         root,
-        { force },
+        {
+          force,
+          onLog: (entry) => {
+            if (!isCurrent()) return
+            pendingLogs.push(entry)
+            if (pendingLogs.length >= 200) flushScanLogs()
+          }
+        },
         (progress) => {
           if (!isCurrent()) return
+          flushScanLogs()
           const paused = syncState.value.paused
           setSyncState('scanning', progress.done, progress.total, paused)
           updateBackgroundTask(PACKAGE_SYNC_TASK_ID, {
@@ -295,6 +320,7 @@ export const useAppStore = defineStore('app', () => {
           void refreshDatabaseCount()
         }
       )
+      if (isCurrent()) flushScanLogs()
       await refreshDatabaseCount()
       if (!isCurrent()) return summary
       if (syncCanceled.value) {
@@ -545,6 +571,7 @@ export const useAppStore = defineStore('app', () => {
     packageSyncTaskId: PACKAGE_SYNC_TASK_ID,
     showScanDetailModal,
     lastLibrarySyncSummary,
+    scanLogs,
     canCancelSync,
     syncState,
     isSyncing,
