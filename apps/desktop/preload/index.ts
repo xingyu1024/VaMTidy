@@ -258,8 +258,11 @@ const api = {
       invoke<{ released: boolean }>(CHANNEL.capsulePresetDepsEnd, sessionId),
     varDiffEntries: (pathA: string, pathB: string) =>
       invoke<VarDiffResult>(CHANNEL.capsuleVarDiffEntries, pathA, pathB),
-    varDiffEntriesBatch: (pairs: [string, string][]) =>
-      invoke<VarDiffBatchItem[]>(CHANNEL.capsuleVarDiffEntriesBatch, pairs),
+    varDiffEntriesBatch: (pairs: [string, string][], sessionId?: string) =>
+      invoke<VarDiffBatchItem[]>(CHANNEL.capsuleVarDiffEntriesBatch, pairs, sessionId),
+    /** 取消进行中的批量差异；找不到 session 返回 false。 */
+    cancelVarDiffBatch: (sessionId: string) =>
+      invoke<boolean>(CHANNEL.capsuleVarDiffEntriesBatchCancel, sessionId),
     /**
      * 自动选择：返回每组**要保留**的那一份（不返回待删列表）。
      * `pathSortRank` 由主进程统一重算，调用方不必给。

@@ -4,6 +4,7 @@ import { handle } from './router'
 import { createLogger } from '../log'
 import { getDependencySessions } from '../services/deps'
 import { createVarDiffBatchService, getVarDiffService } from '../services/diff'
+import { DiffBatchSessions } from '../services/diff/sessions'
 import { getMorphSessionService } from '../services/morph/session'
 import {
   assignPathSortRanks,
@@ -24,6 +25,9 @@ import {
 const log = createLogger('UserController')
 
 const ALL_ROUTE_KEYS = MENU.flatMap((s) => s.children.map((c) => c.route as string))
+
+/** 批量差异取消登记表：跨两个 invoke 对上 sessionId。 */
+const diffBatchSessions = new DiffBatchSessions()
 
 /**
  * 会员 / 会话 / 引导 / 门控 / 胶囊。
@@ -111,12 +115,23 @@ export function registerAccessHandlers(): void {
   handle(CHANNEL.capsuleVarDiffEntries, (_e, pathA: string, pathB: string) =>
     getVarDiffService().diff(pathA, pathB)
   )
-  handle(CHANNEL.capsuleVarDiffEntriesBatch, (_e, pairs: [string, string][]) =>
-    createVarDiffBatchService((done, total) => {
-      for (const win of BrowserWindow.getAllWindows()) {
-        win.webContents.send(PUSH.downloadMessage, { scope: 'varDiff', done, total })
-      }
-    }).diffBatch(pairs)
+  handle(
+    CHANNEL.capsuleVarDiffEntriesBatch,
+    (_e, pairs: [string, string][], sessionId?: string) => {
+      const session = diffBatchSessions.begin(
+        typeof sessionId === 'string' && sessionId ? sessionId : undefined
+      )
+      const batch = createVarDiffBatchService((done, total) => {
+        for (const win of BrowserWindow.getAllWindows()) {
+          win.webContents.send(PUSH.downloadMessage, { scope: 'varDiff', done, total })
+        }
+      }).diffBatch(pairs, session.signal)
+      // 无论完成/失败/取消都释放登记；取消后服务层直接抛 aborted，不留部分结果。
+      return batch.finally(session.finish)
+    }
+  )
+  handle(CHANNEL.capsuleVarDiffEntriesBatchCancel, (_e, sessionId: string) =>
+    typeof sessionId === 'string' ? diffBatchSessions.cancel(sessionId) : false
   )
   /**
    * 变形分析（A6）：只读中央目录条目名，按 `Custom/Atom/Person/Morphs/` 分类。

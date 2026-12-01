@@ -6,7 +6,8 @@
  * 不进入本仓源码，见 docs/parity/deviations.md D-01。
  *
  * 规模基线（1.2.2 实测）：182 个已注册 handler + 17 个仅推送事件；
- * 本仓推送为 16 条（删 `push.session.expired`，D-27），由 `PUSH_COUNT` 测试守护。
+ * 本仓 handler 为 183 条（+批量对比取消，D-21），推送 16 条（删
+ * `push.session.expired`，D-27），由 `CHANNEL_COUNT` / `PUSH_COUNT` 测试守护。
  * 这里按能力域平铺，`CHANNEL` 的值即 wire 名，改动必须同步 main/preload/renderer。
  */
 
@@ -42,6 +43,8 @@ export const CHANNEL = {
   capsuleAutoSelect: 'capsule.autoSelect',
   capsuleVarDiffEntries: 'capsule.varDiffEntries',
   capsuleVarDiffEntriesBatch: 'capsule.varDiffEntriesBatch',
+  /** 取消进行中的批量差异（渲染层生成的 sessionId；本仓扩展，原版批量不可取消） */
+  capsuleVarDiffEntriesBatchCancel: 'capsule.varDiffEntriesBatchCancel',
   capsuleMorphBegin: 'capsule.morph.begin',
   capsuleMorphEnd: 'capsule.morph.end',
   capsuleMorphAnalyze: 'capsule.morph.analyze',

@@ -744,6 +744,8 @@ export default {
       confirmDeleteBody: '{files} files ({size}) will be deleted. This cannot be undone.',
       batch: {
         run: 'Compare all',
+        cancel: 'Cancel',
+        canceled: 'Batch comparison canceled; no partial results were kept.',
         candidates: '{n} groups comparable',
         all: 'All',
         contentDiff: 'Content differs',

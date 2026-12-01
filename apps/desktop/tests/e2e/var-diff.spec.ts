@@ -148,6 +148,114 @@ test('内容条目一致但打包不同：提示差异来自 ZIP 打包方式', 
   }
 })
 
+test('批量对比可按 sessionId 取消：返回 aborted 且不留部分结果', async () => {
+  const fixture = await launch([])
+
+  try {
+    const outcome = (await fixture.page.evaluate(async () => {
+      const w = window as unknown as {
+        api: {
+          capsule: {
+            varDiffEntriesBatch: (
+              pairs: [string, string][],
+              sessionId?: string
+            ) => Promise<unknown>
+            cancelVarDiffBatch: (sessionId: string) => Promise<unknown>
+          }
+        }
+      }
+      // 不存在的包会让每个 worker 在 stat 处让出事件循环，取消请求必能插入。
+      const pairs = Array.from(
+        { length: 500 },
+        (_, index) =>
+          [`C:/missing/${index}-a.var`, `C:/missing/${index}-b.var`] as [string, string]
+      )
+      const id = 'e2e-batch-cancel'
+      const batch = w.api.capsule.varDiffEntriesBatch(pairs, id)
+      const cancel = w.api.capsule.cancelVarDiffBatch(id)
+      const [batchResult, cancelResult] = await Promise.all([batch, cancel])
+      return { batch: batchResult, cancel: cancelResult }
+    })) as {
+      batch: { ok: boolean; error?: { code: string; message: string } }
+      cancel: { ok: boolean; data?: boolean }
+    }
+
+    expect(outcome.cancel).toMatchObject({ ok: true, data: true })
+    expect(outcome.batch).toMatchObject({ ok: false, error: { code: 'aborted' } })
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('批量对比取消：UI 取消后显示已取消且不保留结果表', async () => {
+  const fixture = await launch([
+    {
+      path: 'AddonPackages/Acme.Cancel.1.var',
+      content: makeZip([{ name: 'meta.json', content: '{"a":1}' }])
+    },
+    {
+      path: 'AddonPackages/Nested/Acme.Cancel.2.var',
+      content: makeZip([{ name: 'meta.json', content: '{"a":2}' }])
+    }
+  ])
+
+  try {
+    await openSweepAndScan(fixture.page)
+    const panel = fixture.page.locator('.batch-diff')
+    await expect(panel).toBeVisible()
+
+    // 原生主进程的批量在空库上会瞬间结束；这里只替换两个 handler，
+    // 让第一批挂起，从而能真实点击「取消对比」并观察 UI 状态。
+    await fixture.app.evaluate(
+      ({ ipcMain }, channels) => {
+        const state = globalThis as unknown as {
+          finishBatch?: () => void
+          batchId?: string
+          cancelId?: string
+        }
+        ipcMain.removeHandler(channels.batch)
+        ipcMain.handle(channels.batch, async (_event, _pairs, sessionId?: string) => {
+          state.batchId = sessionId
+          const { promise, resolve } = Promise.withResolvers<{
+            ok: false
+            error: { code: string; message: string }
+          }>()
+          state.finishBatch = () =>
+            resolve({ ok: false, error: { code: 'aborted', message: '差异对比已取消' } })
+          return promise
+        })
+        ipcMain.removeHandler(channels.cancel)
+        ipcMain.handle(channels.cancel, async (_event, sessionId: string) => {
+          state.cancelId = sessionId
+          state.finishBatch?.()
+          return { ok: true, data: true }
+        })
+      },
+      {
+        batch: 'capsule.varDiffEntriesBatch',
+        cancel: 'capsule.varDiffEntriesBatchCancel'
+      }
+    )
+
+    await panel.getByRole('button', { name: '批量对比' }).click()
+    const cancelButton = panel.getByRole('button', { name: '取消对比' })
+    await expect(cancelButton).toBeEnabled()
+    await cancelButton.click()
+
+    await expect(panel).toContainText('已取消批量对比，未保留部分结果。')
+    await expect(panel.locator('.n-data-table')).toHaveCount(0)
+
+    const ids = (await fixture.app.evaluate(() => {
+      const state = globalThis as unknown as { batchId?: string; cancelId?: string }
+      return { batch: state.batchId, cancel: state.cancelId }
+    })) as { batch?: string; cancel?: string }
+    expect(ids.batch).toBeTruthy()
+    expect(ids.cancel).toBe(ids.batch)
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
 test('批量通道：结果形状对齐契约，空列表返回 invalid_argument', async () => {
   const fixture = await launch([
     {

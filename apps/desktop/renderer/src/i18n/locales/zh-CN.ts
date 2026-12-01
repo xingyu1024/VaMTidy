@@ -747,6 +747,8 @@ export default {
       confirmDeleteBody: '将删除 {files} 个文件，共 {size}。此操作不可撤销。',
       batch: {
         run: '批量对比',
+        cancel: '取消对比',
+        canceled: '已取消批量对比，未保留部分结果。',
         candidates: '可对比 {n} 组',
         all: '全部',
         contentDiff: '内容有差异',

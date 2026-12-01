@@ -71,7 +71,7 @@ apps/desktop/renderer/src/    Vue 3 + Naive UI
   theme/                      tokens.css（深色默认 + 浅色覆盖）· naive.ts
 
 packages/contracts/           IPC 契约唯一事实源
-  src/channels.ts             182 个 handler + 16 个推送事件
+  src/channels.ts             183 个 handler + 16 个推送事件
   src/errors.ts               三段式错误码（14 个）
   src/store-keys.ts           18 个自主命名配置键
   src/routes.ts               3 分区 / 17 叶子菜单表
@@ -134,7 +134,7 @@ pnpm dist:portable   # 便携版
 | asar 大小 | 152,380,631 B | 文件系统 |
 | asar 总文件数 | 7,062 | 遍历 asar 树 |
 | `dist/` 应用层文件 | 99 | 同上 |
-| IPC handler | **182** | main bundle 内 `ipcMain["handle"]` 字面量 93 + 常量引用 46（去重后） |
+| IPC handler | **182**（原版；本仓 183，+批量对比取消，D-21） | main bundle 内 `ipcMain["handle"]` 字面量 93 + 常量引用 46（去重后） |
 | 推送事件 | **17**（原版；本仓 16，删 `push.session.expired`，D-27） | preload 内 `ipcRenderer.on` |
 | 业务路由 | **17** 叶子 / 3 分区 | renderer 入口 chunk 的 `menuRouteConfig` |
 | shell 路由 | 5 | 同上（`/loading` `/hello` `/bootstrap-*`） |
@@ -142,7 +142,7 @@ pnpm dist:portable   # 便携版
 | 主进程 logger 域 | 16 | `createLogger("...")` 调用 |
 
 原版基线取自 asar 实测；本仓契约数由 `packages/contracts/tests/contracts.test.ts`
-断言守护（handler 182 / 推送 16）。
+断言守护（handler 183 / 推送 16）。
 
 ## 开发约定
 
@@ -175,9 +175,9 @@ pnpm dist:portable   # 便携版
 
 骨架已完成并可运行，界面已按 1.2.2 实测 CSS 全量重做（U10）：
 
-- **契约**：182 通道 / 16 推送 / 14 错误码 / 18 配置键 / 17 路由，全部有测试守护。
+- **契约**：183 通道 / 16 推送 / 14 错误码 / 18 配置键 / 17 路由，全部有测试守护。
 - **主进程**：18 个 ipc 模块（另有 `index.ts` 注册入口与 `router.ts` 封装），
-  182 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
+  183 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
 - **preload**：白名单桥，**只暴露 `api` 一个命名空间**（D-16；不再透传
   `electron`/`ipcRenderer`/`process.env`）。7 条契约测试守住「无裸字符串通道、
   无 electronAPI 透传」。
@@ -209,7 +209,7 @@ pnpm dist:portable   # 便携版
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **411 条单测/契约测试绿、56 条 E2E 绿**、三段构建成功。
+  **414 条单测/契约测试绿、58 条 E2E 绿**、三段构建成功。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、

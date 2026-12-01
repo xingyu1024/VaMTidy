@@ -2,7 +2,7 @@
 import { computed, h, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NDataTable, NSelect, NTag, type DataTableColumns } from 'naive-ui'
-import type { DuplicateGroup, VarDiffBatchItem } from '@vamtidy/contracts'
+import { ERROR_CODE, type DuplicateGroup, type VarDiffBatchItem } from '@vamtidy/contracts'
 import { api } from '../../api'
 
 /**
@@ -23,6 +23,9 @@ const props = defineProps<{
 const { t } = useI18n()
 
 const running = ref(false)
+const canceling = ref(false)
+const canceled = ref(false)
+const sessionId = ref('')
 const error = ref('')
 const results = ref<BatchRow[]>([])
 
@@ -125,21 +128,43 @@ const columns = computed<DataTableColumns<BatchRow>>(() => [
 async function run(): Promise<void> {
   const targets = candidates.value.slice(0, MAX_GROUPS)
   if (targets.length === 0) return
+  const id = crypto.randomUUID()
+  sessionId.value = id
   running.value = true
+  canceled.value = false
   error.value = ''
+  results.value = []
   try {
     // 每组取前两个文件对比（组内保留项由用户在列表里另选）
     const pairs: [string, string][] = targets.map((group) => [
       group.files[0].filePath,
       group.files[1].filePath
     ])
-    const batch = await api.capsule.varDiffEntriesBatch(pairs)
+    const batch = await api.capsule.varDiffEntriesBatch(pairs, id)
     results.value = targets.map((group, index) => toRow(group, batch[index]))
   } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : String(caught)
-    results.value = []
+    if ((caught as { code?: string }).code === ERROR_CODE.aborted) {
+      canceled.value = true
+    } else {
+      error.value = caught instanceof Error ? caught.message : String(caught)
+    }
   } finally {
     running.value = false
+    canceling.value = false
+    sessionId.value = ''
+  }
+}
+
+async function cancel(): Promise<void> {
+  const id = sessionId.value
+  if (!running.value || !id) return
+  canceling.value = true
+  try {
+    await api.capsule.cancelVarDiffBatch(id)
+  } catch {
+    // 批次可能刚好结束；run() 的 finally 会清理按钮状态。
+  } finally {
+    canceling.value = false
   }
 }
 </script>
@@ -147,8 +172,11 @@ async function run(): Promise<void> {
 <template>
   <div class="batch-diff">
     <div class="batch-diff__bar">
-      <NButton size="small" :loading="running" :disabled="candidates.length === 0" @click="run">
+      <NButton size="small" :loading="running" :disabled="candidates.length === 0 || running" @click="run">
         {{ t('pages.sweep.batch.run') }}
+      </NButton>
+      <NButton size="small" secondary :loading="canceling" :disabled="!running" @click="cancel">
+        {{ t('pages.sweep.batch.cancel') }}
       </NButton>
       <span class="batch-diff__hint vt-num">
         {{ t('pages.sweep.batch.candidates', { n: candidates.length }) }}
@@ -164,6 +192,7 @@ async function run(): Promise<void> {
     </div>
 
     <p v-if="error" class="batch-diff__error">{{ error }}</p>
+    <p v-else-if="canceled" class="batch-diff__hint">{{ t('pages.sweep.batch.canceled') }}</p>
     <NDataTable
       v-else-if="filtered.length > 0"
       :columns="columns"

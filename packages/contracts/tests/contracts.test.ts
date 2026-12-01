@@ -21,8 +21,8 @@ describe('通道表', () => {
    *
    * 新增 `fs.readTextFile`（备份导入读 JSON）与 `var.readText`（服饰原文）→ 177 + 2 = 179。
    */
-  it('基线为 182 个 handler（182 − 5 死通道 + 2 读取通道 + 分类执行 + 服饰洞察/变体）', () => {
-    expect(CHANNEL_COUNT).toBe(182)
+  it('基线为 183 个 handler（原版 182 − 5 死通道 + 2 读取通道 + 分类执行 + 服饰洞察/变体 + 批量对比取消）', () => {
+    expect(CHANNEL_COUNT).toBe(183)
   })
 
   /**

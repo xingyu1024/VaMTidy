@@ -492,7 +492,7 @@ E2E 见 `tests/e2e/security-persistence.spec.ts`（6 条）。
 
 ---
 
-## D-21 VAR 差异批量更稳健，并新增进度推送
+## D-21 VAR 差异批量更稳健，新增进度推送与取消
 
 **原版行为**：`capsule.varDiffEntriesBatch` 先为全部组构建清单，任一侧
 读取失败整批抛错；胶囊会话失败时整批返回 `{ error }`；逐组 diff 失败才以
@@ -506,11 +506,13 @@ E2E 见 `tests/e2e/security-persistence.spec.ts`（6 条）。
   输出形状与原版一致：`totalA/totalB/fileSizeA/fileSizeB/added/removed/
   modified/unchanged/summary`，明细按 path localeCompare 排序。
 - 批量进度复用既有推送 `push.download.message`，载荷
-  `{ scope: 'varDiff', done, total }`；不新增通道，182/17 基线不变。
+  `{ scope: 'varDiff', done, total }`，推送基线仍 16。
 - 校验文案与原版一致：「批量对比列表为空」「单次批量对比组数过多」
   「仅支持对比 .var 文件」；单侧条目上限 50000 与原版相同。
-- 服务层支持 AbortSignal 取消（取消不产生部分结果）；IPC 层暂未接
-  取消通道，与原版一致（原版批量不可取消）。
+- 服务层支持 AbortSignal 取消（取消不产生部分结果）。2026-12-01 增加
+  `capsule.varDiffEntriesBatchCancel`：渲染层每次批量生成 `sessionId`，
+  取消后服务层抛 `aborted`，UI 显示「已取消」且不保留半批结果；
+  handler 基线因此 182 → 183。**原版批量不可取消**，这是本仓扩展。
 
 **理由**：批量对比中一个坏包不应拖垮整批；进度可见是长任务的基本要求
 （ui-ux-design.md O-4）。CRC32 碰撞概率约 2⁻³²，与原版同样接受，
@@ -877,7 +879,7 @@ getCachePage / updateCacheItem / getCache / setCache / unloadCache` 一整套。
   `updateCacheItem` 落用户标签；渲染层只调前三条，`updateCacheItem` 当前无调用方
   （P8 标签走 `clothing.saveUserTags`）。
 - `getCache` 恒 `null`，`setCache` / `unloadCache` 恒 `true`：保留通道以维持
-  契约形状（182 条基线），渲染层无调用方。
+  契约形状（当前 183 条基线），渲染层无调用方。
 - 持久化改为 `userData/clothing-index.json` 单文件（schema 3，临时文件 + rename），
   索引常驻主进程内存；不做 64 MB 分级缓存，也没有独立的内存卸载步骤。
 
@@ -913,7 +915,7 @@ getCachePage / updateCacheItem / getCache / setCache / unloadCache` 一整套。
 | D-18 | 已撤销：完整自动选择随 A5 落地（2026-12-01） | 是（保留规则） | 否 |
 | D-19 | 统计健康分仅衡量重复包占用 | 是（评分口径） | 否 |
 | D-20 | 开始页本地内容 + 翻译目录窄只读例外 | 是（内容/视觉；例外范围） | 是（不连接私有服务端、不复制美术） |
-| D-21 | 差异批量单组失败占位 + 进度推送 | 是（部分结果；进度可见） | 否 |
+| D-21 | 差异批量单组失败占位 + 进度推送 + 可按 sessionId 取消 | 是（部分结果；进度可见；可取消） | 否 |
 | D-22 | 差异入口为组行按钮 + 弹窗换选 | 是（入口与交互） | 否 |
 | D-23 | 外壳/设置页剩余差异（反馈入口、设置分区） | 是（入口与分区） | 部分（反馈/网络受白名单与合规约束） |
 | D-24 | 逐页布局对齐取舍（头部/四页卡片/清理标签/分页/Var 目录树/合集分组；富筛选待功能；方案管理已补） | 是（版面结构） | 否 |
