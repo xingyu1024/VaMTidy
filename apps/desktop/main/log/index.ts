@@ -23,6 +23,7 @@ export type LogScope =
   | 'ClothingPage'
   | 'StoreHandler'
   | 'LlmHandler'
+  | 'ClassifyHandler'
   | 'IpcRouter'
 
 export function createLogger(scope: LogScope) {

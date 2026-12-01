@@ -1,7 +1,7 @@
 # AddonPackages 自动分类 —— 可行性与设计
 
 > 状态：**设计与建议，不含代码改动**。实测日 2026-11-30。
-> **实施状态（2026-12-01）**：设计与 Q1–Q6 决策已完成，K-1…K-7 未开工。
+> **实施状态（2026-12-01）**：设计与 Q1–Q6 决策已完成，**K-1…K-7 全部落地**（见 §9）。
 > 取证：解包本机真实库 `F:/VAM` 的 4,140 个 VAR（路径总量 26 万条目 / 16.4 MB），
 > 用 `ilspycmd` 反编译 `VaM_Data/Managed/Assembly-CSharp.dll` 核对 VaM 的扫描与注册逻辑，
 > 并用用户自建的 `_Meta/index.csv`（3,764 行人工标注）对拍分类规则。
@@ -425,3 +425,34 @@ FileStream file = File.Open(Path, FileMode.Open, FileAccess.Read,
 | 作者目录以 `_` 开头 | 0（可用 `_VaMTidy/` 做自己的元数据目录） |
 | 含非 ASCII 作者目录 | 3 个（`凤老师` / `未知` / `爱发电ShaoB`） |
 | 中央目录读不出（损坏） | 3 个包 |
+
+---
+
+## 9. 落地记录（2026-12-01）
+
+K-1…K-7 按本设计实现，实际入口与验收如下：
+
+| 阶段 | 落地位置 | 实际行为 |
+| --- | --- | --- |
+| K-1 | `packages/vam-formats/src/library/classify.ts` | `collectSignals` / `classifySignals`；15 条单测 |
+| K-2 | 同文件 `planClassification` | 两套布局、阈值、`already-sorted` / `scene` 跳过、分类精确率 |
+| K-3 | `renderer/src/utils/classify-plan.ts` | 经 `api.var.content` 读库内条目，并发 8，模块级按 `filePath+mtime+size` 缓存信号 |
+| K-4 | `SweepPage.vue` 第 5 标签 | 只读分析、布局/阈值即时重算、分类勾选、逐包抽屉、导出 JSON |
+| K-5 | `main/services/classify/apply.ts` + `main/ipc/classify.ts` | 先 dry-run、再串行移动；绝不覆盖；失败逐条返回；每 20 条推 `push.fs.copyFilesProgress` |
+| K-6 | 同上 + `SweepPage.vue` | 成功后写 `_VaMTidy/categories.json`；撤销按 `to → from` 反向移动并刷新索引 |
+| K-7 | `SweepPage.vue` | 类型优先 / 作者优先单选，切换只重算纯函数 |
+
+**与设计的实现差异（不影响语义）**：
+
+- K-5 的移动在主进程 `classify.apply` 内串行执行（非渲染层 `fs.moveFiles` 分批）。
+  一次最多 20,000 条，逐条失败；这样台账与移动在同一次调用内完成，避免渲染层
+  自己拼 `_VaMTidy` 路径。
+- 台账记录**最近一次成功移动**的条目，供「撤销本次」使用；再次执行会覆盖上一批。
+- 撤销前逐条检查原路径是否被占用；已有文件时拒绝覆盖。部分撤销失败时保留台账，
+  再次撤销会跳过源已不存在的条目，直到全部完成或只剩冲突项。
+- `classify.apply` 只接受 `<库根>/AddonPackages` 内、文件名一致的 `.var`；
+  源/目标均过路径守卫，避免桥接层传入任意路径。
+
+**验证**：`classify.test.ts`（15）、`classify-apply.test.ts`（5）、
+`contracts.test.ts`（180 通道）、E2E `classify-organize.spec.ts`
+（真实 Electron：服装出方案 → 作者优先路径 → dry-run → 移动 → 台账 → 撤销）。

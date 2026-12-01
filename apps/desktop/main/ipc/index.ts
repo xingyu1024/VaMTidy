@@ -1,6 +1,7 @@
 import { registerAccessHandlers } from './access'
 import { registerAccountHandlers } from './account'
 import { registerAppHandlers } from './app'
+import { registerClassifyHandlers } from './classify'
 import { registerClothingHandlers } from './clothing'
 import { registerDialogHandlers } from './dialog'
 import { registerDownloadHandlers } from './download'
@@ -32,6 +33,7 @@ export function registerAllIpc(options: RegisterOptions = {}): void {
   registerAccessHandlers()
   registerAccountHandlers()
   registerAppHandlers()
+  registerClassifyHandlers()
   registerClothingHandlers()
   registerDialogHandlers()
   registerDownloadHandlers()

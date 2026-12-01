@@ -228,6 +228,9 @@ export const CHANNEL = {
   llmCallApi: 'llm.callApi',
   llmCallApiStream: 'llm.callApiStream',
 
+  // ── AddonPackages 自动分类（K-5 执行方案） ────────────────────────
+  classifyApply: 'classify.apply',
+
   // ── 游戏启动 ──────────────────────────────────────────────────────
   gameLaunch: 'game.launch'
 } as const

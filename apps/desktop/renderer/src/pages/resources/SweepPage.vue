@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
   NButton,
   NCheckbox,
   NInput,
+  NInputNumber,
   NRadioButton,
   NRadioGroup,
   NTabPane,
@@ -14,7 +15,20 @@ import {
   useDialog,
   useMessage
 } from 'naive-ui'
-import type { DuplicateGroup, LibraryVarFile, MorphItem, MorphSummary } from '@vamtidy/contracts'
+import type {
+  ClassifyLedger,
+  DuplicateGroup,
+  LibraryVarFile,
+  MorphItem,
+  MorphSummary,
+  TransferProgress
+} from '@vamtidy/contracts'
+import type {
+  ClassifyCategory,
+  ClassifyInput,
+  ClassifyLayout,
+  ClassifyPlan
+} from '@vamtidy/vam-formats'
 import {
   collectDuplicateDeletionPaths,
   setDuplicateKeeper
@@ -29,12 +43,19 @@ import BatchDiffPanel from '../../components/sweep/BatchDiffPanel.vue'
 import { useAppStore } from '../../stores/app'
 import { useLibraryStore } from '../../stores/library'
 import { api } from '../../api'
+import { syncLibraryOnce } from '../../db/library-sync'
 import {
   findStaleVersions,
   findUnusedPackages,
+  queryPackages,
   type StaleVersionEntry,
   type UnusedPackageEntry
 } from '../../db/repositories'
+import {
+  buildClassifyPlan,
+  collectClassifyInputs,
+  type ClassifyScanProgress
+} from '../../utils/classify-plan'
 import { formatBytes } from '../../utils/format'
 
 /**
@@ -61,7 +82,7 @@ const message = useMessage()
 
 const scanOldVersions = ref(true)
 const checkDependencies = ref(true)
-const activeTab = ref<'duplicate' | 'unused' | 'old' | 'morph'>('duplicate')
+const activeTab = ref<'duplicate' | 'unused' | 'old' | 'morph' | 'classify'>('duplicate')
 
 const scanned = ref(false)
 const deleting = ref(false)
@@ -172,10 +193,405 @@ async function runMorphScan(): Promise<void> {
   }
 }
 
+// ── K-3/K-4：按类型整理（只出方案，不移动；执行留给 K-5） ────────────
+//
+// 信号来自 `var.getContent` 的条目路径（主进程清单缓存），纯函数在
+// packages/vam-formats/library/classify.ts。切换布局/阈值只重算纯函数。
+const classifyLayout = ref<ClassifyLayout>('categoryFirst')
+const classifyThreshold = ref<number>(0.8)
+const classifyInputs = ref<ClassifyInput[]>([])
+const classifyPlan = ref<ClassifyPlan | null>(null)
+const classifyRunning = ref(false)
+const classifyApplying = ref(false)
+const classifyUndoing = ref(false)
+const classifyLedger = ref<ClassifyLedger | null>(null)
+const classifyApplyProgress = ref<TransferProgress | null>(null)
+let stopTransferProgress: (() => void) | null = null
+const classifyProgress = ref<ClassifyScanProgress>({ done: 0, total: 0, current: '' })
+const classifyChecked = ref<ClassifyCategory[]>([])
+const classifyDetail = ref<ClassifyCategory | null>(null)
+let classifyController: AbortController | null = null
+let classifyDefaultsApplied = false
+
+const CLASSIFY_DEFAULT_CHECKED: readonly ClassifyCategory[] = [
+  'clothing',
+  'plugins',
+  'assets',
+  'hair'
+]
+
+const classifyPercent = computed<number | null>(() =>
+  classifyProgress.value.total > 0
+    ? Math.round((classifyProgress.value.done / classifyProgress.value.total) * 100)
+    : null
+)
+
+const classifyApplyPercent = computed<number | null>(() => {
+  const progress = classifyApplyProgress.value
+  if (!progress || progress.total === 0) return null
+  return Math.round((progress.done / progress.total) * 100)
+})
+
+const classifySelectedMoves = computed(() =>
+  (classifyPlan.value?.moves ?? []).filter((move) => classifyChecked.value.includes(move.category))
+)
+const classifySelectedBytes = computed(() =>
+  classifySelectedMoves.value.reduce((sum, move) => sum + move.sizeBytes, 0)
+)
+const classifyDetailMoves = computed(() =>
+  classifyDetail.value
+    ? (classifyPlan.value?.moves ?? []).filter((move) => move.category === classifyDetail.value)
+    : []
+)
+
+const classifySkipSummary = computed(() => {
+  const counts = new Map<string, { count: number; sizeBytes: number }>()
+  for (const entry of classifyPlan.value?.skipped ?? []) {
+    const bucket = counts.get(entry.reason) ?? { count: 0, sizeBytes: 0 }
+    bucket.count++
+    bucket.sizeBytes += entry.sizeBytes
+    counts.set(entry.reason, bucket)
+  }
+  return [...counts.entries()].map(([reason, bucket]) => ({ reason, ...bucket }))
+})
+
+function replanClassify(): void {
+  const root = appStore.activeGameRoot
+  if (!root || classifyInputs.value.length === 0) {
+    classifyPlan.value = null
+    return
+  }
+  const threshold =
+    typeof classifyThreshold.value === 'number' ? classifyThreshold.value : 0.8
+  const plan = buildClassifyPlan(
+    classifyInputs.value,
+    `${root.replace(/[\\/]+$/, '')}/AddonPackages`,
+    classifyLayout.value,
+    threshold
+  )
+  classifyPlan.value = plan
+  if (!classifyDefaultsApplied) {
+    classifyChecked.value = plan.categories
+      .filter((entry) => CLASSIFY_DEFAULT_CHECKED.includes(entry.category))
+      .map((entry) => entry.category)
+    classifyDefaultsApplied = true
+  } else {
+    const present = new Set(plan.categories.map((entry) => entry.category))
+    classifyChecked.value = classifyChecked.value.filter((category) => present.has(category))
+  }
+  if (classifyDetail.value && !plan.categories.some((entry) => entry.category === classifyDetail.value)) {
+    classifyDetail.value = null
+  }
+}
+
+async function runClassifyAnalysis(): Promise<void> {
+  const root = appStore.activeGameRoot
+  if (!root) {
+    message.warning(t('pages.sweep.needRoot'))
+    return
+  }
+  classifyController?.abort()
+  const controller = new AbortController()
+  classifyController = controller
+  classifyRunning.value = true
+  classifyPlan.value = null
+  classifyDetail.value = null
+  classifyChecked.value = []
+  classifyDefaultsApplied = false
+
+  try {
+    const packages = (await queryPackages(root)).filter((pkg) =>
+      pkg.filePath.replace(/\\/g, '/').toLowerCase().includes('/addonpackages/')
+    )
+    if (packages.length === 0) {
+      message.warning(t('pages.sweep.classifyNoPackages'))
+      return
+    }
+    classifyProgress.value = { done: 0, total: packages.length, current: '' }
+    classifyInputs.value = await collectClassifyInputs(packages, {
+      signal: controller.signal,
+      onProgress: (next) => {
+        classifyProgress.value = next
+      }
+    })
+    replanClassify()
+  } catch (error) {
+    if (controller.signal.aborted) {
+      message.info(t('pages.sweep.classifyCanceled'))
+    } else {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
+  } finally {
+    if (classifyController === controller) {
+      classifyController = null
+      classifyRunning.value = false
+    }
+  }
+}
+
+function cancelClassify(): void {
+  classifyController?.abort()
+}
+
+function toggleClassifyCategory(category: ClassifyCategory, checked: boolean): void {
+  classifyChecked.value = checked
+    ? [...new Set([...classifyChecked.value, category])]
+    : classifyChecked.value.filter((entry) => entry !== category)
+}
+
+function classifyCategoryLabel(category: ClassifyCategory): string {
+  return t(`pages.sweep.classifyCategories.${category}`)
+}
+
+function classifySkipLabel(reason: string): string {
+  return t(`pages.sweep.classifySkipReasons.${reason}`)
+}
+
+async function performClassifyApply(
+  root: string,
+  moves: { filePath: string; to: string }[]
+): Promise<void> {
+  classifyApplying.value = true
+  classifyApplyProgress.value = null
+  try {
+    const result = await api.classify.apply({
+      root,
+      moves,
+      dryRun: false,
+      layout: classifyLayout.value
+    })
+    if (result.moved > 0) {
+      // 先清方案再同步：同步失败也不能让已移动的旧方案留在页面上被二次执行。
+      classifyPlan.value = null
+      classifyInputs.value = []
+      classifyChecked.value = []
+      classifyDetail.value = null
+      await loadClassifyLedger()
+      try {
+        // 路径变了，PackageDatabase 里的 filePath 必须立即重同步；
+        // 否则用户刷新页面后点「分析」仍会看到旧路径。
+        await syncLibraryOnce(root, { force: true })
+      } catch (error) {
+        message.warning(
+          t('pages.sweep.classifySyncWarning', {
+            message: error instanceof Error ? error.message : String(error)
+          })
+        )
+      }
+    }
+    if (result.ledgerWarning) {
+      message.warning(
+        t('pages.sweep.classifyLedgerWarning', { message: result.ledgerWarning })
+      )
+    } else if (result.failed.length > 0) {
+      message.warning(
+        t('pages.sweep.classifyResultPartial', {
+          moved: result.moved,
+          failed: result.failed.length
+        })
+      )
+    } else {
+      message.success(t('pages.sweep.classifyResultDone', { moved: result.moved }))
+    }
+  } catch (error) {
+    message.error(
+      t('pages.sweep.classifyApplyFailed', {
+        message: error instanceof Error ? error.message : String(error)
+      })
+    )
+  } finally {
+    classifyApplying.value = false
+    classifyApplyProgress.value = null
+  }
+}
+
+async function runClassifyApply(): Promise<void> {
+  const root = appStore.activeGameRoot
+  const moves = classifySelectedMoves.value.map((move) => ({
+    filePath: move.filePath,
+    to: move.to,
+    category: move.category,
+    confidence: move.confidence,
+    sizeBytes: move.sizeBytes,
+    reason: move.reason
+  }))
+  if (!root || moves.length === 0) return
+
+  classifyApplying.value = true
+  try {
+    const preview = await api.classify.apply({
+      root,
+      moves,
+      dryRun: true,
+      layout: classifyLayout.value
+    })
+    if (preview.moved === 0) {
+      message.warning(t('pages.sweep.classifyPreviewEmpty'))
+      return
+    }
+    dialog.warning({
+      title: t('pages.sweep.classifyConfirmTitle'),
+      content: t('pages.sweep.classifyConfirmBody', {
+        n: preview.moved,
+        failed: preview.failed.length
+      }),
+      positiveText: t('pages.sweep.classifyConfirm'),
+      negativeText: t('common.cancel'),
+      onPositiveClick: () => performClassifyApply(root, moves)
+    })
+  } catch (error) {
+    message.error(
+      t('pages.sweep.classifyApplyFailed', {
+        message: error instanceof Error ? error.message : String(error)
+      })
+    )
+  } finally {
+    classifyApplying.value = false
+  }
+}
+
+async function exportClassifyPlan(): Promise<void> {
+  const plan = classifyPlan.value
+  if (!plan) return
+  try {
+    const payload = {
+      generatedAt: new Date().toISOString(),
+      layout: plan.layout,
+      addonRoot: plan.addonRoot,
+      minConfidence: plan.minConfidence,
+      selectedCategories: classifyChecked.value,
+      moves: classifySelectedMoves.value,
+      skipped: plan.skipped
+    }
+    const saved = await api.path.saveTextFile(
+      'vamtidy-classify-plan.json',
+      JSON.stringify(payload, null, 2)
+    )
+    if (saved) message.success(t('pages.sweep.classifyExported'))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+watch([classifyLayout, classifyThreshold], () => {
+  if (classifyInputs.value.length > 0) replanClassify()
+})
+
+onMounted(() => {
+  stopTransferProgress = api.fs.onTransferProgress((progress) => {
+    if (progress.source === 'classify') classifyApplyProgress.value = progress
+  })
+})
+
+onBeforeUnmount(() => {
+  classifyController?.abort()
+  stopTransferProgress?.()
+  stopTransferProgress = null
+})
+
 /** 切到这两个标签时自动加载一次（数据现成，无需用户再点）。 */
+function classifyLedgerPath(root: string): string {
+  return `${root.replace(/[\\/]+$/, '')}/AddonPackages/_VaMTidy/categories.json`
+}
+
+async function loadClassifyLedger(): Promise<void> {
+  const root = appStore.activeGameRoot
+  if (!root) {
+    classifyLedger.value = null
+    return
+  }
+  const path = classifyLedgerPath(root)
+  try {
+    if (!(await api.fs.exists(path))) {
+      classifyLedger.value = null
+      return
+    }
+    const raw = await api.fs.readTextFile(path)
+    const parsed = JSON.parse(raw) as ClassifyLedger
+    classifyLedger.value =
+      parsed?.version === 1 && Array.isArray(parsed.moves) ? parsed : null
+  } catch {
+    // 台账损坏/被占用不影响分析；撤销按钮不出现即可。
+    classifyLedger.value = null
+  }
+}
+
+async function performUndoClassify(): Promise<void> {
+  const root = appStore.activeGameRoot
+  const ledger = classifyLedger.value
+  if (!root || !ledger || ledger.moves.length === 0) return
+  classifyUndoing.value = true
+  try {
+    const moves = ledger.moves.map((move) => ({ from: move.to, to: move.from }))
+    // 反向移动前逐条查目标：原路径若已有新文件，绝不能覆盖。
+    // 同时过滤源已不存在的条目（上次部分撤销/用户手动移走），使重试收敛。
+    const [sources, occupied] = await Promise.all([
+      api.fs.existsMany(moves.map((move) => move.from)),
+      api.fs.existsMany(moves.map((move) => move.to))
+    ])
+    const allowed = moves.filter((_move, index) => sources[index] && !occupied[index])
+    const missing = sources.filter((exists) => !exists).length
+    const blocked = moves.length - allowed.length - missing
+    if (allowed.length === 0) {
+      if (missing === moves.length) {
+        await api.fs.deleteFile(classifyLedgerPath(root))
+        classifyLedger.value = null
+        message.success(t('pages.sweep.classifyUndoDone', { n: 0 }))
+      } else {
+        message.warning(
+          t('pages.sweep.classifyUndoBlocked', { n: blocked + missing })
+        )
+      }
+      return
+    }
+
+    const result = await api.fs.moveFiles(allowed)
+    await syncLibraryOnce(root, { force: true })
+    classifyPlan.value = null
+    classifyInputs.value = []
+    classifyChecked.value = []
+    classifyDetail.value = null
+
+    if (blocked === 0 && missing === 0 && result.failed.length === 0) {
+      await api.fs.deleteFile(classifyLedgerPath(root))
+      classifyLedger.value = null
+      message.success(t('pages.sweep.classifyUndoDone', { n: result.done }))
+    } else {
+      await loadClassifyLedger()
+      message.warning(
+        t('pages.sweep.classifyUndoPartial', {
+          n: result.done,
+          failed: result.failed.length + blocked
+        })
+      )
+    }
+  } catch (error) {
+    message.error(
+      t('pages.sweep.classifyUndoFailed', {
+        message: error instanceof Error ? error.message : String(error)
+      })
+    )
+  } finally {
+    classifyUndoing.value = false
+  }
+}
+
+function confirmUndoClassify(): void {
+  const ledger = classifyLedger.value
+  if (!ledger || ledger.moves.length === 0) return
+  dialog.warning({
+    title: t('pages.sweep.classifyUndoTitle'),
+    content: t('pages.sweep.classifyUndoConfirm', { n: ledger.moves.length }),
+    positiveText: t('pages.sweep.classifyUndoAction'),
+    negativeText: t('common.cancel'),
+    onPositiveClick: () => performUndoClassify()
+  })
+}
+
 watch(activeTab, (tab) => {
   if (tab === 'old' && stale.value.length === 0 && !staleLoading.value) void loadStale()
   if (tab === 'unused' && unused.value.length === 0 && !unusedLoading.value) void loadUnused()
+  if (tab === 'classify') void loadClassifyLedger()
 })
 
 const groups = computed<DuplicateGroup[]>(() =>
@@ -501,6 +917,9 @@ watch(
       </NTabPane>
       <NTabPane name="morph">
         <template #tab>{{ t('pages.sweep.tabMorph') }}</template>
+      </NTabPane>
+      <NTabPane name="classify">
+        <template #tab>{{ t('pages.sweep.tabClassify') }}</template>
       </NTabPane>
     </NTabs>
 
@@ -898,6 +1317,194 @@ watch(
       />
     </SplitPageLayout>
 
+    <!-- 按类型整理（K-3/K-4）：只读分析 + 方案预览；执行移动由 K-5 接入 -->
+    <SplitPageLayout v-else-if="activeTab === 'classify'" :aside-width="320" class="sweep__layout">
+      <template #aside>
+        <Panel class="sweep__panel">
+          <h3 class="sweep__panel-title">{{ t('pages.sweep.classifyOptions') }}</h3>
+
+          <div class="sweep__option">
+            <span class="sweep__option-label">{{ t('pages.sweep.classifyLayout') }}</span>
+            <NRadioGroup v-model:value="classifyLayout" size="small">
+              <NRadioButton value="categoryFirst">
+                {{ t('pages.sweep.classifyCategoryFirst') }}
+              </NRadioButton>
+              <NRadioButton value="authorFirst">
+                {{ t('pages.sweep.classifyAuthorFirst') }}
+              </NRadioButton>
+            </NRadioGroup>
+          </div>
+
+          <div class="sweep__option">
+            <span class="sweep__option-label">{{ t('pages.sweep.classifyThreshold') }}</span>
+            <NInputNumber
+              v-model:value="classifyThreshold"
+              :min="0"
+              :max="1"
+              :step="0.05"
+              size="small"
+              class="sweep__threshold"
+            />
+            <span class="sweep__hint">{{ t('pages.sweep.classifyThresholdHint') }}</span>
+          </div>
+
+          <NButton
+            type="primary"
+            block
+            :loading="classifyRunning"
+            :disabled="!hasRoot"
+            @click="runClassifyAnalysis"
+          >
+            {{ t('pages.sweep.classifyAnalyze') }}
+          </NButton>
+
+          <TaskProgress
+            v-if="classifyRunning"
+            :percent="classifyPercent"
+            :done="classifyProgress.done"
+            :total="classifyProgress.total"
+            :current="classifyProgress.current"
+            :label="t('pages.sweep.classifyAnalyzing')"
+            :stop-text="t('pages.sweep.stopScan')"
+            @stop="cancelClassify"
+          />
+
+          <p class="sweep__hint">{{ t('pages.sweep.classifyNoMoveHint') }}</p>
+        </Panel>
+      </template>
+
+      <template #toolbar>
+        <span v-if="classifyPlan" class="sweep__count vt-num">
+          {{
+            t('pages.sweep.classifySummary', {
+              n: classifySelectedMoves.length,
+              size: formatBytes(classifySelectedBytes)
+            })
+          }}
+        </span>
+        <NButton
+          size="small"
+          :disabled="!classifyPlan || classifySelectedMoves.length === 0"
+          @click="exportClassifyPlan"
+        >
+          {{ t('pages.sweep.classifyExport') }}
+        </NButton>
+        <NButton
+          size="small"
+          type="warning"
+          :loading="classifyApplying"
+          :disabled="!classifyPlan || classifySelectedMoves.length === 0"
+          @click="runClassifyApply"
+        >
+          {{ t('pages.sweep.classifyExecute') }}
+        </NButton>
+        <NButton
+          v-if="classifyLedger && classifyLedger.moves.length > 0"
+          size="small"
+          :loading="classifyUndoing"
+          @click="confirmUndoClassify"
+        >
+          {{ t('pages.sweep.classifyUndo', { n: classifyLedger.moves.length }) }}
+        </NButton>
+      </template>
+
+      <TaskProgress
+        v-if="classifyApplying && classifyApplyProgress"
+        :percent="classifyApplyPercent"
+        :done="classifyApplyProgress.done"
+        :total="classifyApplyProgress.total"
+        :current="classifyApplyProgress.current"
+        :label="t('pages.sweep.classifyMoving')"
+        :stoppable="false"
+      />
+
+      <div v-if="classifyPlan && classifyPlan.moves.length > 0" class="sweep__classify">
+        <div class="sweep__classify-list">
+          <div
+            v-for="category in classifyPlan.categories"
+            :key="category.category"
+            class="sweep__classify-row"
+          >
+            <NCheckbox
+              :checked="classifyChecked.includes(category.category)"
+              @update:checked="toggleClassifyCategory(category.category, $event)"
+            />
+            <span class="sweep__classify-name">{{ classifyCategoryLabel(category.category) }}</span>
+            <span class="sweep__classify-count vt-num">{{ category.count }}</span>
+            <span class="sweep__classify-size vt-num">{{ formatBytes(category.sizeBytes) }}</span>
+            <span class="sweep__classify-precision">
+              {{ t('pages.sweep.classifyPrecision', { n: Math.round(category.precision * 100) }) }}
+            </span>
+            <NButton
+              text
+              size="tiny"
+              @click="classifyDetail = classifyDetail === category.category ? null : category.category"
+            >
+              {{ t('pages.sweep.classifyView') }}
+            </NButton>
+          </div>
+        </div>
+
+        <div class="sweep__classify-skip">
+          <span>
+            {{
+              t('pages.sweep.classifySkipTitle', {
+                n: classifyPlan.skipped.length,
+                size: formatBytes(classifyPlan.totalKeepBytes)
+              })
+            }}
+          </span>
+          <span v-for="entry in classifySkipSummary" :key="entry.reason">
+            {{ classifySkipLabel(entry.reason) }} {{ entry.count }}
+          </span>
+        </div>
+
+        <div v-if="classifyDetail" class="sweep__classify-detail">
+          <table class="sweep__classify-table">
+            <thead>
+              <tr>
+                <th>{{ t('pages.sweep.classifyColFile') }}</th>
+                <th>{{ t('pages.sweep.classifyColFrom') }}</th>
+                <th>{{ t('pages.sweep.classifyColTo') }}</th>
+                <th>{{ t('pages.sweep.classifyColReason') }}</th>
+                <th>{{ t('pages.sweep.classifyColConfidence') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="move in classifyDetailMoves" :key="move.filePath">
+                <td :title="move.filePath">{{ move.filePath.split(/[\\/]/).pop() }}</td>
+                <td :title="move.from">{{ move.from }}</td>
+                <td :title="move.to">{{ move.to }}</td>
+                <td>{{ t(`pages.sweep.classifyMoveReason.${move.reason}`) }}</td>
+                <td class="vt-num">{{ Math.round(move.confidence * 100) }}%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <EmptyState
+        v-else-if="!hasRoot"
+        :description="t('pages.sweep.needRoot')"
+        :hint="t('pages.sweep.needRootHint')"
+      />
+      <EmptyState
+        v-else-if="classifyRunning"
+        :description="t('pages.sweep.classifyAnalyzing')"
+        :hint="t('pages.sweep.classifyAnalyzingHint')"
+      />
+      <EmptyState
+        v-else-if="classifyPlan"
+        :description="t('pages.sweep.classifyEmpty')"
+        :hint="t('pages.sweep.classifyEmptyHint')"
+      />
+      <EmptyState
+        v-else
+        :description="t('pages.sweep.classifyIdle')"
+        :hint="t('pages.sweep.classifyIdleHint')"
+      />
+    </SplitPageLayout>
+
     <EmptyState v-else :description="t('pages.sweep.tabNotReady')" />
 
     <!-- 批量差异筛选（alignment-plan B6）：一次对比所选组并按状态筛 -->
@@ -1225,4 +1832,89 @@ watch(
 .sweep__occ--keeper .sweep__occ-hint {
   color: var(--vt-primary);
 }
+.sweep__threshold {
+  width: 96px;
+}
+
+.sweep__classify {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-4);
+  min-width: 0;
+}
+
+.sweep__classify-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-2);
+}
+
+.sweep__classify-row {
+  display: grid;
+  grid-template-columns: 24px minmax(120px, 1fr) 72px 100px 120px 56px;
+  gap: var(--vt-space-3);
+  align-items: center;
+  padding: var(--vt-space-2) var(--vt-space-3);
+  border: 1px solid var(--vt-divider);
+  border-radius: var(--vt-radius-sm);
+}
+
+.sweep__classify-name {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sweep__classify-count,
+.sweep__classify-size,
+.sweep__classify-precision {
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+  text-align: right;
+}
+
+.sweep__classify-skip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-3);
+  padding: var(--vt-space-2) var(--vt-space-3);
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+  background: var(--vt-bg-card);
+  border-radius: var(--vt-radius-sm);
+}
+
+.sweep__classify-detail {
+  max-height: 380px;
+  overflow: auto;
+  border: 1px solid var(--vt-divider);
+  border-radius: var(--vt-radius-sm);
+}
+
+.sweep__classify-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--vt-font-size-sm);
+}
+
+.sweep__classify-table th,
+.sweep__classify-table td {
+  max-width: 260px;
+  padding: 6px 10px;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--vt-divider);
+}
+
+.sweep__classify-table th {
+  position: sticky;
+  top: 0;
+  font-weight: 500;
+  color: var(--vt-text-tertiary);
+  background: var(--vt-bg-panel);
+}
+
 </style>

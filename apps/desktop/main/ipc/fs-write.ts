@@ -1,4 +1,4 @@
-import { CHANNEL } from '@vamtidy/contracts'
+import { CHANNEL, type TransferBatchResult } from '@vamtidy/contracts'
 import { handle } from './router'
 import { getGameRoots } from '../store'
 import { assertInsideAny } from '../util/path-guard'
@@ -26,15 +26,7 @@ interface TransferItem {
   to: string
 }
 
-interface BatchResult {
-  /** 成功条数（取消时是已完成的部分） */
-  done: number
-  /** 因取消而没做的条数 */
-  skipped: number
-  /** 是否发生了取消 */
-  aborted: boolean
-  failed: { path: string; reason: string }[]
-}
+type BatchResult = TransferBatchResult
 
 /** 当前在跑的复制/移动批次；同一时刻只允许一条（与原版串行队列一致）。 */
 const active = {

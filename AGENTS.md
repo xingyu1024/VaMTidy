@@ -71,7 +71,7 @@ apps/desktop/renderer/src/    Vue 3 + Naive UI
   theme/                      tokens.css（深色默认 + 浅色覆盖）· naive.ts
 
 packages/contracts/           IPC 契约唯一事实源
-  src/channels.ts             179 个 handler + 16 个推送事件
+  src/channels.ts             180 个 handler + 16 个推送事件
   src/errors.ts               三段式错误码（14 个）
   src/store-keys.ts           18 个自主命名配置键
   src/routes.ts               3 分区 / 17 叶子菜单表
@@ -87,7 +87,7 @@ docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布
 docs/parity/alignment-plan.md      与 1.2.2 未对齐项的清单与执行计划（含工作量/依赖）
 docs/parity/performance-plan.md    架构与性能优化清单（含实测数据与验收方式）
 docs/parity/clothing-and-usage-design.md  服饰资源设计 + VaM 使用痛点与功能建议（含真实库实测数据）
-docs/parity/addonpackages-auto-classify.md  AddonPackages 按类型自动分类的可行性与设计（含 VaM 侧取证）
+docs/parity/addonpackages-auto-classify.md  AddonPackages 按类型自动分类的设计、实现与 VaM 侧取证
 build/                        图标资源：icon.png（256）+ icon.ico（16–256）
                               由 `node scripts/generate-icon.mjs` 生成，改坐标即可重出
 scripts/generate-icon.mjs     自绘图标生成器（零依赖：手写 PNG/ICO 编码 + 4× 超采样）
@@ -174,9 +174,9 @@ pnpm dist:portable   # 便携版
 
 骨架已完成并可运行，界面已按 1.2.2 实测 CSS 全量重做（U10）：
 
-- **契约**：179 通道 / 16 推送 / 14 错误码 / 18 配置键 / 17 路由，全部有测试守护。
-- **主进程**：17 个 ipc 模块（另有 `index.ts` 注册入口与 `router.ts` 封装），
-  179 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
+- **契约**：180 通道 / 16 推送 / 14 错误码 / 18 配置键 / 17 路由，全部有测试守护。
+- **主进程**：18 个 ipc 模块（另有 `index.ts` 注册入口与 `router.ts` 封装），
+  180 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
 - **preload**：白名单桥，**只暴露 `api` 一个命名空间**（D-16；不再透传
   `electron`/`ipcRenderer`/`process.env`）。7 条契约测试守住「无裸字符串通道、
   无 electronAPI 透传」。
@@ -190,7 +190,7 @@ pnpm dist:portable   # 便携版
   单卡（当前色徽章+还原默认+取色器+灰色状态栏开关+10 色预设），顶栏加明暗快捷
   切换，新增 `ui.statusBarGray` 键（D-23 记录外壳/设置页剩余差异）。
   U14 逐页布局对齐：全页移除副标题；关于/库目录/游戏本体/设置四页按原版卡片与
-  按钮结构重写（设置依赖模式改三态 radio）；清理页补四标签导航；Var 文件/预设
+  按钮结构重写（设置依赖模式改三态 radio）；清理页补标签导航（后为五标签）；Var 文件/预设
   补 20/页分页（目录树与合集分组由 U15 补齐，方案管理由 U16 重写；D-24）。
   U15 功能深度补齐：Var 文件页补左侧资源库目录树（按 AddonPackages 相对目录聚合、
   点击过滤、与搜索/分页叠加）；合集标注重写为分组管理器（内置收藏夹/未分组 +
@@ -208,7 +208,7 @@ pnpm dist:portable   # 便携版
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **369 条单测/契约测试绿、53 条 E2E 绿**、三段构建成功。
+  **389 条单测/契约测试绿、54 条 E2E 绿**、三段构建成功。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、
@@ -230,7 +230,7 @@ pnpm dist:portable   # 便携版
 `VaM.exe -onDemand="…"` 文本、环境检查走 `system.checkAdmin` 真实探测）、
 **收藏和隐藏引用管理**（`.fav/.hide/.prefs` 列举、类型筛选、分页、
 删除只动引用文件不动 VAR 本体）、
-**清理页四标签**（重复 / 不被需要的包 / 旧版本 / 整理变形）、
+**清理页五标签**（重复 / 不被需要的包 / 旧版本 / 整理变形 / 按类型整理）、
 **自动选择**（保存目录 → 剔除待删目录 → 体积偏好 → 路径序兜底，纯函数 + 可解释）、
 **变形分析**（只读中央目录：只认 `Custom/Atom/Person/Morphs/`，性别含 genitalia，
 `preloadMorphs` 因实测 0 命中而恒为 null）、
@@ -241,10 +241,12 @@ pnpm dist:portable   # 便携版
 同名同大小跳过/500ms 聚合推送、外部浏览器分批打开；下载后由渲染层强制同步索引；
 第三方 CDN 受白名单限制，D-30）、
 **缩略图选图与压缩**（B3：`pick-and-compress`，优先封面而非贴图；>512 KB 经
-`@jsquash/*` WASM 解码后缩到 256px 长边 + WebP q72，失败/超大回退原图；D-31）。
+`@jsquash/*` WASM 解码后缩到 256px 长边 + WebP q72，失败/超大回退原图；D-31）、
+**AddonPackages 自动分类**（K-1…K-7：两套布局纯函数、清理页第 5 标签只读分析、
+预演→执行、`classify.apply` 主进程串行移动并推 20 条聚合进度、台账
+`AddonPackages/_VaMTidy/categories.json` + 一键撤销；D-32）。
 
 **待实现**：
-- AddonPackages 自动分类 K-1…K-7（设计已定，需新增 `classify.apply`，179 → 180）
 - 服饰深水区 C-3…C-7（重复 uid / 使用率 / 体积归因 / 材质替换 / 预设→服饰图）
 - 服饰标签写回包内 + 回滚（P8，Q3 默认先不做）
 

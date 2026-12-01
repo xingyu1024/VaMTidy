@@ -42,7 +42,7 @@
 
 > **2026-12-01 更新**：A1–A8、B1–B6、C1–C6 全部完成；
 > 后续工作见 `capability-design.md` P8 与 `clothing-and-usage-design.md` C-3…C-7，
-> 以及 `addonpackages-auto-classify.md` K-1…K-7。
+> `addonpackages-auto-classify.md` K-1…K-7 已落地。
 
 ---
 
@@ -420,7 +420,7 @@ store 增加 `syncCanceled`，取消后跳过依赖阶段并刷新计数——
 「导出缺失清单」按钮接 `path.saveTextFile`。
 
 **取舍**：一次只选**一个**文件。契约里没有 `pathSelectFiles`（多选文件），
-新增会动当前 179 通道基线与守卫；单选已够「我手上这个预设缺什么」这个主场景。
+新增会动当前 180 通道基线与守卫；单选已够「我手上这个预设缺什么」这个主场景。
 
 ---
 
@@ -516,7 +516,8 @@ store 增加 `syncCanceled`，取消后跳过依赖阶段并刷新计数——
 
 **已处理（2026-11-30）**：**删除**。这 5 条从来没有消费方、也没有实现意图，
 保留只会让契约数字虚高。`CHANNEL_COUNT` 182 → 178；随后新增
-`fs.readTextFile` 与 `var.readText` 两条实通道，现为 **179**。
+`fs.readTextFile` 与 `var.readText` 两条实通道，后为 **179**；K-5 新增
+`classify.apply`，现为 **180**。
 `PUSH_COUNT` 17 → 16（同期删掉从不发出的 `push.session.expired`）。见 D-27。
 
 ---
@@ -669,7 +670,7 @@ graph LR
 **第二批**：C6 接线 → A1（下载）、A4 的 `old`/`unused` 两标签、A7、B5。
 
 **仍需决策 / 待开工**：A/B/C 三批已全部收口；后续为服饰深水区
-C-3…C-7 与 AddonPackages 自动分类 K-1…K-7（见对应设计文档）。
+C-3…C-7（见对应设计文档）；AddonPackages 自动分类 K-1…K-7 已完成。
 
 ---
 

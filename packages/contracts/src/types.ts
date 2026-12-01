@@ -105,6 +105,80 @@ export interface DuplicateGroup {
   keeperPath: string
 }
 
+/** 自动分类执行方案（K-5）：渲染层只传已校验的库内绝对路径。 */
+export interface ClassifyApplyMove {
+  filePath: string
+  to: string
+  category?: string
+  confidence?: number
+  sizeBytes?: number
+  reason?: string
+}
+
+export interface ClassifyApplyRequest {
+  root: string
+  moves: ClassifyApplyMove[]
+  /** 只预演，不碰文件系统；返回同样的结果形状。 */
+  dryRun?: boolean
+  /** 台账记录的布局；缺省按 categoryFirst。 */
+  layout?: ClassifyLayoutName
+}
+
+export type ClassifyLayoutName = 'categoryFirst' | 'authorFirst'
+
+/** `_VaMTidy/categories.json` 的一行；撤销按 `to → from` 反向移动。 */
+export interface ClassifyLedgerMove {
+  from: string
+  to: string
+  category?: string
+  confidence?: number
+  sizeBytes?: number
+  reason?: string
+}
+
+export interface ClassifyLedger {
+  version: 1
+  layout: ClassifyLayoutName
+  appliedAt: number
+  moves: ClassifyLedgerMove[]
+}
+
+/** `push.fs.copyFilesProgress`：搬运/分类执行进度。 */
+export interface TransferProgress {
+  source: 'classify' | 'fs'
+  action: 'move' | 'copy'
+  done: number
+  total: number
+  current: string
+}
+
+/** 通用文件搬运批次结果（`fs.moveFiles` / `fs.copyFiles`）。 */
+export interface TransferBatchResult {
+  done: number
+  skipped: number
+  aborted: boolean
+  failed: { path: string; reason: string }[]
+}
+
+export type ClassifyApplyFailureReason = 'missing' | 'conflict' | 'error'
+
+export interface ClassifyApplyFailure {
+  filePath: string
+  reason: ClassifyApplyFailureReason
+  message?: string
+}
+
+export interface ClassifyApplyResult {
+  dryRun: boolean
+  total: number
+  /** dryRun 时为「可移动数」；真实执行时为成功移动数。 */
+  moved: number
+  skipped: number
+  failed: ClassifyApplyFailure[]
+  /** 真实执行时台账写入失败（文件已移动，不能回滚，只能提示）。 */
+  ledgerWarning?: string
+}
+
 export interface LibraryScanOptions {
   includeOldVersions: boolean
   checkDependencies: boolean

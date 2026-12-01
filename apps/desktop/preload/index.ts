@@ -6,6 +6,10 @@ import {
   type BrowserCountdownTick,
   type BrowserDownloadRequest,
   type ChannelName,
+  type ClassifyApplyRequest,
+  type ClassifyApplyResult,
+  type TransferBatchResult,
+  type TransferProgress,
   type DependencySession,
   type DepParseResult,
   type DirDetailEntry,
@@ -81,11 +85,16 @@ const api = {
   game: {
     launch: (request: GameLaunchRequest) => invoke(CHANNEL.gameLaunch, request)
   },
+  classify: {
+    apply: (request: ClassifyApplyRequest) =>
+      invoke<ClassifyApplyResult>(CHANNEL.classifyApply, request)
+  },
   fs: {
     readDir: (dir: string) => invoke<DirDetailEntry[]>(CHANNEL.fsReadDirDetail, dir),
     getAllFiles: (dir: string, extensions: string[]) =>
       invoke<string[]>(CHANNEL.fsGetAllFiles, dir, extensions),
     exists: (path: string) => invoke(CHANNEL.fsCheckPathExist, path),
+    existsMany: (paths: string[]) => invoke<boolean[]>(CHANNEL.fsCheckFilesExist, paths),
     /** 读 UTF-8 文本（备份导入等）；主进程限 8 MB。 */
     readTextFile: (path: string) => invoke<string>(CHANNEL.fsReadTextFile, path),
     filesize: (path: string) => invoke(CHANNEL.fsGetFilesize, path),
@@ -97,9 +106,13 @@ const api = {
     copyFiles: (items: { from: string; to: string }[]) => invoke(CHANNEL.fsCopyFiles, items),
     /** 中断正在跑的复制批次；无活跃批次时返回 `{ aborted: false }`。 */
     copyFilesAbort: () => invoke(CHANNEL.fsCopyFilesAbort),
-    moveFiles: (items: { from: string; to: string }[]) => invoke(CHANNEL.fsMoveFiles, items),
+    moveFiles: (items: { from: string; to: string }[]) =>
+      invoke<TransferBatchResult>(CHANNEL.fsMoveFiles, items),
     /** 中断正在跑的移动批次；无活跃批次时返回 `{ aborted: false }`。 */
     moveFilesAbort: () => invoke(CHANNEL.fsMoveFilesAbort),
+    /** 搬运/分类执行进度；返回取消订阅函数。 */
+    onTransferProgress: (cb: (progress: TransferProgress) => void) =>
+      subscribe<TransferProgress>(PUSH.copyFilesProgress, cb),
     deleteFilesDetailed: (paths: string[]) => invoke(CHANNEL.fsDeleteFilesDetailed, paths),
     createSymlink: (link: string, target: string) => invoke(CHANNEL.fsCreateSymlink, link, target),
     createFolderSymlink: (link: string, target: string) =>
