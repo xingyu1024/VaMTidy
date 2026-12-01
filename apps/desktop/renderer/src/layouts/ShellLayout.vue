@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { NButton, NIcon, NLayout, NMenu, NTooltip, type MenuOption } from 'naive-ui'
@@ -7,6 +7,10 @@ import { MENU, ROUTE_TO_SECTION, type RouteSection, type ThemeMode } from '@vamt
 import { useAppStore } from '../stores/app'
 import { useGameLaunch } from '../composables/useGameLaunch'
 import { renderMenuIcon } from '../components/common/menu-icons'
+/** 详情弹窗含 NDataTable/NSteps，按需加载，避免每个页面首屏都吃这份体积。 */
+const ScanDetailModal = defineAsyncComponent(
+  () => import('../components/common/ScanDetailModal.vue')
+)
 
 /**
  * 外壳布局 —— 按 vambox 1.2.2 实测结构重排（2026-11-24 二次重做）。
@@ -240,6 +244,14 @@ function cycleTheme(): void {
           <span class="app-bottom__divider" aria-hidden="true"></span>
           <span class="app-bottom__text" :data-task-id="task.id">{{ task.title }}</span>
           <span class="app-bottom__text" :title="task.message">{{ task.message }}</span>
+          <button
+            v-if="task.id === appStore.packageSyncTaskId"
+            type="button"
+            class="app-bottom__link"
+            @click="appStore.setShowScanDetailModal(true)"
+          >
+            {{ t('shell.viewDetails') }}
+          </button>
           <!-- 取消按钮（alignment-plan B1）：只给可中断的扫描任务；
                依赖阶段是纯补数，中断它没有用户价值。 -->
           <button
@@ -253,6 +265,8 @@ function cycleTheme(): void {
         </template>
       </div>
     </footer>
+
+    <ScanDetailModal v-if="appStore.showScanDetailModal" />
   </div>
 </template>
 
@@ -461,6 +475,35 @@ function cycleTheme(): void {
 
 .app-bottom__count {
   font-weight: 700;
+}
+
+/* 原版任务后的「点击查看详情」：下划线文字按钮，不抢状态条空间 */
+.app-bottom__link {
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-status-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  opacity: 0.9;
+}
+
+.app-bottom__link:hover {
+  opacity: 1;
+}
+
+.app-bottom--gray .app-bottom__link {
+  color: var(--vt-status-text-gray);
+}
+
+.app-bottom__link:focus-visible {
+  outline: 2px solid var(--vt-status-text);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 </style>
 

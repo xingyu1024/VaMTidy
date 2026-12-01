@@ -67,6 +67,13 @@ describe('appStore.backgroundTasks', () => {
     })
   })
 
+  it('详情弹窗开关可读写', () => {
+    const store = useAppStore()
+    expect(store.showScanDetailModal).toBe(false)
+    store.setShowScanDetailModal(true)
+    expect(store.showScanDetailModal).toBe(true)
+  })
+
   it('remove 按 id 删除，clear 清空', () => {
     const store = useAppStore()
     store.addOrUpdateBackgroundTask({ id: 'a', title: 'A', message: '1', status: 'running' })

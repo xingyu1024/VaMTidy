@@ -73,6 +73,7 @@ describe('library sync background task lifecycle', () => {
       progress: { current: 1, total: 2 }
     })
     expect(store.backgroundTasks).toEqual([])
+    expect(store.lastLibrarySyncSummary).toEqual(summary)
   })
 
   it('旧批次收尾不会删掉新批次的状态条任务', async () => {
@@ -109,6 +110,7 @@ describe('library sync background task lifecycle', () => {
       status: 'error',
       message: '索引同步失败'
     })
+    expect(store.lastLibrarySyncSummary).toBeNull()
   })
 
   it('startLibrarySync 在扫描后复用任务位展示依赖进度，结束时移除', async () => {

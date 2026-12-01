@@ -93,6 +93,12 @@ export const useAppStore = defineStore('app', () => {
    */
   const backgroundTasks = ref<BackgroundTask[]>([])
 
+  /** 状态条「点击查看详情」弹窗开关（1.2.2 的 `showScanDetailModal`）。 */
+  const showScanDetailModal = ref(false)
+
+  /** 最近一轮扫描摘要：详情弹窗在扫描完成后仍要显示失败/跳过数。 */
+  const lastLibrarySyncSummary = ref<LibrarySyncSummary | null>(null)
+
   /** 状态条当前是否可取消扫描（页面触发的同步也算）。 */
   const canCancelSync = computed(() => {
     const root = activeGameRoot.value
@@ -157,6 +163,10 @@ export const useAppStore = defineStore('app', () => {
 
   function clearBackgroundTasks(): void {
     backgroundTasks.value = []
+  }
+
+  function setShowScanDetailModal(show: boolean): void {
+    showScanDetailModal.value = show
   }
 
   /** 结束任务：成功即移除（原版 finishBackgroundTask 语义），失败保留。 */
@@ -238,6 +248,7 @@ export const useAppStore = defineStore('app', () => {
     const epoch = ++syncTaskEpoch
     const isCurrent = (): boolean => epoch === syncTaskEpoch
     syncCanceled.value = false
+    lastLibrarySyncSummary.value = null
     addOrUpdateBackgroundTask({
       id: PACKAGE_SYNC_TASK_ID,
       title: i18n.global.t('shell.packageSyncTitle'),
@@ -268,6 +279,7 @@ export const useAppStore = defineStore('app', () => {
       if (syncCanceled.value) {
         removeBackgroundTask(PACKAGE_SYNC_TASK_ID)
       } else {
+        lastLibrarySyncSummary.value = summary
         finishBackgroundTask(
           PACKAGE_SYNC_TASK_ID,
           'success',
@@ -464,6 +476,8 @@ export const useAppStore = defineStore('app', () => {
     databasePackageCount,
     backgroundTasks,
     packageSyncTaskId: PACKAGE_SYNC_TASK_ID,
+    showScanDetailModal,
+    lastLibrarySyncSummary,
     canCancelSync,
     syncState,
     isSyncing,
@@ -473,6 +487,7 @@ export const useAppStore = defineStore('app', () => {
     updateBackgroundTask,
     removeBackgroundTask,
     clearBackgroundTasks,
+    setShowScanDetailModal,
     ready,
     effectiveTheme,
     isDark,

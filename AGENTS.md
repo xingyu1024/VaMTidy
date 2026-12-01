@@ -208,10 +208,11 @@ pnpm dist:portable   # 便携版
   方案/合集备份、差异批量面板全部接入；趋势快照放独立 `StatisticsDatabase`（D-29）。
   底部状态条后台任务段（`backgroundTasks`）按 1.2.2 语义实现：任务标题 + 动态消息、
   成功移除、失败保留、扫描可取消；所有 UI 触发的同步统一走 `runLibrarySync`。
+  「点击查看详情」弹窗按原版结构补步骤条、进度、资源库表格与重新扫描。
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **421 条单测/契约测试绿、58 条 E2E 绿**、三段构建成功。
+  **422 条单测/契约测试绿、59 条 E2E 绿**、三段构建成功。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、

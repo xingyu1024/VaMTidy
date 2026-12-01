@@ -115,6 +115,27 @@ test('底部状态条显示 Database 计数，启动同步后即为库内包数'
   }
 })
 
+test('状态条「点击查看详情」打开后台扫描详情弹窗', async () => {
+  const { page, root, cleanup } = await launch(260)
+  try {
+    const link = page.locator('.app-bottom__link')
+    await expect(link).toBeVisible({ timeout: 20_000 })
+    await link.click()
+
+    const modal = page.locator('.scan-detail-modal')
+    await expect(modal).toBeVisible()
+    await expect(modal).toContainText('后台扫描详情监控')
+    await expect(modal).toContainText('遍历库目录')
+    await expect(modal).toContainText('解析与索引')
+    await expect(modal).toContainText(root)
+    // 扫描结束后弹窗原地切到「完成」步骤，进度与摘要不能归零。
+    await expect(modal).toContainText('空闲 / 完成', { timeout: 60_000 })
+    await expect(modal).toContainText('260 / 260')
+  } finally {
+    await cleanup()
+  }
+})
+
 test('索引分批提交：扫描中计数逐步增长而不是一直 0', async () => {
   // 60 个包刚好跨过一个批次（BATCH_SIZE=200 时不足一批，用 260 保证看到中途值）
   const { page, cleanup } = await launch(260)
