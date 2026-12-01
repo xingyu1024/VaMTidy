@@ -274,6 +274,8 @@ function themeColors(primary: string): GlobalThemeOverrides['common'] {
 
 > 合集页：卡片点击打开成员详情（查看/逐个移除）；成员加入在 Var 文件页
 > 勾选后点「加入合集」，选择器支持内联新建合集/分组。
+> Var 页工具栏已补筛选合集、高级筛选（收藏/隐藏/异常/类型）、从预设选择、
+> 带依赖导出；导出由主进程选目录，源仍受库根守卫。
 | **T2 分栏型** | 左栏卡片 + 右区（工具栏卡/主体卡） | preset（200 类型）、sweep（320 选项） |
 | **T3 看板型** | 指标卡网格 + 图表卡 | statistics |
 | **T4 表单型** | 通栏卡片（不再限宽 720px） | setting、theme、about、updates |

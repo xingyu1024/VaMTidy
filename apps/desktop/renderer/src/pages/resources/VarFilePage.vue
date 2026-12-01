@@ -8,7 +8,9 @@ import {
   NDataTable,
   NIcon,
   NInput,
+  NModal,
   NPagination,
+  NSelect,
   NTag,
   useMessage,
   type DataTableColumns
@@ -26,11 +28,22 @@ import { mapConcurrent } from '../../utils/concurrency'
 import { joinRoot } from '../../utils/path'
 import type { VarPackageInfo } from '@vamtidy/contracts'
 import {
+  loadCollections,
+  queryPackageDependencies,
   queryPackages,
+  type CollectionGroupView,
   type CollectionMembershipResult,
+  type CollectionView,
   type LibrarySyncSummary,
   type PackageRecord
 } from '../../db/repositories'
+import {
+  expandDependencyFiles,
+  filterVarRows,
+  matchPresetDependencies,
+  type FavoriteFilter,
+  type HiddenFilter
+} from '../../utils/var-filter'
 import { formatBytes } from '../../utils/format'
 
 /**
@@ -52,12 +65,15 @@ const appStore = useAppStore()
 
 const loading = ref(false)
 const keyword = ref('')
-const packages = ref<VarPackageInfo[]>([])
+interface VarRow extends VarPackageInfo {
+  parsingStatus: string
+}
+const packages = ref<VarRow[]>([])
 const view = ref<'card' | 'table'>('card')
 /** 上次同步摘要：失败包数、删除数等，显示在工具条里（不静默） */
 const lastSync = ref<LibrarySyncSummary | null>(null)
 
-function toPackageInfo(record: PackageRecord): VarPackageInfo {
+function toPackageInfo(record: PackageRecord): VarRow {
   return {
     filePath: record.filePath,
     fileName: record.fileName,
@@ -68,29 +84,28 @@ function toPackageInfo(record: PackageRecord): VarPackageInfo {
     size: record.size,
     mtime: record.mtime,
     contentTypes: record.contentTypes,
+    parsingStatus: record.parsingStatus,
     isSymlink: false,
     isAddon: record.filePath.toLowerCase().includes('addonpackages')
   }
 }
 
-const filtered = computed(() => {
-  let list = packages.value
-  if (dirFilter.value) {
-    const prefix = dirFilter.value
-    list = list.filter((p) => {
-      const d = relDir(p.filePath)
-      return d === prefix || d.startsWith(`${prefix}/`)
-    })
-  }
-  const q = keyword.value.trim().toLowerCase()
-  if (!q) return list
-  return list.filter(
-    (p) =>
-      p.fileName.toLowerCase().includes(q) ||
-      p.creator.toLowerCase().includes(q) ||
-      p.packageName.toLowerCase().includes(q)
-  )
-})
+const filtered = computed(() =>
+  filterVarRows(packages.value, {
+    keyword: keyword.value,
+    dir: dirFilter.value,
+    dirOf: relDir,
+    collectionItems: activeCollection.value
+      ? new Set(activeCollection.value.items)
+      : null,
+    favoriteFilter: favoriteFilter.value,
+    hiddenFilter: hiddenFilter.value,
+    abnormalOnly: abnormalOnly.value,
+    contentTypes: typeFilter.value,
+    favorites: favoriteNames.value,
+    hidden: hiddenNames.value
+  })
+)
 
 // 左侧资源库目录树（原版 varfile 左栏）：按 AddonPackages 下相对目录聚合。
 const dirFilter = ref('')
@@ -107,6 +122,70 @@ function relDir(filePath: string): string {
   const rest = norm.slice(base.length + 1)
   const idx = rest.lastIndexOf('/')
   return idx === -1 ? '' : rest.slice(0, idx)
+}
+
+// 合集筛选与高级筛选（D-24）：只在前端组合纯函数，数据来自 CollectionDatabase
+// 与 PackageDatabase，不新增 IPC 通道。
+const collections = ref<CollectionView[]>([])
+const collectionGroups = ref<CollectionGroupView[]>([])
+const collectionFilter = ref('')
+const activeCollection = computed(
+  () => collections.value.find((collection) => collection.id === collectionFilter.value) ?? null
+)
+const collectionOptions = computed(() =>
+  collections.value.map((collection) => {
+    const group = collectionGroups.value.find((item) => item.id === collection.groupId)
+    return {
+      label: group ? `${group.name} / ${collection.name}` : collection.name,
+      value: collection.id
+    }
+  })
+)
+
+const favoriteFilter = ref<FavoriteFilter>('all')
+const hiddenFilter = ref<HiddenFilter>('all')
+const abnormalOnly = ref(false)
+const typeFilter = ref<string[]>([])
+const showAdvanced = ref(false)
+
+const typeOptions = computed(() => {
+  const types = new Set<string>()
+  for (const pkg of packages.value) for (const type of pkg.contentTypes) types.add(type)
+  return [...types].sort((a, b) => a.localeCompare(b)).map((type) => ({ label: type, value: type }))
+})
+
+const activeFilterCount = computed(
+  () =>
+    (favoriteFilter.value !== 'all' ? 1 : 0) +
+    (hiddenFilter.value !== 'all' ? 1 : 0) +
+    (abnormalOnly.value ? 1 : 0) +
+    (typeFilter.value.length > 0 ? 1 : 0)
+)
+
+const favoriteOptions = computed(() => [
+  { label: t('pages.varfile.filters.all'), value: 'all' },
+  { label: t('pages.varfile.filters.favoriteOnly'), value: 'favorite' },
+  { label: t('pages.varfile.filters.notFavorite'), value: 'notFavorite' }
+])
+
+const hiddenOptions = computed(() => [
+  { label: t('pages.varfile.filters.all'), value: 'all' },
+  { label: t('pages.varfile.filters.hiddenOnly'), value: 'hidden' },
+  { label: t('pages.varfile.filters.visible'), value: 'visible' }
+])
+
+function clearAdvancedFilters(): void {
+  favoriteFilter.value = 'all'
+  hiddenFilter.value = 'all'
+  abnormalOnly.value = false
+  typeFilter.value = []
+}
+
+function clearAllFilters(): void {
+  clearAdvancedFilters()
+  collectionFilter.value = ''
+  keyword.value = ''
+  dirFilter.value = ''
 }
 
 interface DirNode {
@@ -199,22 +278,29 @@ const prefsDir = computed(() =>
   appStore.activeGameRoot ? joinRoot(appStore.activeGameRoot, 'AddonPackagesFilePrefs') : ''
 )
 const favoriteNames = ref<Set<string>>(new Set())
+const hiddenNames = ref<Set<string>>(new Set())
 
-async function loadFavorites(): Promise<void> {
+async function loadPrefs(): Promise<void> {
   if (!prefsDir.value) {
     favoriteNames.value = new Set()
+    hiddenNames.value = new Set()
     return
   }
   try {
     const list = (await api.pref.allList(prefsDir.value)) as { fileName: string }[]
-    favoriteNames.value = new Set(
-      list
-        .map((entry) => entry.fileName)
-        .filter((name) => name.toLowerCase().endsWith('.fav'))
-        .map((name) => name.slice(0, -4))
-    )
+    const favorites = new Set<string>()
+    const hidden = new Set<string>()
+    for (const entry of list) {
+      const name = entry.fileName
+      const lower = name.toLowerCase()
+      if (lower.endsWith('.fav')) favorites.add(name.slice(0, -4))
+      else if (lower.endsWith('.hide')) hidden.add(name.slice(0, -5))
+    }
+    favoriteNames.value = favorites
+    hiddenNames.value = hidden
   } catch {
     favoriteNames.value = new Set()
+    hiddenNames.value = new Set()
   }
 }
 
@@ -278,6 +364,129 @@ function openCollectionPicker(): void {
 
 function onCollectionAdded(result: CollectionMembershipResult): void {
   if (result.added > 0) selected.value = new Set()
+  void refreshCollections()
+}
+
+async function refreshCollections(): Promise<void> {
+  try {
+    const data = await loadCollections()
+    collections.value = data.collections
+    collectionGroups.value = data.groups
+    if (collectionFilter.value && !data.collections.some((item) => item.id === collectionFilter.value)) {
+      collectionFilter.value = ''
+    }
+  } catch {
+    // 合集库暂时读不到时不影响 VAR 列表；筛选下拉保持空。
+  }
+}
+
+/** 从预设文件解析依赖，并选中库内匹配的 VAR（同 base 取最新版本）。 */
+const scanningPreset = ref(false)
+
+async function selectFromPreset(): Promise<void> {
+  const picked = await api.path.selectFile([
+    { name: 'Preset', extensions: ['vap', 'json'] },
+    { name: 'All', extensions: ['*'] }
+  ])
+  if (!picked) return
+  scanningPreset.value = true
+  let sessionId = ''
+  try {
+    const begun = await api.capsule.presetDepsBegin([picked])
+    sessionId = begun?.sessionId ?? ''
+    if (!sessionId) {
+      message.error(t('pages.varfile.presetSessionFailed'))
+      return
+    }
+    const result = await api.capsule.presetDepsGet(sessionId, picked)
+    const dependencies = result?.dependencies ?? []
+    const matched = matchPresetDependencies(dependencies, packages.value)
+    selected.value = new Set(matched.files)
+    if (matched.files.length === 0) {
+      message.warning(t('pages.varfile.presetNoMatch', { n: dependencies.length }))
+    } else {
+      message.success(
+        t('pages.varfile.presetSelected', {
+          n: matched.files.length,
+          missing: matched.missing.length
+        })
+      )
+    }
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    if (sessionId) await api.capsule.presetDepsEnd(sessionId).catch(() => undefined)
+    scanningPreset.value = false
+  }
+}
+
+/** 导出：复制到用户选择的目录；可选把已索引的依赖闭包一起带上。 */
+const showExport = ref(false)
+const exportWithDependencies = ref(false)
+const exporting = ref(false)
+
+function openExport(): void {
+  if (selected.value.size === 0) {
+    message.warning(t('pages.varfile.exportEmpty'))
+    return
+  }
+  showExport.value = true
+}
+
+async function expandWithDependencies(initial: string[]): Promise<{ files: string[]; missing: number }> {
+  return expandDependencyFiles(initial, packages.value, queryPackageDependencies)
+}
+
+async function exportSelected(): Promise<void> {
+  if (exporting.value || selected.value.size === 0) return
+  exporting.value = true
+  try {
+    const expanded = exportWithDependencies.value
+      ? await expandWithDependencies([...selected.value])
+      : { files: [...selected.value], missing: 0 }
+    const pathByFile = new Map(packages.value.map((pkg) => [pkg.fileName, pkg.filePath]))
+    const items = expanded.files
+      .map((filename) => ({ from: pathByFile.get(filename), name: filename }))
+      .filter((item): item is { from: string; name: string } => Boolean(item.from))
+    if (items.length === 0) {
+      message.warning(t('pages.varfile.exportNoFiles'))
+      return
+    }
+    const result = (await api.fs.exportFiles(items)) as {
+      done: number
+      skipped: number
+      aborted: boolean
+      failed: { path: string; reason: string }[]
+    }
+    if (result.aborted) {
+      message.info(t('pages.varfile.exportCanceled'))
+      return
+    }
+    if (result.done === 0 && result.skipped === 0 && result.failed.length === 0) {
+      return
+    }
+    showExport.value = false
+    if (result.failed.length > 0) {
+      message.warning(
+        t('pages.varfile.exportPartial', {
+          done: result.done,
+          failed: result.failed.length
+        })
+      )
+    } else if (result.done > 0) {
+      message.success(t('pages.varfile.exportDone', { n: result.done }))
+    }
+    if (expanded.missing > 0) {
+      message.warning(t('pages.varfile.exportMissing', { n: expanded.missing }))
+    }
+    if (result.skipped > 0) {
+      message.warning(t('pages.varfile.exportSamePath', { n: result.skipped }))
+    }
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    exporting.value = false
+  }
 }
 
 // 原版底部分页（20/页）。本仓此前一次渲染全部，补分页对齐布局。
@@ -286,9 +495,21 @@ const pageSize = ref(20)
 const paged = computed(() =>
   filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value)
 )
-watch([keyword, packages, dirFilter], () => {
-  page.value = 1
-})
+watch(
+  [
+    keyword,
+    packages,
+    dirFilter,
+    collectionFilter,
+    favoriteFilter,
+    hiddenFilter,
+    abnormalOnly,
+    typeFilter
+  ],
+  () => {
+    page.value = 1
+  }
+)
 
 // 缩略图按当前页拉取（分页变化即补齐新页）
 watch(paged, (list) => void loadThumbs(list), { immediate: true })
@@ -368,7 +589,7 @@ async function scan(force = false): Promise<void> {
   try {
     // 先渲染已有索引，让首屏不空等（增量同步可能持续数秒）
     packages.value = (await queryPackages(root)).map(toPackageInfo)
-    void loadFavorites()
+    void loadPrefs()
     await appStore.refreshDatabaseCount()
     // 与启动同步共享同一个 Promise：重复进页不会重复解析
     const summary = await appStore.runLibrarySync(force)
@@ -389,6 +610,7 @@ async function scan(force = false): Promise<void> {
 
 /** 进页面就加载：原版是列表页，不该要求用户先点「刷新」。 */
 onMounted(() => {
+  void refreshCollections()
   if (appStore.activeGameRoot) void scan()
 })
 
@@ -455,6 +677,19 @@ watch(
           >
             <template #prefix><NIcon :size="16"><AppIcon name="search" /></NIcon></template>
           </NInput>
+          <NSelect
+            v-model:value="collectionFilter"
+            size="small"
+            clearable
+            class="var-page__collection-filter"
+            :options="collectionOptions"
+            :disabled="collectionOptions.length === 0"
+            :placeholder="
+              collectionOptions.length === 0
+                ? t('pages.varfile.noCollections')
+                : t('pages.varfile.filterCollection')
+            "
+          />
           <NButton
             size="medium"
             :loading="appStore.isSyncing"
@@ -467,6 +702,32 @@ watch(
             {{ t('pages.varfile.syncSummary', lastSync) }}
           </span>
           <div class="var-page__toolbar-spacer" />
+          <NButton
+            size="small"
+            secondary
+            :type="activeFilterCount > 0 ? 'primary' : 'default'"
+            @click="showAdvanced = true"
+          >
+            {{
+              activeFilterCount > 0
+                ? `${t('pages.varfile.advancedFilter')} (${activeFilterCount})`
+                : t('pages.varfile.advancedFilter')
+            }}
+          </NButton>
+          <NButton size="small" secondary :loading="scanningPreset" @click="selectFromPreset">
+            {{ t('pages.varfile.fromPreset') }}
+          </NButton>
+          <NButton size="small" secondary :disabled="selected.size === 0" @click="openExport">
+            {{ t('pages.varfile.export') }}
+          </NButton>
+          <NButton
+            v-if="activeFilterCount > 0 || collectionFilter || keyword || dirFilter"
+            size="small"
+            quaternary
+            @click="clearAllFilters"
+          >
+            {{ t('pages.varfile.clearFilters') }}
+          </NButton>
           <NButton size="small" :disabled="paged.length === 0" @click="toggleAll">{{ t('common.selectAll') }}</NButton>
           <NButton size="small" :disabled="paged.length === 0" @click="invertSelection">
             {{ t('pages.varfile.invert') }}
@@ -596,6 +857,75 @@ watch(
       </section>
     </div>
 
+    <!-- 高级筛选（D-24）：收藏/隐藏/异常/内容类型；条件即时生效 -->
+    <NModal
+      v-model:show="showAdvanced"
+      preset="card"
+      :title="t('pages.varfile.filters.title')"
+      style="width: 520px"
+    >
+      <div class="var-filter-form">
+        <label class="var-filter-form__field">
+          <span>{{ t('pages.varfile.filters.favorite') }}</span>
+          <NSelect v-model:value="favoriteFilter" size="small" :options="favoriteOptions" />
+        </label>
+        <label class="var-filter-form__field">
+          <span>{{ t('pages.varfile.filters.hidden') }}</span>
+          <NSelect v-model:value="hiddenFilter" size="small" :options="hiddenOptions" />
+        </label>
+        <label class="var-filter-form__field var-filter-form__field--wide">
+          <span>{{ t('pages.varfile.filters.type') }}</span>
+          <NSelect
+            v-model:value="typeFilter"
+            size="small"
+            multiple
+            clearable
+            :options="typeOptions"
+            :placeholder="t('pages.varfile.filters.typePlaceholder')"
+          />
+        </label>
+        <NCheckbox v-model:checked="abnormalOnly" class="var-filter-form__wide">
+          {{ t('pages.varfile.filters.abnormal') }}
+        </NCheckbox>
+      </div>
+      <template #footer>
+        <div class="var-filter-form__footer">
+          <NButton text @click="clearAllFilters">{{ t('pages.varfile.filters.clearAll') }}</NButton>
+          <div class="var-filter-form__spacer" />
+          <NButton size="small" @click="showAdvanced = false">
+            {{ t('pages.varfile.filters.done') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 导出：复制而非移动；可选择把依赖闭包一起带上 -->
+    <NModal
+      v-model:show="showExport"
+      preset="card"
+      :title="t('pages.varfile.exportTitle')"
+      style="width: 440px"
+    >
+      <div class="var-export">
+        <p class="var-export__summary">
+          {{ t('pages.varfile.exportSummary', { n: selected.size }) }}
+        </p>
+        <NCheckbox v-model:checked="exportWithDependencies">
+          {{ t('pages.varfile.exportWithDependencies') }}
+        </NCheckbox>
+        <p class="var-export__hint">{{ t('pages.varfile.exportHint') }}</p>
+      </div>
+      <template #footer>
+        <div class="var-filter-form__footer">
+          <NButton size="small" @click="showExport = false">{{ t('common.cancel') }}</NButton>
+          <div class="var-filter-form__spacer" />
+          <NButton type="primary" size="small" :loading="exporting" @click="exportSelected">
+            {{ t('pages.varfile.exportConfirm') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
     <CollectionPickerModal
       v-model:show="showCollectionPicker"
       :filenames="collectionTargets"
@@ -605,6 +935,56 @@ watch(
 </template>
 
 <style scoped>
+.var-page__collection-filter {
+  width: 180px;
+}
+
+.var-filter-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--vt-space-3);
+}
+
+.var-filter-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-secondary);
+}
+
+.var-filter-form__field--wide,
+.var-filter-form__wide {
+  grid-column: 1 / -1;
+}
+
+.var-filter-form__footer {
+  display: flex;
+  align-items: center;
+  gap: var(--vt-space-2);
+}
+
+.var-filter-form__spacer {
+  flex: 1;
+}
+
+.var-export {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+}
+
+.var-export__summary {
+  margin: 0;
+  font-size: var(--vt-font-size-md);
+}
+
+.var-export__hint {
+  margin: 0;
+  font-size: var(--vt-font-size-xs);
+  color: var(--vt-text-tertiary);
+}
+
 .var-page {
   display: flex;
   flex-direction: column;

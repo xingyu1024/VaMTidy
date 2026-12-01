@@ -1,4 +1,6 @@
 import { CHANNEL, type TransferBatchResult } from '@vamtidy/contracts'
+import { dialog } from 'electron'
+import { basename, join } from 'node:path'
 import { handle } from './router'
 import { getGameRoots } from '../store'
 import { assertInsideAny } from '../util/path-guard'
@@ -49,7 +51,8 @@ function endBatch(kind: 'copy' | 'move', controller: AbortController): void {
 async function runTransfer(
   kind: 'copy' | 'move',
   items: TransferItem[],
-  signal: AbortSignal
+  signal: AbortSignal,
+  allowOutsideTarget = false
 ): Promise<BatchResult> {
   let done = 0
   let skipped = 0
@@ -65,7 +68,9 @@ async function runTransfer(
         assertInsideAny(getGameRoots(), item.from, '移动源')
         assertInsideAny(getGameRoots(), item.to, '移动目标')
       }
-      assertInsideAny(getGameRoots(), item.to, kind === 'copy' ? '复制目标' : '移动目标')
+      if (!allowOutsideTarget) {
+        assertInsideAny(getGameRoots(), item.to, kind === 'copy' ? '复制目标' : '移动目标')
+      }
       await ensureParentDir(item.to)
       if (kind === 'copy') {
         await copyFileAbortable(item.from, item.to, signal)
@@ -102,16 +107,55 @@ export function registerFsWriteHandlers(): void {
     return { aborted: true }
   })
 
-  handle(CHANNEL.fsCopyFilesDialog, async (_e, items: TransferItem[]) => {
-    // 无对话框版本：直接执行，UI 侧负责挑选目标目录
-    const controller = beginBatch('copy')
-    try {
-      const result = await runTransfer('copy', items, controller.signal)
-      return { copied: result.done, failed: result.failed.length + result.skipped }
-    } finally {
-      endBatch('copy', controller)
+  /**
+   * 导出：由主进程弹目录选择器，把库内文件复制到用户选定的目录。
+   *
+   * 与普通 `fs.copyFiles` 的区别只有一处：目标允许在库根外（用户亲自选目录，
+   * 语义同 `path.saveTextFile` 的保存例外）。源仍然必须在库根内，且文件名只取
+   * basename，避免渲染层借导出做任意路径写入。
+   */
+  handle(
+    CHANNEL.fsCopyFilesDialog,
+    async (_e, items: { from: string; name: string }[]): Promise<BatchResult> => {
+      const empty: BatchResult = { done: 0, skipped: 0, aborted: false, failed: [] }
+      if (!Array.isArray(items) || items.length === 0) return empty
+      const roots = getGameRoots()
+      for (const item of items) assertInsideAny(roots, item.from, '导出源')
+      const picked = await dialog.showOpenDialog({
+        properties: ['openDirectory', 'createDirectory']
+      })
+      if (picked.canceled || !picked.filePaths[0]) return empty
+      const folder = picked.filePaths[0]
+      const targets: TransferItem[] = []
+      const failed: BatchResult['failed'] = []
+      let skipped = 0
+      for (const item of items) {
+        const name = basename(item.name)
+        if (!item.name || name !== item.name || name === '.' || name === '..') {
+          failed.push({ path: item.from, reason: `非法导出文件名：${item.name}` })
+          continue
+        }
+        const to = join(folder, name)
+        if (item.from.toLowerCase() === to.toLowerCase()) {
+          skipped += 1
+          continue
+        }
+        targets.push({ from: item.from, to })
+      }
+      if (targets.length === 0) return { ...empty, skipped, failed }
+      const controller = beginBatch('copy')
+      try {
+        const result = await runTransfer('copy', targets, controller.signal, true)
+        return {
+          ...result,
+          skipped: result.skipped + skipped,
+          failed: [...failed, ...result.failed]
+        }
+      } finally {
+        endBatch('copy', controller)
+      }
     }
-  })
+  )
 
   handle(CHANNEL.fsMoveFiles, async (_e, items: TransferItem[]): Promise<BatchResult> => {
     const controller = beginBatch('move')

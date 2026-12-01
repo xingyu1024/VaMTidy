@@ -107,6 +107,9 @@ const api = {
     deleteFile: (path: string) => invoke(CHANNEL.fsDeleteFile, path),
     deleteFiles: (paths: string[]) => invoke(CHANNEL.fsDeleteFiles, paths),
     copyFiles: (items: { from: string; to: string }[]) => invoke(CHANNEL.fsCopyFiles, items),
+    /** 导出：主进程弹目录选择器，目标允许在库根外；源仍受库根守卫。 */
+    exportFiles: (items: { from: string; name: string }[]) =>
+      invoke<TransferBatchResult>(CHANNEL.fsCopyFilesDialog, items),
     /** 中断正在跑的复制批次；无活跃批次时返回 `{ aborted: false }`。 */
     copyFilesAbort: () => invoke(CHANNEL.fsCopyFilesAbort),
     moveFiles: (items: { from: string; to: string }[]) =>

@@ -587,6 +587,31 @@ export async function queryPackages(root?: string): Promise<PackageRecord[]> {
     }))
 }
 
+/**
+ * 查询若干 VAR 的依赖名单（用于「导出时带上依赖」）。
+ *
+ * `packageDependencyTable.filename` 与 `basePackageTable.filename` 同形（不含
+ * `.var`），所以调用方传 `fileName` 时先经 `stemOf` 去掉扩展名。没有依赖记录的
+ * 包不会出现在 Map 里，与「依赖模式关闭」一致。
+ */
+export async function queryPackageDependencies(
+  fileNames: readonly string[]
+): Promise<Map<string, string[]>> {
+  const stems = [...new Set(fileNames.map(stemOf))]
+  const out = new Map<string, string[]>()
+  if (stems.length === 0) return out
+  const rows = await getPackageDatabase()
+    .packageDependencyTable.where('filename')
+    .anyOf(stems)
+    .toArray()
+  for (const row of rows) {
+    const list = out.get(row.filename) ?? []
+    list.push(row.dependency)
+    out.set(row.filename, list)
+  }
+  return out
+}
+
 // ── 清理页标签查询（alignment-plan A4） ──────────────────────────────
 
 export interface StaleVersionEntry {

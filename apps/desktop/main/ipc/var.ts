@@ -55,13 +55,15 @@ export async function describeVar(filePath: string): Promise<VarPackageInfo | nu
   if (!id) return null
   const s = await stat(filePath)
   const meta = await readVarMeta(filePath)
+  // 没有 meta.json 的包不是可解析的 VaM 包：返回 null，让索引写 Failed 并保留文件名。
+  if (!meta) return null
   return {
     ...id,
     filePath,
     fileName: basename(filePath),
     size: s.size,
     mtime: s.mtimeMs,
-    contentTypes: meta?.contentList ?? [],
+    contentTypes: meta.contentList ?? [],
     isSymlink: s.isSymbolicLink(),
     isAddon: filePath.toLowerCase().includes('addonpackages')
   }

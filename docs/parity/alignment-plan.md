@@ -50,6 +50,8 @@
 > `addonpackages-auto-classify.md` K-1…K-7 已落地。
 > 合集成员管理已补：Var 页批量「加入合集」+ 选择器内联新建合集/分组 +
 > 合集详情查看/移除；复用 `collectionItemTable`，未新增通道或表。
+> Var 富筛选已补（2026-12-01）：合集/收藏/隐藏/异常/内容类型、从预设选择、
+> 带依赖导出；导出复用既有 `fs.copyFilesDialog` 通道，未新增 handler。
 
 ---
 
