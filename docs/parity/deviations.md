@@ -852,7 +852,7 @@ Range 续传、416 删除半截重来、同名同大小跳过、30 秒停滞判�
 本仓按 `clothing-and-usage-design.md` 补：
 
 - `clothing.getInsights`（契约 180 → 181）一次返回五块聚合；
-- 索引 schema 2 增加 `sizeBytes` / `textureOnly`；纯贴图覆盖目录不再混入服饰总数，
+- 索引 schema 2 增加 `sizeBytes` / `textureOnly`；schema 3 增加变体 `thumbnailPath`；纯贴图覆盖目录不再混入服饰总数，
   混合包里的覆盖目录也会保留；
 - 变体缩略图按 `.vap` 同名主干配对，索引 schema 3 持久化；变体浏览器 24/页；
 - 使用率只扫本地 `Custom/Atom/Person/Clothing` 的 `.vap`，只计 `enabled` 引用；

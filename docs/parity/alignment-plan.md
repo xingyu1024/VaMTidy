@@ -670,7 +670,7 @@ graph LR
 **第二批**：C6 接线 → A1（下载）、A4 的 `old`/`unused` 两标签、A7、B5。
 
 **仍需决策 / 待开工**：A/B/C 三批已全部收口；后续为服饰深水区
-服饰 C-3…C-7 已完成；AddonPackages 自动分类 K-1…K-7 已完成。
+服饰 C-2…C-7 已完成；AddonPackages 自动分类 K-1…K-7 已完成。
 
 ---
 
