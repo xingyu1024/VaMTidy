@@ -2,6 +2,7 @@ import { readFile, readdir, stat } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { isRecord, type ClothingItem, type SceneClothingRef } from '@vamtidy/contracts'
 import { parseVamMetadata } from '@vamtidy/vam-formats'
+import { readClothingPrefs } from './prefs'
 
 function stemOf(name: string): string {
   const dot = name.lastIndexOf('.')
@@ -173,6 +174,8 @@ export async function parseLooseClothing(gameRoot: string): Promise<LooseClothin
               }
             })
             .sort((a, b) => a.name.localeCompare(b.name))
+          const vamPath = `${relDir}/${target.name}`
+          const prefs = await readClothingPrefs(gameRoot, vamPath)
           items.push({
             varPath: dir,
             internalPath: relDir,
@@ -181,12 +184,13 @@ export async function parseLooseClothing(gameRoot: string): Promise<LooseClothin
             creator: meta.creatorName.trim() || parts[3],
             gender: meta.gender ?? parts[2],
             builtinTags: [meta.gender ?? parts[2]],
-            userTags: [],
+            userTags: prefs.found ? prefs.userTags : [],
+            ...(prefs.found && prefs.replaceBuiltInTags ? { replaceBuiltInTags: true } : {}),
             uid: meta.uid,
             uidKey: meta.uidKey,
             rawTags: meta.tags,
             ...(meta.itemType ? { itemType: meta.itemType } : {}),
-            vamPath: `${relDir}/${target.name}`,
+            vamPath,
             ...(variants.length > 0 ? { variants } : {})
           })
         }

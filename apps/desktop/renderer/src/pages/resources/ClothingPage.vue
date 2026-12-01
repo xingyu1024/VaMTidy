@@ -122,6 +122,7 @@ const checking = ref(false)
 
 const showTagModal = ref(false)
 const tagInput = ref('')
+const replaceBuiltInTags = ref(false)
 
 /** 标签筛选（原版「标签筛选」卡：部位 + 种类复选框，多选取并集）。 */
 const showTagFilter = ref(true)
@@ -135,7 +136,8 @@ const kindTagOptions = [
 const hasRoot = computed(() => Boolean(appStore.activeGameRoot))
 
 function itemKey(item: ClothingItem): string {
-  return `${item.varPath}|${item.internalPath}`
+  // 同目录可有多份 .vam（C-1），目录 internalPath 不足以区分；优先用 .vam 路径。
+  return `${item.varPath}|${item.vamPath ?? item.internalPath}`
 }
 
 async function loadThumbs(list: ClothingItem[]): Promise<void> {
@@ -268,22 +270,52 @@ async function rescan(): Promise<void> {
 
 function openTagModal(): void {
   tagInput.value = ''
+  replaceBuiltInTags.value = false
   showTagModal.value = true
 }
 
 async function applyTags(): Promise<void> {
+  if (!hasRoot.value) {
+    message.warning(t('pages.clothing.tagModal.noRoot'))
+    return
+  }
   const tags = tagInput.value.split(',').map((s) => s.trim()).filter(Boolean)
+  let saved = 0
+  let failed = 0
   for (const key of selectedKeys.value) {
-    const [varPath, internalPath] = key.split('|')
+    const splitAt = key.indexOf('|')
+    if (splitAt < 0) {
+      failed += 1
+      continue
+    }
+    const varPath = key.slice(0, splitAt)
+    const internalPath = key.slice(splitAt + 1)
     try {
-      await api.clothing.saveUserTags(varPath, internalPath, tags)
+      const ok = await api.clothing.saveUserTags(
+        appStore.activeGameRoot,
+        varPath,
+        internalPath,
+        tags,
+        replaceBuiltInTags.value
+      )
+      if (ok) saved += 1
+      else failed += 1
     } catch {
-      // 单项失败继续
+      failed += 1
     }
   }
   showTagModal.value = false
   selectedKeys.value = []
   await refresh()
+  if (failed > 0) {
+    message.warning(
+      saved > 0
+        ? t('pages.clothing.tagModal.partialFailed', { n: failed })
+        : t('pages.clothing.tagModal.allFailed', { n: failed })
+    )
+  } else {
+    message.success(t('pages.clothing.tagModal.saved', { n: saved }))
+  }
 }
 
 const columns = computed<DataTableColumns<ClothingItem>>(() => [
@@ -364,9 +396,10 @@ function clearFilters(): void {
 const visibleItems = computed(() => {
   if (activeTags.value.size === 0) return items.value
   const tags = activeTags.value
-  return items.value.filter((item) =>
-    item.builtinTags.some((tag) => tags.has(tag)) || item.userTags.some((tag) => tags.has(tag))
-  )
+  return items.value.filter((item) => {
+    const builtinTags = item.replaceBuiltInTags ? [] : item.builtinTags
+    return builtinTags.some((tag) => tags.has(tag)) || item.userTags.some((tag) => tags.has(tag))
+  })
 })
 
 /**
@@ -801,6 +834,10 @@ onMounted(async () => {
         :placeholder="t('pages.clothing.tagModal.placeholder')"
         size="small"
       />
+      <NCheckbox v-model:checked="replaceBuiltInTags" class="clothing__tag-replace">
+        {{ t('pages.clothing.tagModal.replaceBuiltIn') }}
+      </NCheckbox>
+      <p class="clothing__tag-subhint">{{ t('pages.clothing.tagModal.replaceBuiltInHint') }}</p>
       <template #footer>
         <div class="clothing__tag-footer">
           <NButton size="small" @click="showTagModal = false">{{ t('common.cancel') }}</NButton>
@@ -1325,6 +1362,16 @@ onMounted(async () => {
 .clothing__footer-actions {
   display: flex;
   gap: var(--vt-space-2);
+}
+
+.clothing__tag-replace {
+  margin-top: var(--vt-space-3);
+}
+
+.clothing__tag-subhint {
+  margin: 4px 0 0;
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-font-size-sm);
 }
 
 .clothing__tag-hint {

@@ -1,12 +1,13 @@
 # 付费能力自研设计（预设依赖 / 差异 / 自动选择 / 变形 / 服饰索引）
 
-> 状态：**P0–P7 已实现**（P0–P3 2026-11-24；P4 2026-11-29；P5 自动选择、P6 变形分析、
-> P7 服饰 `.vam` 2026-11-30）；**P8 标签写回仍待决策**。
+> 状态：**P0–P8 已实现**（P0–P3 2026-11-24；P4 2026-11-29；P5 自动选择、P6 变形分析、
+> P7 服饰 `.vam` 2026-11-30；P8 标签 `.prefs` 旁车 2026-12-01）。
 >
 > 已落地：纯函数 ZIP 中央目录解析与 `EntryReader`、VAR 清单内存/磁盘缓存、
 > ZIP 句柄池、`off/full/fallback` 依赖解析、会话与三态设置、预设页真实扫描、
 > VAR 差异对比（单组 + 批量 + 清理页对比弹窗，D-21/D-22）、自动选择（P5）、
-> 变形分析（P6）、服饰 `.vam` 索引与「原文」抽屉（P7）。
+> 变形分析（P6）、服饰 `.vam` 索引与「原文」抽屉（P7）、用户标签 `.prefs`
+> 旁车读写（P8）。
 > 直接预设文件支持 `.vap/.json/.vaj/.clothingplugins`；依赖文本上限 8 MB，
 > ZIP64 中央目录暂不支持，见 `deviations.md` D-15。
 >
@@ -517,19 +518,33 @@ schema 1 读取时保留条目与用户标签、强制重建，见 `clothing-and
 `updateCacheItem` 只改单条并标脏，`unloadCache` 释放内存，
 `clearCache` 删文件。这与原版四个通道的语义一致。
 
-### 6.4 用户标签写入
+### 6.4 用户标签写入（P8，已实现）
 
-`clothing.saveUserTags(varPath, vamPath, tags, replaceBuiltin)` 要**写回 .vam**。
-这是全仓少见的「改用户文件」操作，必须：
+**取证纠正（2026-12-01）**：1.2.2 的 `saveUserTags(gameRootPath, vamFilePath,
+userTags, replaceBuiltInTags)` **不写回 `.vam`**。它把虚拟 `.vam` 路径换成同名
+`.prefs`，落在 `<gameRoot>/Custom/Clothing/...` 下；VAR 内的服饰也一样，**不改
+VAR 包体**。实测旁车格式：
 
-1. 过 `main/util/path-guard.ts`（必须在库根内）。
-2. 写入前把原 `.vam` 备份到 `userData/backup/clothing/<hash>.vam`（保留 5 份）。
-3. 只重写目标条目的 JSON，其余条目字节保持不变（用 ZIP 重打包会改变
-   压缩率与时间戳，因此实现上选择「原位替换 + 允许体积变化则重写整包」，
-   策略在实现轮次前需再确认一次）。
-4. 失败时回滚备份。
+```json
+{ "replaceBuiltInTags": "false", "userTags": "bdsm" }
+```
 
-> 这条是五项里唯一有数据损坏风险的，实施时先做只读版本，写回单独一轮。
+`readClothingPrefs` 在建索引/扫散装服饰时读取旁车；`replaceBuiltInTags` 为 true
+时内置标签不参与筛选。空标签且不替换内置标签时删除旁车（与原版一致）。
+
+安全实现：
+
+1. `resolveClothingPrefsPath` 只接受 `Custom/Clothing` 下的**相对 `.vam` 路径**；
+   绝对路径、盘符、UNC、`..` 越界一律拒绝。
+2. IPC 再要求库根来自 `getGameRoots()`；多库根时按 VAR 实际所在根定位。
+3. 写入用同目录临时文件 + `rename`，失败不截断旧旁车；没有改包，不需要
+   `.vam` 备份/回滚，也没有 ZIP 重打包风险。
+4. 索引里的 `userTags` / `replaceBuiltInTags` 同步更新并落盘；重建索引仍从
+   `.prefs` 读回。
+
+> 本仓签名按索引身份扩展为
+> `saveUserTags(gameRootPath, varPath, internalPath, userTags, replaceBuiltInTags)`，
+> 由索引把 `varPath+internalPath` 解析到 `.vam`；不改变原版旁车文件语义。
 
 ---
 
@@ -655,7 +670,7 @@ handle(CHANNEL.settingsSetPreciseDependenciesMode, () => true)
 | P5 | 自动选择 + 单测 | P1 | 中（策略需用户确认） |
 | P6 | 变形分析：先写「只观测」探测，跑样本定规则，再实现 | P1 | **高** |
 | P7 | 服饰索引（只读）：构建 + 分页 + 缓存落盘 | P1 | 中 |
-| P8 | 服饰标签写回 + 备份/回滚 | P7 | **高** |
+| P8 | 服饰标签 `.prefs` 旁车 + 原子写（不改包体） | P7 | 低 |
 
 P2/P4 可以在同一轮完成；P6 必须先做样本探测，不要直接照本设计写死规则。
 
@@ -680,14 +695,14 @@ P2/P4 可以在同一轮完成；P6 必须先做样本探测，不要直接照�
 | --- | --- | --- |
 | Q1 | 自动选择的决策顺序（§4.2：先按保存/删除目录裁剪，再比容量，最后按路径序兜底）是否接受 | 接受；可解释性优先 |
 | Q2 | 依赖扫描三态改造是否同意动契约与设置页 | 同意；否则 `off` 语义无法表达 |
-| Q3 | 服饰标签写回是否要做（有数据损坏风险） | 先不做，只读索引先上 |
+| Q3 | 服饰标签写回是否要做 | 原版只写 `.prefs` 旁车，不改包体；做（P8 已落地） |
 | Q4 | 批量进度复用 `push.download.message` 还是新增推送 | 复用；避免改 `PUSH_COUNT` |
 
 **决策结果（2026-12-01）**：Q1/Q2 已采纳并落地（P5/P3）；Q4 选择复用
-`push.download.message`（P4/B6）；Q3 维持「先不做」，P8 标签写回仍待定。
+`push.download.message`（P4/B6）；Q3 经只读取证确认无包体写入风险，P8 已落地。
 
 四项都不阻塞 P0/P1/P2：底座与依赖解析可以先做，等 Q1/Q2 定了再做 P3/P5。
-Q3 决定 P8 是否进入本轮范围；Q4 只在做批量进度时需要答。
+Q3 已转为 P8 实现；Q4 只在做批量进度时需要答。
 
 ---
 
@@ -730,4 +745,4 @@ D-18/D-19，下一批可从 P4 VAR 差异或 P5 完整自动选择继续。
   状态筛选、打包差异提示），3 条 E2E（真实 ZIP 字节链路）。
 - 刻意差异登记为 D-21（批量稳健性 + 进度推送）与 D-22（入口交互）。
 - 批量结果的 UI 消费已由 B6 补齐（2026-11-30，`BatchDiffPanel`）；IPC 层批量取消通道仍未做。
-  下一批：P8 标签写回（Q3 待决策）；服饰 C-3…C-7 已于 2026-12-01 落地。
+  P8 标签旁车已于 2026-12-01 落地；服饰 C-2…C-7 已于 2026-12-01 落地。

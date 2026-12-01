@@ -581,6 +581,12 @@ export default {
         title: '编辑用户标签',
         hint: '为所选 {n} 件服饰设置用户标签，多个标签用英文逗号分隔。',
         placeholder: '如：连衣裙, 夏季',
+        replaceBuiltIn: '替换内置标签',
+        replaceBuiltInHint: '勾选后只使用用户标签，内置标签不再参与筛选。',
+        saved: '已保存 {n} 件服饰的标签',
+        partialFailed: '{n} 件保存失败，其余已写入',
+        allFailed: '{n} 件保存失败（缺少 .vam 或路径不允许）',
+        noRoot: '尚未设置库根，无法写入标签',
         apply: '应用'
       }
     },

@@ -41,7 +41,7 @@
 再按 A1 → A4/A6 → A5 → A7 推进大件。A1 与 A7 互不依赖，可并行。
 
 > **2026-12-01 更新**：A1–A8、B1–B6、C1–C6 全部完成；
-> 后续工作见 `capability-design.md` P8；`clothing-and-usage-design.md` C-3…C-7 已落地。
+> P8 标签旁车已落地；`clothing-and-usage-design.md` C-2…C-7 已落地。
 > `addonpackages-auto-classify.md` K-1…K-7 已落地。
 
 ---

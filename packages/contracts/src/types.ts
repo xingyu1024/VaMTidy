@@ -249,6 +249,11 @@ export interface ClothingItem {
   builtinTags: string[]
   /** 用户标签 */
   userTags: string[]
+  /**
+   * 用户选择「替换内置标签」时，筛选/展示不再使用 `builtinTags`。
+   * 原版把这个值写在 `.vam` 同名 `.prefs` 旁车里。
+   */
+  replaceBuiltInTags?: boolean
   /** 缩略图在包内的路径 */
   thumbnailPath?: string
   /**
@@ -264,7 +269,7 @@ export interface ClothingItem {
   vamPath?: string
   /** `.vam` 的原始 `tags` 字符串（74% 为空，**不可作筛选主依据**） */
   rawTags?: string
-  /** 该物品目录下的 `.vap` 变体（C-2），最多列 200 个避免列表卡死 */
+  /** 该物品目录下的 `.vap` 变体（C-2），最多列 500 个（实测最多 452） */
   variants?: { internalPath: string; name: string; thumbnailPath?: string }[]
   /** 物品相关文件（.vab/.vaj/贴图/变体）的近似占用，C-5 */
   sizeBytes?: number

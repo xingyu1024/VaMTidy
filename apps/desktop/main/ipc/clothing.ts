@@ -3,6 +3,9 @@ import type { ClothingPageRequest, ClothingVariantPageRequest } from '@vamtidy/c
 import { handle } from './router'
 import { createLogger } from '../log'
 import { getClothingIndexService } from '../services/clothing'
+import { resolve } from 'node:path'
+import { getGameRoots } from '../store'
+import { assertInsideAny, isInside } from '../util/path-guard'
 import { matchSceneClothing, parseLooseClothing, readSceneClothingRefs } from '../services/clothing/custom'
 
 const log = createLogger('ClothingService')
@@ -20,7 +23,9 @@ const log = createLogger('ClothingService')
 export function registerClothingHandlers(): void {
   const svc = (): ReturnType<typeof getClothingIndexService> => getClothingIndexService()
 
-  handle(CHANNEL.clothingParse, async (_e, varPath: string) => svc().buildIndex(varPath))
+  handle(CHANNEL.clothingParse, async (_e, varPath: string, gameRoot?: string) =>
+    svc().buildIndex(varPath, gameRoot || undefined)
+  )
   /**
    * 散装服饰：游戏目录 `Custom/Clothing` 下**不在 VAR 里**的 `.vam`。
    *
@@ -28,8 +33,33 @@ export function registerClothingHandlers(): void {
    * 与 VAR 索引**分开存**（索引主键是 varPath，散装条目没有 VAR）。
    */
   handle(CHANNEL.clothingParseCustom, async (_e, gameRoot: string) => parseLooseClothing(gameRoot))
-  handle(CHANNEL.clothingSaveUserTags, async (_e, varPath: string, internalPath: string, tags: string[]) =>
-    svc().updateTags(varPath, internalPath, tags)
+  /**
+   * P8：标签写 `.vam` 同名 `.prefs` 旁车（原版 1.2.2 语义），不修改 VAR 包体。
+   * 库根必须来自已配置的库根列表；实际 .prefs 路径再由服务层做
+   * `Custom/Clothing` 相对路径校验。
+   */
+  handle(
+    CHANNEL.clothingSaveUserTags,
+    async (
+      _e,
+      gameRootPath: string,
+      varPath: string,
+      internalPath: string,
+      tags: string[],
+      replaceBuiltInTags = false
+    ) => {
+      const roots = getGameRoots()
+      const declared = assertInsideAny(roots, gameRootPath, '服饰库根')
+      // 多库根时按 VAR 实际所在根写旁车；UI 的 activeGameRoot 只作兜底。
+      const containing = roots.find((root) => isInside(root, varPath))
+      return svc().saveUserTags(
+        containing ? resolve(containing) : declared,
+        varPath,
+        internalPath,
+        tags,
+        Boolean(replaceBuiltInTags)
+      )
+    }
   )
   handle(CHANNEL.clothingGetThumbnail, async (_e, varPath: string, entryPath: string) =>
     svc().thumbnail(varPath, entryPath)

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -158,6 +158,97 @@ describe('ClothingIndexService', () => {
     const page = await reloaded.getPage({})
     const dress = page.items.find((i) => i.name === 'DressA')
     expect(dress?.userTags).toEqual(['夏季', '连衣裙'])
+  })
+
+  it('P8：.prefs 标签在建索引时读入，保存后写回旁车并清空删除', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vamtidy-clothing-prefs-'))
+    const varPath = '/lib/AddonPackages/Acme.Prefs.1.var'
+    const vamPath = 'Custom/Clothing/Female/Acme/DressA/Dress.vam'
+    const prefsPath = join(root, 'Custom', 'Clothing', 'Female', 'Acme', 'DressA', 'Dress.prefs')
+    mkdirSync(join(root, 'Custom', 'Clothing', 'Female', 'Acme', 'DressA'), { recursive: true })
+    writeFileSync(
+      prefsPath,
+      JSON.stringify({ replaceBuiltInTags: 'true', userTags: '旧标签, 旧标签2' })
+    )
+    const { service } = setup(
+      {
+        [varPath]: manifest(varPath, [
+          vamPath,
+          'Custom/Clothing/Female/Acme/DressA/Dress.vaj',
+          'Custom/Clothing/Female/Acme/DressA/Dress.jpg'
+        ])
+      },
+      4,
+      {
+        [vamPath]: JSON.stringify({
+          itemType: 'ClothingFemale',
+          uid: 'Acme:DressA',
+          displayName: 'DressA',
+          creatorName: 'Acme'
+        })
+      }
+    )
+    const [item] = await service.buildIndex(varPath, root)
+    expect(item.userTags).toEqual(['旧标签', '旧标签2'])
+    expect(item.replaceBuiltInTags).toBe(true)
+
+    expect(
+      await service.saveUserTags(root, varPath, item.internalPath, ['夏季', '夏季', '连衣裙'], true)
+    ).toBe(true)
+    expect(JSON.parse(readFileSync(prefsPath, 'utf8'))).toEqual({
+      replaceBuiltInTags: 'true',
+      userTags: '夏季,连衣裙'
+    })
+    const page = await service.getPage({ tag: '夏季' })
+    expect(page.items[0]?.userTags).toEqual(['夏季', '连衣裙'])
+    expect(page.items[0]?.replaceBuiltInTags).toBe(true)
+    // 替换内置标签后，Female 这个内置分区不再命中筛选
+    expect((await service.getPage({ tag: 'Female' })).total).toBe(0)
+
+    expect(await service.saveUserTags(root, varPath, item.internalPath, [], false)).toBe(true)
+    expect(existsSync(prefsPath)).toBe(false)
+    expect((await service.getPage({})).items[0]?.userTags).toEqual([])
+    expect((await service.getPage({ tag: 'Female' })).total).toBe(1)
+  })
+
+  it('P8：同目录两份 .vam 按 vamPath 精确写各自的 .prefs', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vamtidy-clothing-multivam-'))
+    const varPath = '/lib/AddonPackages/Acme.Multi.1.var'
+    const folder = 'Custom/Clothing/Female/Acme/Multi'
+    const firstVam = `${folder}/A.vam`
+    const secondVam = `${folder}/B.vam`
+    const { service } = setup(
+      { [varPath]: manifest(varPath, [firstVam, secondVam, `${folder}/shared.vaj`]) },
+      4,
+      {
+        [firstVam]: JSON.stringify({ itemType: 'ClothingFemale', uid: 'Acme:A' }),
+        [secondVam]: JSON.stringify({ itemType: 'ClothingFemale', uid: 'Acme:B' })
+      }
+    )
+    const items = await service.buildIndex(varPath, root)
+    const second = items.find((item) => item.vamPath === secondVam)
+    expect(second).toBeTruthy()
+    expect(await service.saveUserTags(root, varPath, second!.vamPath!, ['B'], true)).toBe(true)
+    const prefsDir = join(root, 'Custom', 'Clothing', 'Female', 'Acme', 'Multi')
+    expect(existsSync(join(prefsDir, 'A.prefs'))).toBe(false)
+    expect(JSON.parse(readFileSync(join(prefsDir, 'B.prefs'), 'utf8'))).toEqual({
+      replaceBuiltInTags: 'true',
+      userTags: 'B'
+    })
+  })
+
+  it('P8：越界 .vam 路径不会写出库根', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vamtidy-clothing-escape-'))
+    const varPath = '/lib/AddonPackages/Acme.Escape.1.var'
+    const vamPath = 'Custom/Clothing/../../evil.vam'
+    const { service } = setup(
+      { [varPath]: manifest(varPath, [vamPath, 'Custom/Clothing/Female/Acme/DressA/Dress.vaj']) },
+      4,
+      { [vamPath]: JSON.stringify({ itemType: 'ClothingFemale', uid: 'Acme:Escape' }) }
+    )
+    const [item] = await service.buildIndex(varPath, root)
+    expect(await service.saveUserTags(root, varPath, item.internalPath, ['x'], true)).toBe(false)
+    expect(existsSync(join(root, 'evil.prefs'))).toBe(false)
   })
 
   it('getPage 支持关键词 / 性别 / 分页', async () => {

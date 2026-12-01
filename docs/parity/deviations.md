@@ -635,8 +635,9 @@ getCachePage/updateCacheItem 分页接口。
   避免 64 MB 级数据拖垮 config.json）；分页 20/50/100。
 - `ClothingItem` 增加 `name/creator/gender` 显示字段（此前无消费方，不波及既有通道）。
 - 缩略图经 `clothing.getThumbnail` 读包内图片（≤4 MB）返回 base64，不解包整包。
-- 用户标签回写已实现（saveUserTags/updateCacheItem，重建索引保留标签）；
-  原版「标签写回包内」不做（只写本地索引，无数据损坏风险）。
+- 用户标签已按原版写 `<gameRoot>/Custom/Clothing/.../<同名>.prefs` 旁车，
+  **不修改 `.vam`/VAR 包体**；`saveUserTags` 同步索引，重建索引仍从旁车读回。
+  空标签且不替换内置标签时删除旁车（1.2.2 语义）。
 
 **理由**：先上有真实数据支撑的目录粒度索引与完整索引主链路；`.vam` 解析需样本
 对拍，边界规则不臆测（capability-design §5.3 / Q3）。

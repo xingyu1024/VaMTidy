@@ -578,6 +578,12 @@ export default {
         title: 'Edit user tags',
         hint: 'Set user tags for the {n} selected clothing items; separate multiple tags with commas.',
         placeholder: 'e.g. dress, summer',
+        replaceBuiltIn: 'Replace built-in tags',
+        replaceBuiltInHint: 'Only user tags participate in filtering when checked.',
+        saved: 'Saved tags for {n} clothing items',
+        partialFailed: '{n} items failed; the rest were saved',
+        allFailed: '{n} items failed (missing .vam or unsafe path)',
+        noRoot: 'Set a library root before saving tags',
         apply: 'Apply'
       }
     },

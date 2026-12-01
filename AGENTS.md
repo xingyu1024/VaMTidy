@@ -82,7 +82,7 @@ packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
 
 docs/parity/deviations.md     与 1.2.2 的 31 条刻意差异及理由
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
-docs/parity/capability-design.md   付费能力自研设计（P0–P7 已实现，P8 待做）
+docs/parity/capability-design.md   付费能力自研设计（P0–P8 已实现）
 docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单）
 docs/parity/alignment-plan.md      与 1.2.2 未对齐项的清单与执行计划（含工作量/依赖）
 docs/parity/performance-plan.md    架构与性能优化清单（含实测数据与验收方式）
@@ -208,7 +208,7 @@ pnpm dist:portable   # 便携版
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **400 条单测/契约测试绿、55 条 E2E 绿**、三段构建成功。
+  **407 条单测/契约测试绿、55 条 E2E 绿**、三段构建成功。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、
@@ -247,10 +247,10 @@ pnpm dist:portable   # 便携版
 `AddonPackages/_VaMTidy/categories.json` + 一键撤销；D-32）、
 **服饰深水区**（C-2…C-7：逐变体缩略图 + 变体浏览；跨包 uid 重复、预设使用率、
 体积归因、纯贴图覆盖目录、预设→服饰图；五个新标签 +
-`clothing.getInsights` / `clothing.getVariants`；D-33）。
-
-**待实现**：
-- 服饰标签写回包内 + 回滚（P8，Q3 默认先不做）
+`clothing.getInsights` / `clothing.getVariants`；D-33）、
+**服饰用户标签旁车（P8）**：按 1.2.2 语义写
+`<gameRoot>/Custom/Clothing/.../<同名>.prefs`，支持 `replaceBuiltInTags`，
+路径守卫 + 临时文件原子写，不修改 VAR 包体。
 
 逐项的「原版做法 / 本仓现状 / 差在哪 / 验收方式 / 工作量」见
 `docs/parity/alignment-plan.md`（含批次顺序与需先决策项）。

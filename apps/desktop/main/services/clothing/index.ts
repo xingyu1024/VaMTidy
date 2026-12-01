@@ -22,6 +22,7 @@ import {
 import { getVamManifestCache, readZipEntriesCached, zipPool } from '../vam-index'
 import type { ManifestReaderPool, VarManifestCache } from '../vam-index/manifest-cache'
 import { parsePresetClothingRefs } from './custom'
+import { normalizeUserTags, readClothingPrefs, writeClothingPrefs } from './prefs'
 import {
   buildInsights,
   buildPresetUsage,
@@ -268,9 +269,9 @@ export class ClothingIndexService {
    * （性能计划 P8）：原实现每处理完一个 VAR 就 `JSON.stringify` 全量索引再写盘，
    * 索引规模与服饰包数量线性相关，N 个包就是 N × 索引大小 的写盘量。
    */
-  async buildIndex(varPath: string): Promise<ClothingItem[]>
-  async buildIndex(varPaths: readonly string[]): Promise<ClothingItem[]>
-  async buildIndex(input: string | readonly string[]): Promise<ClothingItem[]> {
+  async buildIndex(varPath: string, gameRoot?: string): Promise<ClothingItem[]>
+  async buildIndex(varPaths: readonly string[], gameRoot?: string): Promise<ClothingItem[]>
+  async buildIndex(input: string | readonly string[], gameRoot?: string): Promise<ClothingItem[]> {
     const paths = typeof input === 'string' ? [input] : input
     if (paths.length === 0) return []
     const data = await this.load()
@@ -280,7 +281,12 @@ export class ClothingIndexService {
       const manifest = await this.options.manifestCache.get(varPath)
       const previous = data.vars[varPath]
       const prevTags = new Map<string, string[]>()
-      for (const item of previous?.items ?? []) prevTags.set(item.internalPath, item.userTags)
+      const prevReplace = new Map<string, boolean>()
+      for (const item of previous?.items ?? []) {
+        const key = item.vamPath ?? item.internalPath
+        prevTags.set(key, item.userTags)
+        prevReplace.set(key, item.replaceBuiltInTags === true)
+      }
 
       // A7 / C-1：读包内 `.vam` 拿 uid + itemType。索引粒度就是 `.vam`；
       // 没有 `.vam` 的目录再回落目录粒度（纯贴图覆盖包/异常 `.vaj`）。
@@ -299,7 +305,16 @@ export class ClothingIndexService {
         const gender = meta?.gender ?? extracted.gender
         // 用户标签的键用 `.vam` 路径：同目录多件服饰各存各的标签
         const tagKey = extracted.vamPath ?? extracted.internalPath
+        const prefs = extracted.vamPath && gameRoot
+          ? await readClothingPrefs(gameRoot, extracted.vamPath)
+          : null
         const variants = listVariantEntries(manifest.entries, tagKey)
+        const userTags = prefs?.found
+          ? prefs.userTags
+          : prevTags.get(tagKey) ?? prevTags.get(extracted.internalPath) ?? []
+        const replaceBuiltInTags = prefs?.found
+          ? prefs.replaceBuiltInTags
+          : prevReplace.get(tagKey) ?? prevReplace.get(extracted.internalPath) ?? false
         items.push({
           varPath,
           internalPath: extracted.internalPath,
@@ -309,7 +324,8 @@ export class ClothingIndexService {
           creator: meta?.creatorName?.trim() || extracted.creator,
           gender,
           builtinTags: [gender],
-          userTags: prevTags.get(tagKey) ?? prevTags.get(extracted.internalPath) ?? [],
+          userTags,
+          ...(replaceBuiltInTags ? { replaceBuiltInTags: true } : {}),
           ...(extracted.thumbnailPath ? { thumbnailPath: extracted.thumbnailPath } : {}),
           ...(meta ? { uid: meta.uid, uidKey: meta.uidKey, rawTags: meta.tags } : {}),
           ...(meta?.itemType ? { itemType: meta.itemType } : {}),
@@ -339,6 +355,7 @@ export class ClothingIndexService {
           gender: extracted.gender,
           builtinTags: [extracted.gender],
           userTags: prevTags.get(extracted.internalPath) ?? [],
+          ...(prevReplace.get(extracted.internalPath) ? { replaceBuiltInTags: true } : {}),
           ...(extracted.thumbnailPath ? { thumbnailPath: extracted.thumbnailPath } : {}),
           sizeBytes: sizeForFolder(manifest.entries, extracted.internalPath),
           textureOnly: !folderHasVaj(manifest.entries, extracted.internalPath)
@@ -596,7 +613,9 @@ export class ClothingIndexService {
     }
     if (tag) {
       items = items.filter(
-        (item) => item.builtinTags.includes(tag) || item.userTags.includes(tag)
+        (item) =>
+          (item.replaceBuiltInTags !== true && item.builtinTags.includes(tag)) ||
+          item.userTags.includes(tag)
       )
     }
     if (gender) items = items.filter((item) => item.gender === gender)
@@ -615,6 +634,54 @@ export class ClothingIndexService {
     const total = items.length
     const start = (page - 1) * pageSize
     return { items: items.slice(start, start + pageSize), total, page, pageSize }
+  }
+
+  /**
+   * 写 `.prefs` 旁车并同步索引字段。
+   *
+   * `varPath + internalPath` 用于在索引里定位条目；第二段优先接受 `.vam` 路径
+   * （同目录多份 `.vam` 时目录路径不足以区分），也兼容旧的目录路径。
+   * 实际写入的是 `<gameRoot>/Custom/Clothing/.../x.prefs`，与原版一致，
+   * 不修改 VAR 包体。同一虚拟 `.vam` 路径可能被多个包版本共用，因此同步所有匹配条目。
+   */
+  async saveUserTags(
+    gameRoot: string,
+    varPath: string,
+    internalPath: string,
+    userTags: readonly string[],
+    replaceBuiltInTags = false
+  ): Promise<boolean> {
+    const data = await this.load()
+    const allItems = Object.values(data.vars).flatMap((entry) => entry.items)
+    const target =
+      allItems.find((item) => item.varPath === varPath && item.vamPath === internalPath) ??
+      allItems.find((item) => item.varPath === varPath && item.internalPath === internalPath)
+    if (!target?.vamPath) return false
+
+    let prefsPath: string | null
+    try {
+      prefsPath = await writeClothingPrefs(
+        gameRoot,
+        target.vamPath,
+        userTags,
+        replaceBuiltInTags
+      )
+    } catch {
+      return false
+    }
+    if (!prefsPath) return false
+
+    const tags = normalizeUserTags(userTags)
+    const replace = Boolean(replaceBuiltInTags)
+    for (const item of allItems) {
+      if (item.vamPath !== target.vamPath) continue
+      item.userTags = [...tags]
+      if (replace) item.replaceBuiltInTags = true
+      else delete item.replaceBuiltInTags
+    }
+    this.insightsCache.clear()
+    await this.persist()
+    return true
   }
 
   async updateTags(varPath: string, internalPath: string, userTags: string[]): Promise<boolean> {

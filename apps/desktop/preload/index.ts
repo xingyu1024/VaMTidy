@@ -212,8 +212,21 @@ const api = {
       invoke<ClothingInsights>(CHANNEL.clothingGetInsights, root),
     getVariants: (request: ClothingVariantPageRequest) =>
       invoke<ClothingVariantPageResult>(CHANNEL.clothingGetVariants, request),
-    saveUserTags: (varPath: string, internalPath: string, tags: string[]) =>
-      invoke(CHANNEL.clothingSaveUserTags, varPath, internalPath, tags),
+    saveUserTags: (
+      gameRootPath: string,
+      varPath: string,
+      internalPath: string,
+      tags: string[],
+      replaceBuiltInTags = false
+    ) =>
+      invoke<boolean>(
+        CHANNEL.clothingSaveUserTags,
+        gameRootPath,
+        varPath,
+        internalPath,
+        tags,
+        replaceBuiltInTags
+      ),
     getThumbnail: (varPath: string, entryPath: string) =>
       invoke(CHANNEL.clothingGetThumbnail, varPath, entryPath),
     getThumbnailBatch: (requests: { varPath: string; entryPath: string }[]) =>

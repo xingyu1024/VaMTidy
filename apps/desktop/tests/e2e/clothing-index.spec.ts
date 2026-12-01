@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { shutdownAndCleanup } from './helpers'
@@ -31,6 +31,15 @@ async function launch(): Promise<{
       { name: 'meta.json', content: '{}' },
       { name: 'Custom/Clothing/Female/Acme/DressA/tex.png', content: 'png' },
       { name: 'Custom/Clothing/Female/Acme/DressA/thumb.png', content: 'png' },
+      {
+        name: 'Custom/Clothing/Female/Acme/DressA/Dress.vam',
+        content: JSON.stringify({
+          itemType: 'ClothingFemale',
+          uid: 'Acme:DressA',
+          displayName: 'DressA',
+          creatorName: 'Acme'
+        })
+      },
       { name: 'Custom/Clothing/Female/Acme/DressA/item.vaj', content: '{}' },
       { name: 'Custom/Clothing/Male/Acme/JacketB/item.jpg', content: 'jpg' },
       { name: 'Custom/Clothing/Male/Acme/JacketB/item.vaj', content: '{}' }
@@ -66,7 +75,7 @@ async function openRoute(page: Page, route: string): Promise<void> {
 }
 
 test('服饰索引：未索引弹窗→开始索引→落盘持久化→搜索与标签', async () => {
-  const { page, cleanup } = await launch()
+  const { page, root, cleanup } = await launch()
   try {
     await openRoute(page, 'resources/clothing')
 
@@ -106,9 +115,18 @@ test('服饰索引：未索引弹窗→开始索引→落盘持久化→搜索�
     await table.locator('.n-checkbox').first().click()
     await page.getByRole('button', { name: '编辑标签' }).click()
     const tagModal = page.locator('.n-modal').filter({ hasText: '编辑用户标签' })
-    await tagModal.locator('input').fill('夏季, 连衣裙')
+    await tagModal.locator('.n-input input').fill('夏季, 连衣裙')
+    await tagModal.getByText('替换内置标签').click()
     await tagModal.getByRole('button', { name: '应用' }).click()
     await expect(table).toContainText('夏季')
+
+    // P8：标签写 <gameRoot>/Custom/Clothing/... 的 .prefs 旁车，不修改 VAR
+    const prefsPath = join(root, 'Custom', 'Clothing', 'Female', 'Acme', 'DressA', 'Dress.prefs')
+    expect(existsSync(prefsPath)).toBe(true)
+    expect(JSON.parse(readFileSync(prefsPath, 'utf8'))).toEqual({
+      replaceBuiltInTags: 'true',
+      userTags: '夏季,连衣裙'
+    })
   } finally {
     await cleanup()
   }
