@@ -80,7 +80,7 @@ packages/contracts/           IPC 契约唯一事实源
 packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
   src/var-name.ts             VAR 文件名解析 / 格式化 / 版本比较
 
-docs/parity/deviations.md     与 1.2.2 的 29 条刻意差异及理由
+docs/parity/deviations.md     与 1.2.2 的 30 条刻意差异及理由
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
 docs/parity/capability-design.md   付费能力自研设计（P0–P7 已实现，P8 待做）
 docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单）
@@ -202,13 +202,13 @@ pnpm dist:portable   # 便携版
   重写为方案管理器（分组树/已选清单/生成链接/环境检查）；收藏和隐藏重写为筛选下拉
   + 总数/60 页分页 + 多选删除引用文件；服饰补两标签/标签筛选卡/来源树/按 VAR 分组；
   Hub 改 66px 头 + 通栏 webview；更新内容改发布页版式。
-  U17 对齐计划收口：A2–A8 / B1–B6 / C1–C6 落地（A1 下载管线除外）；服饰升级为
+  U17 对齐计划收口：A1–A8 / B1–B6 / C1–C6 落地；服饰升级为
   `.vam` 粒度并补「原文」抽屉，自动选择、变形分析、评分标注与趋势、LLM 流式、
   方案/合集备份、差异批量面板全部接入；趋势快照放独立 `StatisticsDatabase`（D-29）。
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **348 条单测/契约测试绿、53 条 E2E 绿**、三段构建成功。
+  **360 条单测/契约测试绿、53 条 E2E 绿**、三段构建成功。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、
@@ -236,10 +236,12 @@ pnpm dist:portable   # 便携版
 `preloadMorphs` 因实测 0 命中而恒为 null）、
 **统计评分标注与趋势洞察**（星级落 `varAnnotationTable`；扫描完成记快照，
 内容不变不重复记；快照放独立库 `StatisticsDatabase`，D-29）、
-**LLM 调用 / 流式**（端点用户自填，运行时登记进白名单，D-28）。
+**LLM 调用 / 流式**（端点用户自填，运行时登记进白名单，D-28）、
+**下载管线**（A1：Hub 包查询、进程内 HTTP 队列 3 并发/5 次退避重试/Range 续传/
+同名同大小跳过/500ms 聚合推送、外部浏览器分批打开；下载后由渲染层强制同步索引；
+第三方 CDN 受白名单限制，D-30）。
 
 **待实现**：
-- 下载管线（8 条 invoke + 14 条推送；`download.start` 抛 `notImplemented`，推送未接线）
 - 缩略图压缩（已选 pick-and-compress；`image.compressThumbnail` 仍抛 `notImplemented`）
 - AddonPackages 自动分类 K-1…K-7（设计已定，需新增 `classify.apply`，179 → 180）
 - 服饰深水区 C-3…C-7（重复 uid / 使用率 / 体积归因 / 材质替换 / 预设→服饰图）

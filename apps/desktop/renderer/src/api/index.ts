@@ -25,8 +25,8 @@ import type { RendererApi } from '../../../preload'
 type AsyncMethods<T> = {
   [K in keyof T]: T[K] extends (...args: infer A) => Promise<infer R>
     ? (...args: A) => Promise<R>
-    : T[K] extends (...args: infer A) => unknown
-      ? (...args: A) => Promise<unknown>
+    : T[K] extends (...args: infer A) => infer R
+      ? (...args: A) => R
       : T[K]
 }
 
@@ -70,12 +70,15 @@ function makeNamespace(namespace: string): Record<string, unknown> {
     {},
     {
       get(_t, method: string) {
-        return (...args: unknown[]): Promise<unknown> => {
+        return (...args: unknown[]): unknown => {
           const ns = (window.api as unknown as Record<string, Record<string, unknown>>)[namespace]
-          if (!ns || typeof ns[method] !== 'function') {
+          const fn = ns?.[method]
+          if (typeof fn !== 'function') {
             return Promise.reject(new ApiError('unknown_method', `未声明的 API：${namespace}.${method}`))
           }
-          return call(() => (ns[method] as (...a: unknown[]) => Promise<unknown>)(...args))
+          // 推送订阅（onXxx）返回取消订阅函数，不能包成 Promise。
+          if (method.startsWith('on')) return (fn as (...a: unknown[]) => unknown)(...args)
+          return call(() => (fn as (...a: unknown[]) => Promise<unknown>)(...args))
         }
       }
     }

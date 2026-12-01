@@ -257,29 +257,60 @@ export interface ClothingPageResult {
   pageSize: number
 }
 
-export interface DownloadRequest {
-  url: string
-  /** 目标目录绝对路径 */
-  targetDir: string
-  fileName?: string
+/**
+ * Hub 包信息（`download.getInfo` 的返回项）。
+ *
+ * 字段名与 1.2.2 的 `hub.virtamate.com/citizenx/api.php` 响应一致。
+ * Hub 查不到的包返回原版的占位形状（所有值为字符串 `"null"`），
+ * 调用方据此区分「无下载地址」而不是拿 `undefined` 猜。
+ */
+export interface HubPackageInfo {
+  filename: string
+  file_size: string
+  licenseType: string
+  package_id: string
+  resource_id: string
+  username: string
+  downloadUrl: string
 }
 
-export interface DownloadProgress {
-  index: number
-  fileName: string
-  percent: number
-  /** 字节/秒 */
-  speed: number
-  /** 剩余秒数，未知为 null */
-  etaSeconds: number | null
+/** 外部浏览器批量打开（原版 browserDownloadStart 的参数）。 */
+export interface BrowserDownloadRequest {
+  urls: string[]
+  /** 每批之间等待的秒数，默认 15 */
+  intervalSeconds?: number
+  /** 每批打开的数量，默认 5 */
+  batchSize?: number
 }
 
-export interface DownloadInfo {
+export interface BrowserBatchProgress {
+  indexStart: number
+  indexEnd: number
   total: number
+}
+
+export interface BrowserCountdownTick {
+  remaining: number
+}
+
+export interface DownloadRetryInfo {
+  attempt: number
+  maxRetries: number
+  error: string
+}
+
+export interface DownloadIndexFailure {
+  index: number
+  url: string
+  error: string
+}
+
+/** `download.varFiles` 的完成汇总（失败/跳过逐项已通过推送报告）。 */
+export interface DownloadBatchResult {
+  started: number
   completed: number
   failed: number
   skipped: number
-  state: 'idle' | 'running' | 'paused' | 'stopped' | 'finished'
 }
 
 export type ThemeMode = 'dark' | 'light' | 'auto'

@@ -2,15 +2,22 @@ import { contextBridge, ipcRenderer } from 'electron'
 import {
   CHANNEL,
   PUSH,
+  type BrowserBatchProgress,
+  type BrowserCountdownTick,
+  type BrowserDownloadRequest,
   type ChannelName,
   type DependencySession,
   type DepParseResult,
   type DirDetailEntry,
+  type DownloadBatchResult,
+  type DownloadIndexFailure,
+  type DownloadRetryInfo,
   type GameLaunchRequest,
   type LlmCallRequest,
   type LlmCallResult,
   type PrefKind,
   type ClothingItem,
+  type HubPackageInfo,
   type MorphItem,
   type MorphSummary,
   type SceneClothingRef,
@@ -98,15 +105,15 @@ const api = {
       invoke(CHANNEL.fsCreateFolderSymlink, link, target)
   },
   path: {
-    dirname: (p: string) => invoke(CHANNEL.pathGetDirname, p),
-    basename: (p: string) => invoke(CHANNEL.pathGetBasename, p),
-    join: (...parts: string[]) => invoke(CHANNEL.pathJoin, ...parts),
+    dirname: (p: string) => invoke<string>(CHANNEL.pathGetDirname, p),
+    basename: (p: string) => invoke<string>(CHANNEL.pathGetBasename, p),
+    join: (...parts: string[]) => invoke<string>(CHANNEL.pathJoin, ...parts),
     selectFile: (filters?: unknown) => invoke<string | null>(CHANNEL.pathSelectFile, filters),
     /** 另存为文本；用户取消返回 `null`。 */
     saveTextFile: (defaultName: string, content: string) =>
       invoke<string | null>(CHANNEL.pathSaveTextFile, defaultName, content),
-    selectFolder: () => invoke(CHANNEL.pathSelectFolder),
-    selectFolders: () => invoke(CHANNEL.pathSelectFolders),
+    selectFolder: () => invoke<string | null>(CHANNEL.pathSelectFolder),
+    selectFolders: () => invoke<string[]>(CHANNEL.pathSelectFolders),
     openFolder: (p: string) => invoke(CHANNEL.pathOpenFolder, p),
     openFile: (p: string) => invoke(CHANNEL.pathOpenFile, p),
     openFileLocation: (p: string) => invoke(CHANNEL.pathOpenFileLocation, p)
@@ -263,15 +270,37 @@ const api = {
       invoke(CHANNEL.settingsSetPreciseDependenciesMode, mode)
   },
   download: {
-    info: () => invoke(CHANNEL.downloadGetInfo),
-    start: (request: unknown) => invoke(CHANNEL.downloadStart, request),
-    pause: () => invoke(CHANNEL.downloadPause),
-    resume: () => invoke(CHANNEL.downloadResume),
-    stop: () => invoke(CHANNEL.downloadStop),
-    cancel: () => invoke(CHANNEL.downloadCancel),
-    onProgress: (cb: (p: unknown) => void) => subscribe(PUSH.downloadPercent, cb),
+    /** Hub 包信息；网络失败返回 null（原版行为），查不到的包是 `"null"` 占位。 */
+    info: (packageNames: string[]) =>
+      invoke<HubPackageInfo[] | null>(CHANNEL.downloadGetInfo, packageNames),
+    /** 外部浏览器批量打开（原版 browserDownloadStart）。 */
+    start: (request: BrowserDownloadRequest) =>
+      invoke<{ started: number; total: number }>(CHANNEL.downloadStart, request),
+    pause: () => invoke<boolean>(CHANNEL.downloadPause),
+    resume: () => invoke<boolean>(CHANNEL.downloadResume),
+    stop: () => invoke<boolean>(CHANNEL.downloadStop),
+    skip: () => invoke<boolean>(CHANNEL.downloadSkip),
+    cancel: () => invoke<boolean>(CHANNEL.downloadCancel),
+    /** 进程内 HTTP 队列；完成时返回汇总，过程中全部走推送。 */
+    varFiles: (urlList: string[], outputDir: string) =>
+      invoke<DownloadBatchResult>(CHANNEL.downloadVarFiles, urlList, outputDir),
+    onBatchDownloaded: (cb: (p: BrowserBatchProgress) => void) =>
+      subscribe(PUSH.downloadBatchDone, cb),
+    onCountdownTick: (cb: (p: BrowserCountdownTick) => void) =>
+      subscribe(PUSH.downloadCountdownTick, cb),
+    onBrowserComplete: (cb: () => void) => subscribe(PUSH.downloadComplete, cb),
+    onProgress: (cb: (percent: number) => void) => subscribe(PUSH.downloadPercent, cb),
+    onEta: (cb: (seconds: number) => void) => subscribe(PUSH.downloadEta, cb),
+    onSpeed: (cb: (kbps: number) => void) => subscribe(PUSH.downloadSpeed, cb),
+    onFilename: (cb: (filename: string) => void) => subscribe(PUSH.downloadFilename, cb),
+    onMessage: (cb: (message: string) => void) => subscribe(PUSH.downloadMessage, cb),
+    onProgressIndex: (cb: (done: number) => void) => subscribe(PUSH.downloadProgressIndex, cb),
+    onIndexSuccess: (cb: (index: number) => void) => subscribe(PUSH.downloadIndexSuccess, cb),
+    onIndexFailed: (cb: (failure: DownloadIndexFailure) => void) =>
+      subscribe(PUSH.downloadIndexFailed, cb),
+    onRetrying: (cb: (info: DownloadRetryInfo) => void) => subscribe(PUSH.downloadRetrying, cb),
     onFinished: (cb: () => void) => subscribe(PUSH.downloadFinished, cb),
-    onSkipped: (cb: (name: string) => void) => subscribe(PUSH.downloadSkipped, cb)
+    onSkipped: (cb: (filename: string) => void) => subscribe(PUSH.downloadSkipped, cb)
   },
   system: {
     openUrl: (url: string) => invoke(CHANNEL.systemOpenUrl, url),

@@ -1,47 +1,191 @@
-import { CHANNEL, AppError, ERROR_CODE } from '@vamtidy/contracts'
+import { BrowserWindow, shell } from 'electron'
+import {
+  AppError,
+  CHANNEL,
+  ERROR_CODE,
+  PUSH,
+  STORE_KEY,
+  type BrowserDownloadRequest,
+  type DownloadBatchResult,
+  type HubPackageInfo,
+  type PushName
+} from '@vamtidy/contracts'
 import { handle } from './router'
 import { createLogger } from '../log'
+import { getStore, getGameRoots } from '../store'
+import { assertInsideAny } from '../util/path-guard'
+import { assertHostAllowed } from '../net/whitelist'
+import { BrowserBatchDownloader } from '../services/download/browser-batch'
+import { fetchHubPackages } from '../services/download/hub'
+import { DownloadQueue } from '../services/download/queue'
 
 const log = createLogger('DownloadHandler')
 
 /**
- * 下载队列。完整实现（断点续传、限速、并发）留给下载域轮次；
- * 本轮先把通道形状与事件契约固定下来，避免 UI 依赖缺口。
+ * 下载域接线：调用语义对齐 1.2.2（见 services/download/*）。
+ *
+ * - `download.varFiles` 是进程内 HTTP 队列（真实进度推送）；
+ * - `download.start` 是「外部浏览器批量打开」，只有批次/倒计时推送；
+ * - `download.pause|resume|stop|skip` 只作用于浏览器批次（原版语义）；
+ * - `download.cancel` 只作用于 HTTP 队列。
  */
 
-interface DownloadTask {
-  url: string
-  targetDir: string
-  fileName?: string
-  state: 'queued' | 'running' | 'paused' | 'stopped' | 'done' | 'failed'
-  progress: number
+function sendPush(channel: PushName, payload?: unknown): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(channel, payload)
+  }
 }
 
-const queue: DownloadTask[] = []
+function asStringArray(value: unknown, what: string): string[] {
+  if (!Array.isArray(value)) {
+    throw new AppError(ERROR_CODE.invalidArgument, `${what} 必须是字符串数组`)
+  }
+  const out: string[] = []
+  for (const item of value) {
+    if (typeof item !== 'string') {
+      throw new AppError(ERROR_CODE.invalidArgument, `${what} 必须是字符串数组`)
+    }
+    out.push(item)
+  }
+  return out
+}
+
+function clampInteger(value: unknown, fallback: number, min: number, max: number): number {
+  const parsed = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(parsed)) return fallback
+  return Math.min(max, Math.max(min, Math.floor(parsed)))
+}
+
+let activeQueue: DownloadQueue | null = null
+let browserBatch: BrowserBatchDownloader | null = null
+
+function getBrowserBatch(): BrowserBatchDownloader {
+  if (browserBatch) return browserBatch
+  browserBatch = new BrowserBatchDownloader(
+    (url) => shell.openExternal(url),
+    (event) => {
+      if (event.type === 'batch') {
+        sendPush(PUSH.downloadBatchDone, event.progress)
+      } else if (event.type === 'tick') {
+        sendPush(PUSH.downloadCountdownTick, { remaining: event.remaining })
+      } else {
+        sendPush(PUSH.downloadComplete)
+      }
+    }
+  )
+  return browserBatch
+}
+
+function createQueue(): DownloadQueue {
+  const store = getStore()
+  const concurrency = clampInteger(store.get(STORE_KEY.downloadConcurrency), 3, 1, 16)
+  const speedLimitKBps = Math.max(
+    0,
+    Number(store.get(STORE_KEY.downloadSpeedLimitKBps)) || 0
+  )
+  return new DownloadQueue({
+    concurrency,
+    speedLimitKBps,
+    onEvent: (event) => {
+      switch (event.type) {
+        case 'percent':
+          sendPush(PUSH.downloadPercent, event.percent)
+          break
+        case 'eta':
+          sendPush(PUSH.downloadEta, event.seconds)
+          break
+        case 'speed':
+          sendPush(PUSH.downloadSpeed, event.kbps)
+          break
+        case 'filename':
+          sendPush(PUSH.downloadFilename, event.filename)
+          break
+        case 'message':
+          sendPush(PUSH.downloadMessage, event.message)
+          break
+        case 'progressIndex':
+          sendPush(PUSH.downloadProgressIndex, event.done)
+          break
+        case 'indexSuccess':
+          sendPush(PUSH.downloadIndexSuccess, event.index)
+          break
+        case 'indexFailed':
+          sendPush(PUSH.downloadIndexFailed, {
+            index: event.index,
+            url: event.url,
+            error: event.error
+          })
+          break
+        case 'retrying':
+          sendPush(PUSH.downloadRetrying, {
+            attempt: event.attempt,
+            maxRetries: event.maxRetries,
+            error: event.error
+          })
+          break
+        case 'skipped':
+          sendPush(PUSH.downloadSkipped, event.filename)
+          break
+        case 'finished':
+          sendPush(PUSH.downloadFinished)
+          break
+      }
+    }
+  })
+}
 
 export function registerDownloadHandlers(): void {
-  handle(CHANNEL.downloadGetInfo, () => ({
-    total: queue.length,
-    completed: queue.filter((t) => t.state === 'done').length,
-    failed: queue.filter((t) => t.state === 'failed').length,
-    skipped: 0,
-    state: queue.some((t) => t.state === 'running') ? 'running' : 'idle'
-  }))
+  handle(CHANNEL.downloadGetInfo, (_e, packageNames: unknown): Promise<HubPackageInfo[] | null> =>
+    fetchHubPackages(asStringArray(packageNames, 'packageNames'))
+  )
 
-  handle(CHANNEL.downloadStart, () => {
-    throw new AppError(
-      ERROR_CODE.notImplemented,
-      '下载功能尚未实现',
-      'HTTP 下载管线在下载域轮次实现；当前可用「打开 Hub 页面」手动下载'
-    )
+  handle(CHANNEL.downloadStart, (_e, request: BrowserDownloadRequest) => {
+    if (!request || typeof request !== 'object') {
+      throw new AppError(ERROR_CODE.invalidArgument, '缺少下载参数')
+    }
+    const urls = asStringArray(request.urls, 'urls')
+    if (urls.length === 0) {
+      throw new AppError(ERROR_CODE.invalidArgument, '没有可打开的下载链接')
+    }
+    for (const url of urls) assertHostAllowed(url)
+    const result = getBrowserBatch().start({
+      urls,
+      intervalSeconds: request.intervalSeconds,
+      batchSize: request.batchSize
+    })
+    log.info(`浏览器批量下载开始：${result.total} 个链接`)
+    return result
   })
 
-  handle(CHANNEL.downloadPause, () => true)
-  handle(CHANNEL.downloadResume, () => true)
-  handle(CHANNEL.downloadStop, () => true)
-  handle(CHANNEL.downloadSkip, () => true)
-  handle(CHANNEL.downloadCancel, () => true)
-  handle(CHANNEL.downloadVarFiles, () => ({ started: 0 }))
+  handle(CHANNEL.downloadPause, () => getBrowserBatch().pause())
+  handle(CHANNEL.downloadResume, () => getBrowserBatch().resume())
+  handle(CHANNEL.downloadStop, () => getBrowserBatch().stop())
+  handle(CHANNEL.downloadSkip, () => getBrowserBatch().skip())
 
-  log.info('download 通道已注册（实现待补）')
+  handle(CHANNEL.downloadCancel, () => activeQueue?.cancel() ?? false)
+
+  handle(
+    CHANNEL.downloadVarFiles,
+    async (_e, urlList: unknown, outputDir: unknown): Promise<DownloadBatchResult> => {
+      const urls = asStringArray(urlList, 'urlList')
+      if (typeof outputDir !== 'string' || outputDir.trim() === '') {
+        throw new AppError(ERROR_CODE.invalidArgument, '下载目录不能为空')
+      }
+      for (const url of urls) assertHostAllowed(url)
+      const targetDir = assertInsideAny(getGameRoots(), outputDir, '下载目录')
+      if (activeQueue?.isRunning) {
+        throw new AppError(ERROR_CODE.alreadyExists, '已有下载任务在进行', '请先取消当前任务')
+      }
+      const queue = createQueue()
+      activeQueue = queue
+      log.info(`HTTP 下载开始：${urls.length} 个文件 → ${targetDir}`)
+      try {
+        return await queue.run(urls, targetDir)
+      } finally {
+        if (activeQueue === queue) activeQueue = null
+      }
+    }
+  )
+
+  log.info('download 通道已注册（HTTP 队列 + 浏览器批量）')
 }

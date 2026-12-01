@@ -14,7 +14,7 @@
 
 | # | 项 | 类型 | 用户可感知 | 预估 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| A1 | 下载管线（8 条 invoke + 14 条推送） | 功能缺失 | 强 | 大（3–5 天） | 待做 |
+| A1 | 下载管线（8 条 invoke + 14 条推送） | 功能缺失 | 强 | 大（3–5 天） | **已完成**（白名单内，D-30） |
 | A2 | 预设写操作（删除 / 导出 / 复制带包） | 功能缺失（按钮无效） | 强 | 中（1 天） | **已完成** |
 | A3 | 收藏 / 隐藏的写入（`pref:set*` `pref:remove*`） | 功能缺失 | 中 | 小（0.5 天） | **已完成** |
 | A4 | 清理页三个标签（不被需要 / 旧版本 / 变形） | 功能缺失 | 强 | 大（3–4 天，含 P6 探测） | **已完成**（old/unused；变形归 A6） |
@@ -40,7 +40,7 @@
 **批次建议**：先做 A2/A3/A8/C3/C4/B1（都是半天级、用户能立刻感知），
 再按 A1 → A4/A6 → A5 → A7 推进大件。A1 与 A7 互不依赖，可并行。
 
-> **2026-12-01 更新**：A2–A8、B1–B6、C1–C6 已完成（A1 下载管线、B3 缩略图压缩除外）；
+> **2026-12-01 更新**：A1–A8、B1–B6、C1–C6 已完成（B3 缩略图压缩除外）；
 > 后续工作见 `capability-design.md` P8 与 `clothing-and-usage-design.md` C-3…C-7，
 > 以及 `addonpackages-auto-classify.md` K-1…K-7。
 
@@ -57,8 +57,11 @@
 `download-percent`、`download-eta`、`download-speed`、`download-filename`、
 `download-progress-index`、`download-index-success`、`download-index-failed`、
 `download-finished`、`download-retrying`、`download-skipped`）。
-流程：`browserDownloadStart` 让 Hub webview 触发下载 → 主进程接管
-`will-download` → 逐个文件推送 percent/speed/eta → 完成后写包索引。
+实测流程（**不是** `will-download`）：`browserDownloadStart` 用
+`shell.openExternal` 按批次打开 Hub 链接（默认 5 个/15 秒），真下载由外部浏览器完成；
+进程内下载走 `downloadVarFiles` —— axios 流式 GET、3 并发、5 次重试、Range 续传、
+30 秒停滞判定、500ms 聚合推送（percent / speed(KB/s) / eta / filename / message），
+完成后由渲染层写包索引。
 
 **本仓现状**：8 条通道全部已注册，但 `download.start` 抛 `not_implemented`、
 其余 7 条是 `() => true` / `{started:0}`；14 条推送无一实现；preload 只订阅了
@@ -69,7 +72,7 @@
 
 1. 没有下载队列与并发/限速（`downloadConcurrency`、`downloadSpeedLimitKBps`
    两个配置键已存在但没人读）。
-2. 没有 `session.on('will-download')` 接管。
+2. 没有真正的 HTTP 下载队列（原版也不接管 `will-download`）。
 3. 推送契约 17 条里有 15 条从未发出（`PUSH_COUNT` 守卫生效，但语义为空）。
 4. 下载完成的包没有写入 `PackageDatabase`（应复用 `syncLibraryOnce`）。
 
@@ -77,14 +80,31 @@
 
 | 步 | 内容 | 验收 |
 | --- | --- | --- |
-| 1 | 主进程 `services/download/queue.ts`：并发上限、限速、暂停/恢复/取消、重试 | 单测：并发不超限、取消后不再发推送 |
-| 2 | `will-download` 接管 → 发 percent/speed/eta/filename 推送 | E2E：本地起 http 服务下载假 var，断言进度与落盘 |
-| 3 | 完成后写 `PackageDatabase` + 刷新 `Database: N` | E2E：下载后状态条 +1 |
-| 4 | 渲染层订阅全部推送，四标签接真实队列 | E2E：暂停/恢复/取消三态 |
-| 5 | 白名单放行下载域（**需先确认是否允许 hub.virtamate.com 之外的 CDN**） | 契约测试 |
+| 1 | 主进程 `services/download/queue.ts`：并发上限、限速、取消、5 次退避重试 | 单测：并发不超限、取消后不再发推送 |
+| 2 | HTTP 队列 → 发 percent/speed/eta/filename/message 推送 | 单测：假 HTTP 流断言进度、落盘、重试与重定向 |
+| 3 | 完成后写 `PackageDatabase` + 刷新 `Database: N` | 渲染层在 `downloadFinished` 后 `syncLibraryOnce(force)` |
+| 4 | 渲染层订阅推送，四标签接真实队列 | 指定包下载 / 本地导入 / 缺失依赖补包 |
+| 5 | 白名单边界 | 初始 URL 与每次重定向都过 `assertHostAllowed` |
 
-**风险**：出站白名单（D-05）只允许两个主机；真实下载源可能在 CDN 上。
-**需先决策**：是否把下载限定为「仅白名单主机」。
+**落地（2026-12-01）**：
+
+- 新增 `services/download/{queue,hub,browser-batch}.ts`；
+  `ipc/download.ts` 从替身改为真实实现，preload 补全 8 个方法 + 14 个推送订阅。
+- 队列语义按原版实测：3 并发、5 次重试（1s→10s 退避）、Range 续传、416 删除半截
+  重来、同名同大小跳过、30 秒无数据判停滞、10 秒建连超时、500ms 聚合推送。
+  额外读取本仓既有的 `download.concurrency` / `download.speedLimitKBps` 配置。
+- `download.getInfo` 对齐 `citizenx/api.php` 的 `findPackages`，查不到的包返回
+  全 `"null"` 占位；`download.start` = 外部浏览器批量打开（批次 + 倒计时推送）。
+- 渲染层：指定包名 → Hub 解析 → 进程内下载或浏览器分批；本地 `.var` 复制进
+  `AddonPackages`；缺失依赖清单可直接解析下载；完成后强制同步库索引。
+- 测试：`download-service.test.ts` 12 条（并发、跳过、重试、取消、重定向白名单、
+  文件名解析、浏览器批次、Hub 占位）。E2E 未加：本地 HTTP 服务不在白名单内，
+  按第 5 步的安全选择不放开。
+
+**风险 / 决策**：出站白名单（D-05）只允许 `hub.virtamate.com` / `api.github.com`。
+本轮选择**不放宽**：Hub 返回第三方 CDN / 网盘链接时会以 `host_not_allowed` 失败，
+并在界面显式报错（见 D-30）。若后续确需第三方下载源，必须先改 `ALLOWED_HOSTS`
+与其契约测试，单独决策。
 
 ---
 
@@ -636,7 +656,7 @@ graph LR
 
 **第二批**：C6 接线 → A1（下载）、A4 的 `old`/`unused` 两标签、A7、B5。
 
-**仍需决策 / 待开工**：A1 的下载源白名单；B3 已选 pick-and-compress，
+**仍需决策 / 待开工**：B3 已选 pick-and-compress，
 落地方式（WASM/纯 JS）待定。A5 策略顺序与 B4 LLM 白名单例外已于 2026-11-30
 分别随 A5 / D-28 落地。
 

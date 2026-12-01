@@ -1,33 +1,29 @@
 <script setup lang="ts">
-import { computed, h, onMounted, ref } from 'vue'
+import { computed, h, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
-import { NButton, NDataTable, NIcon, NProgress, NTag, useMessage, type DataTableColumns } from 'naive-ui'
+import { NButton, NDataTable, NIcon, NInput, NProgress, NTag, useMessage, type DataTableColumns } from 'naive-ui'
 import PageTitle from '../../components/common/PageTitle.vue'
 import Panel from '../../components/common/Panel.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import TagTabs from '../../components/common/TagTabs.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
-import { api } from '../../api'
+import { api, ApiError } from '../../api'
 import { queryPackages } from '../../db/repositories'
+import { syncLibraryOnce } from '../../db/library-sync'
 import { useAppStore } from '../../stores/app'
-import type { DownloadInfo } from '@vamtidy/contracts'
 
 /**
  * 下载（原版 download）。
  *
- * 版面按 1.2.2 实测 DOM 重排（2026-11-29）：
- * - 四个下划线标签：包依赖下载 / 指定包下载 / 从本地导入 / 检索缺失依赖；
- * - 包依赖下载：大卡片空态「从添加包或预设开始」（下载图标 + 说明 +
- *   「添加包 / 添加预设」两个主次按钮 + 「前往检索」胶囊）；
- * - 检索缺失依赖：左检索区 + 右 360px 缺失依赖侧栏（依赖行 + 导出/开始导入）。
+ * 两个真实下载入口，语义对齐 1.2.2：
+ * - `download.varFiles`：进程内 HTTP 队列，进度/速度/ETA/文件名全部走推送；
+ * - `download.start`：外部浏览器分批打开链接（只有批次与倒计时推送）。
  *
- * 下载管线尚未实现：队列为空时明确说明，不伪造进度；分析入口保持禁用态
- * 并给出原因（不出现任何付费/赞助提示，D-09）。
+ * 版面按 1.2.2 实测 DOM 重排（2026-11-29）：四个下划线标签 +
+ * 包依赖大卡片空态 + 右 360px 缺失依赖侧栏。
  */
 
 const { t } = useI18n()
-const router = useRouter()
 const message = useMessage()
 const appStore = useAppStore()
 
@@ -43,11 +39,18 @@ interface DownloadRow {
 type TabKey = 'package' | 'specified' | 'local' | 'missing'
 
 const activeTab = ref<TabKey>('package')
-const info = ref<DownloadInfo | null>(null)
 const rows = ref<DownloadRow[]>([])
+const counters = ref({ total: 0, failed: 0, skipped: 0 })
+const processed = ref(0)
+const progressMessage = ref('')
+const lastFailure = ref('')
+const activeDownload = ref(false)
+const specifiedNames = ref('')
+const resolving = ref(false)
 const missingDeps = ref<string[]>([])
-/** 检索缺失依赖的进度（用户选中若干预设后逐个解析）。 */
 const scanningDeps = ref(false)
+const browserState = ref<{ remaining: number; indexStart: number; indexEnd: number; total: number } | null>(null)
+const unsubscribers: (() => void)[] = []
 
 const tabs = computed(() => [
   { key: 'package', label: t('pages.download.tabs.package') },
@@ -62,6 +65,27 @@ const statusLabel = computed<Record<DownloadRow['status'], string>>(() => ({
   done: t('pages.download.finished'),
   failed: t('pages.download.failed')
 }))
+
+/** 下载目标：活动库根的 AddonPackages（路径守卫会再校验一次）。 */
+const targetDir = computed(() => {
+  const root = appStore.activeGameRoot
+  if (!root) return ''
+  return `${root.replace(/[\\/]+$/, '')}/AddonPackages`
+})
+
+const counterItems = computed(() => [
+  {
+    key: 'queued',
+    label: t('pages.download.queued'),
+    value: Math.max(counters.value.total - processed.value, 0)
+  },
+  {
+    key: 'finished',
+    label: t('pages.download.finished'),
+    value: Math.max(processed.value - counters.value.failed, 0)
+  },
+  { key: 'failed', label: t('pages.download.failed'), value: counters.value.failed }
+])
 
 function formatSpeed(bytesPerSec: number): string {
   if (!bytesPerSec) return '—'
@@ -106,24 +130,206 @@ const columns = computed<DataTableColumns<DownloadRow>>(() => [
   }
 ])
 
-const counters = computed(() => [
-  { key: 'queued', label: t('pages.download.queued'), value: info.value?.total ?? 0 },
-  { key: 'finished', label: t('pages.download.finished'), value: info.value?.completed ?? 0 },
-  { key: 'failed', label: t('pages.download.failed'), value: info.value?.failed ?? 0 }
-])
+function ensureRow(): DownloadRow {
+  let row = rows.value[0]
+  if (!row) {
+    row = {
+      id: `batch-${Date.now()}`,
+      fileName: t('pages.download.running'),
+      percent: 0,
+      speed: 0,
+      etaSeconds: null,
+      status: 'queued'
+    }
+    rows.value = [row]
+  }
+  return row
+}
+
+function setBatchCounters(total: number): void {
+  counters.value = { total, failed: 0, skipped: 0 }
+  processed.value = 0
+  lastFailure.value = ''
+  progressMessage.value = ''
+}
+
+/** 队列完成后把新文件写进 PackageDatabase，并刷新状态条 Database: N。 */
+async function refreshLibraryAfterDownload(): Promise<void> {
+  const root = appStore.activeGameRoot
+  if (!root) return
+  try {
+    await syncLibraryOnce(root, { force: true })
+    await appStore.refreshDatabaseCount()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+function startVarDownload(urls: string[], label: string): void {
+  if (urls.length === 0) return
+  if (!targetDir.value) {
+    message.warning(t('pages.start.noRoot'))
+    return
+  }
+  if (activeDownload.value) {
+    message.warning(t('pages.download.alreadyRunning'))
+    return
+  }
+  activeDownload.value = true
+  setBatchCounters(urls.length)
+  rows.value = [
+    {
+      id: `batch-${Date.now()}`,
+      fileName: label,
+      percent: 0,
+      speed: 0,
+      etaSeconds: null,
+      status: 'queued'
+    }
+  ]
+  void api.download
+    .varFiles(urls, targetDir.value)
+    .then((result) => {
+      processed.value = result.completed + result.failed
+      counters.value.failed = result.failed
+      counters.value.skipped = result.skipped
+      const row = rows.value[0]
+      if (row) {
+        row.percent = result.failed > 0 ? row.percent : 100
+        row.status = result.failed > 0 ? 'failed' : 'done'
+      }
+      if (result.failed === 0) message.success(t('pages.download.downloadDone', { n: result.completed }))
+    })
+    .catch((error) => {
+      const row = rows.value[0]
+      if (row) row.status = 'failed'
+      if (error instanceof ApiError && error.code === 'aborted') {
+        message.info(t('pages.download.downloadCanceled'))
+        return
+      }
+      message.error(error instanceof Error ? error.message : String(error))
+    })
+    .finally(() => {
+      activeDownload.value = false
+    })
+}
+
+async function cancelDownload(): Promise<void> {
+  try {
+    const canceled = await api.download.cancel()
+    if (!canceled) message.info(t('pages.download.nothingToCancel'))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+/** Hub 查询 → 拿到下载地址；查不到的包以 `"null"` 占位返回。 */
+async function resolveUrls(names: string[]): Promise<string[] | null> {
+  const clean = [...new Set(names.map((name) => name.trim()).filter(Boolean))]
+  if (clean.length === 0) return []
+  if (!targetDir.value) {
+    message.warning(t('pages.start.noRoot'))
+    return null
+  }
+  resolving.value = true
+  try {
+    const infos = await api.download.info(clean)
+    if (!infos) {
+      message.error(t('pages.download.hubLookupFailed'))
+      return null
+    }
+    const urls = infos.map((info) => info.downloadUrl).filter((url) => url && url !== 'null')
+    if (urls.length === 0) {
+      message.warning(t('pages.download.noResolvedUrls', { n: clean.length }))
+      return null
+    }
+    if (urls.length < clean.length) {
+      message.warning(t('pages.download.partialResolved', { found: urls.length, missing: clean.length - urls.length }))
+    }
+    return urls
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+    return null
+  } finally {
+    resolving.value = false
+  }
+}
+
+function parseNames(input: string): string[] {
+  return input.split(/[\n,;]+/).map((name) => name.trim()).filter(Boolean)
+}
+
+async function downloadSpecified(): Promise<void> {
+  const urls = await resolveUrls(parseNames(specifiedNames.value))
+  if (!urls) return
+  startVarDownload(urls, t('pages.download.batchLabel', { n: urls.length }))
+}
+
+async function browserSpecified(): Promise<void> {
+  const urls = await resolveUrls(parseNames(specifiedNames.value))
+  if (!urls) return
+  try {
+    const started = await api.download.start({ urls, intervalSeconds: 15, batchSize: 5 })
+    message.success(t('pages.download.browserStarted', { n: started.total }))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function browserPause(): Promise<void> {
+  await api.download.pause().catch(() => undefined)
+}
+
+async function browserResume(): Promise<void> {
+  await api.download.resume().catch(() => undefined)
+}
+
+async function browserSkip(): Promise<void> {
+  await api.download.skip().catch(() => undefined)
+}
+
+async function browserStop(): Promise<void> {
+  await api.download.stop().catch(() => undefined)
+  browserState.value = null
+}
+
+async function downloadMissing(): Promise<void> {
+  if (missingDeps.value.length === 0) return
+  const urls = await resolveUrls(missingDeps.value)
+  if (!urls) return
+  startVarDownload(urls, t('pages.download.batchLabel', { n: urls.length }))
+}
+
+/** 本地导入：选一个 .var 复制到活动库根的 AddonPackages，再同步索引。 */
+async function importLocal(): Promise<void> {
+  if (!targetDir.value) {
+    message.warning(t('pages.start.noRoot'))
+    return
+  }
+  try {
+    const picked = await api.path.selectFile([{ name: 'VAR', extensions: ['var'] }])
+    if (!picked) return
+    const name = await api.path.basename(picked)
+    const target = await api.path.join(targetDir.value, name)
+    const result = (await api.fs.copyFiles([{ from: picked, to: target }])) as {
+      done: number
+      aborted: boolean
+      failed: { reason: string }[]
+    }
+    if (result.done > 0) {
+      message.success(t('pages.download.importDone', { name }))
+      await refreshLibraryAfterDownload()
+    } else {
+      message.error(result.failed[0]?.reason ?? t('pages.download.importFailed'))
+    }
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
 
 /**
- * 检索缺失依赖（alignment-plan B2）。
- *
- * 回归：这个标签有完整 UI，但 `missingDeps` 永远是空数组，`pickVar` 只弹
- * 「未实现」。现在真的算：
- *
- * 1. 用户选一个或多个预设（`.vap` / 场景 `.json`）；
- * 2. 走既有 `capsule.presetDepsBegin/Get` 解析出这些预设引用的包名；
- * 3. 与 `PackageDatabase` 里已入库的 `creator.packageName` 求差；
- * 4. 差集即是缺失依赖。
- *
- * **不需要新增通道**，全部是既有能力接线。
+ * 检索缺失依赖（alignment-plan B2）：用户选预设 → 解析引用 → 与库内包求差。
+ * 结果可直接交给 Hub 查询并下载。
  */
 async function pickPreset(): Promise<void> {
   const root = appStore.activeGameRoot
@@ -131,8 +337,6 @@ async function pickPreset(): Promise<void> {
     message.warning(t('pages.start.noRoot'))
     return
   }
-  // 单选：`path.selectFiles` 不在契约内，另开通道会动 182 基线与守卫。
-  // 缺失依赖检索一次一个预设已够用；批量可选走「指定包下载」标签。
   const picked = await api.path.selectFile([
     { name: 'Preset', extensions: ['vap', 'json'] },
     { name: 'All', extensions: ['*'] }
@@ -152,7 +356,6 @@ async function pickVar(): Promise<void> {
   await analyzeMissingDeps([picked], root)
 }
 
-/** 解析给定预设引用的包，与库内已有包求差，结果写进 `missingDeps`。 */
 async function analyzeMissingDeps(files: string[], root: string): Promise<void> {
   scanningDeps.value = true
   let sessionId = ''
@@ -174,7 +377,6 @@ async function analyzeMissingDeps(files: string[], root: string): Promise<void> 
       }
     }
 
-    // 库内已有：`creator.packageName`（不含版本号，任一版本即算满足）
     const installed = new Set<string>()
     for (const record of await queryPackages(root)) {
       installed.add(`${record.creator}.${record.packageName}`.toLowerCase())
@@ -195,7 +397,6 @@ async function analyzeMissingDeps(files: string[], root: string): Promise<void> 
   }
 }
 
-/** 导出缺失清单为文本（每行一个包名），供用户拿去找包。 */
 async function exportMissing(): Promise<void> {
   if (missingDeps.value.length === 0) return
   try {
@@ -207,12 +408,66 @@ async function exportMissing(): Promise<void> {
   }
 }
 
-onMounted(async () => {
-  try {
-    info.value = (await api.download.info()) as DownloadInfo
-  } catch {
-    info.value = null
-  }
+onMounted(() => {
+  unsubscribers.push(
+    api.download.onFilename((filename) => {
+      const row = ensureRow()
+      row.fileName = filename
+      row.status = 'running'
+    }),
+    api.download.onProgress((percent) => {
+      const row = ensureRow()
+      row.percent = percent
+      row.status = 'running'
+    }),
+    api.download.onSpeed((kbps) => {
+      ensureRow().speed = kbps * 1024
+    }),
+    api.download.onEta((seconds) => {
+      ensureRow().etaSeconds = seconds
+    }),
+    api.download.onMessage((text) => {
+      // download.message 与 VAR 差异批量共用；差异推送是对象，不能当文案。
+      if (typeof text === 'string') progressMessage.value = text
+    }),
+    api.download.onProgressIndex((done) => {
+      processed.value = done
+    }),
+    api.download.onIndexFailed((failure) => {
+      counters.value.failed++
+      lastFailure.value = failure.error
+    }),
+    api.download.onRetrying((info) => {
+      lastFailure.value = t('pages.download.retrying', { attempt: info.attempt, max: info.maxRetries })
+    }),
+    api.download.onSkipped(() => {
+      counters.value.skipped++
+    }),
+    api.download.onFinished(() => {
+      activeDownload.value = false
+      progressMessage.value = ''
+      const row = rows.value[0]
+      if (row) {
+        row.percent = 100
+        row.status = 'done'
+      }
+      void refreshLibraryAfterDownload()
+    }),
+    api.download.onBatchDownloaded((progress) => {
+      browserState.value = { ...progress, remaining: browserState.value?.remaining ?? 0 }
+    }),
+    api.download.onCountdownTick((tick) => {
+      if (browserState.value) browserState.value.remaining = tick.remaining
+    }),
+    api.download.onBrowserComplete(() => {
+      browserState.value = null
+    })
+  )
+})
+
+onUnmounted(() => {
+  for (const unsubscribe of unsubscribers) unsubscribe()
+  unsubscribers.length = 0
 })
 </script>
 
@@ -227,10 +482,17 @@ onMounted(async () => {
       <Panel class="download__stage" padded>
         <!-- 原版空态卡里没有计数条：只有队列非空时才显示三个计数 -->
         <div v-if="rows.length > 0" class="download__counters">
-          <div v-for="counter in counters" :key="counter.key" class="download__counter">
+          <div v-for="counter in counterItems" :key="counter.key" class="download__counter">
             <span class="download__counter-label">{{ counter.label }}</span>
             <span class="download__counter-value vt-num">{{ counter.value }}</span>
           </div>
+        </div>
+
+        <div v-if="rows.length > 0" class="download__toolbar">
+          <span class="download__progress-message">{{ lastFailure || progressMessage }}</span>
+          <NButton size="small" :disabled="!activeDownload" @click="cancelDownload">
+            {{ t('pages.download.cancelDownload') }}
+          </NButton>
         </div>
 
         <NDataTable
@@ -267,18 +529,74 @@ onMounted(async () => {
       </Panel>
     </template>
 
-    <!-- ── 指定包下载 / 从本地导入：真实入口未实现，说明清楚 ── -->
-    <Panel v-else-if="activeTab !== 'missing'" class="download__stage" padded>
-      <EmptyState
-        :description="t('pages.download.notReady')"
-        :hint="t('pages.download.notReadyHint')"
-      >
-        <template #action>
-          <NButton secondary @click="router.push('/launch/hub')">
-            {{ t('pages.download.openHub') }}
+    <!-- ── 指定包下载：输入包名 → Hub 查地址 → 进程内队列 / 浏览器分批 ── -->
+    <Panel v-else-if="activeTab === 'specified'" class="download__stage" padded>
+      <div class="download__form">
+        <p class="download__form-hint">
+          {{ t('pages.download.specifiedHint', { dir: targetDir }) }}
+        </p>
+        <NInput
+          v-model:value="specifiedNames"
+          type="textarea"
+          :rows="6"
+          :placeholder="t('pages.download.packageNamesPlaceholder')"
+        />
+        <div class="download__form-actions">
+          <NButton
+            type="primary"
+            :loading="resolving"
+            :disabled="!specifiedNames.trim()"
+            @click="downloadSpecified"
+          >
+            {{ t('pages.download.resolveAndDownload') }}
           </NButton>
-        </template>
-      </EmptyState>
+          <NButton
+            secondary
+            :loading="resolving"
+            :disabled="!specifiedNames.trim()"
+            @click="browserSpecified"
+          >
+            {{ t('pages.download.browserDownload') }}
+          </NButton>
+        </div>
+        <div v-if="browserState" class="download__browser">
+          <span>
+            {{
+              t('pages.download.browserBatch', {
+                start: browserState.indexStart,
+                end: browserState.indexEnd,
+                total: browserState.total
+              })
+            }}
+          </span>
+          <span v-if="browserState.remaining > 0">
+            {{ t('pages.download.countdown', { seconds: browserState.remaining }) }}
+          </span>
+          <NButton size="tiny" secondary @click="browserPause">
+            {{ t('pages.download.pause') }}
+          </NButton>
+          <NButton size="tiny" secondary @click="browserResume">
+            {{ t('pages.download.resume') }}
+          </NButton>
+          <NButton size="tiny" secondary @click="browserSkip">
+            {{ t('pages.download.skip') }}
+          </NButton>
+          <NButton size="tiny" secondary @click="browserStop">
+            {{ t('pages.download.stop') }}
+          </NButton>
+        </div>
+      </div>
+    </Panel>
+
+    <!-- ── 从本地导入：复制 .var 到 AddonPackages 后同步索引 ── -->
+    <Panel v-else-if="activeTab === 'local'" class="download__stage" padded>
+      <div class="download__form">
+        <p class="download__form-hint">{{ t('pages.download.localHint', { dir: targetDir }) }}</p>
+        <div class="download__form-actions">
+          <NButton type="primary" @click="importLocal">{{ t('pages.download.importVar') }}</NButton>
+          <NButton secondary @click="pickVar">{{ t('pages.download.addVar') }}</NButton>
+        </div>
+      </div>
     </Panel>
 
     <!-- ── 检索缺失依赖：左检索区 + 右缺失侧栏 ── -->
@@ -318,7 +636,12 @@ onMounted(async () => {
           <NButton size="small" :disabled="missingDeps.length === 0" @click="exportMissing">
             {{ t('pages.download.exportMissing') }}
           </NButton>
-          <NButton size="small" :disabled="missingDeps.length === 0">
+          <NButton
+            size="small"
+            :loading="resolving"
+            :disabled="missingDeps.length === 0"
+            @click="downloadMissing"
+          >
             {{ t('pages.download.startImport') }}
           </NButton>
         </footer>
@@ -351,6 +674,51 @@ onMounted(async () => {
   gap: var(--vt-space-4);
   /* 原版 n-card__content 实测 padding: 12px 16px */
   padding: 12px 16px;
+}
+
+/* 队列工具条：进度文案 + 取消 */
+.download__toolbar {
+  display: flex;
+  gap: var(--vt-space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.download__progress-message {
+  overflow: hidden;
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 指定包下载 / 本地导入的输入区 */
+.download__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+  max-width: 760px;
+}
+
+.download__form-hint {
+  margin: 0;
+  font-size: var(--vt-font-size-base);
+  line-height: 1.7;
+  color: var(--vt-text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+.download__form-actions {
+  display: flex;
+  gap: var(--vt-space-3);
+}
+
+.download__browser {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-3);
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
 }
 
 /* 计数条：小 KPI */
