@@ -1,9 +1,8 @@
 # 服饰资源设计 + VaM 使用痛点与功能建议
 
 > 状态：**设计与建议文档，不含代码改动**。实测日 2026-11-30。
-> **实施状态（2026-12-01）**：C-1 已完成（alignment-plan A7）；C-2 完成变体归属，
-> 变体缩略图未做；**C-3…C-7 已完成**（重复 uid / 使用率 / 体积归因 / 材质替换 /
-> 预设引用图，见 §9）。Q1/Q3/Q4 仍只影响 C-2/P8 的后续取舍。
+> **实施状态（2026-12-01）**：C-1、C-2、C-3…C-7 全部完成；C-2 的变体归属、
+> 逐变体缩略图与变体浏览器已落地（见 §9）。Q1/Q3/Q4 仍只影响 P8 的后续取舍。
 > 取证方式：直接扫描本机真实 VaM 库 `F:/VAM`，逐个解包读 `AddonPackages/**/*.var` 内的
 > 中央目录与 `.vam` / `.vaj` / `.vap` 真实内容，并读取 `Custom/` 下的散装资产与
 > `Custom/Atom/Person/Clothing/` 的 68 个服装预设。**表中每个数字都可由 §8 的命令复现。**
@@ -573,6 +572,14 @@ enabled 引用去重 **500** 个 internalId，与 §0 的 68 / 500 一致。
 **索引版本**：`ClothingIndexService` schema 从 1 升到 2（新增 `sizeBytes` /
 `textureOnly`），旧索引视为过期，进入服饰页会重新提示索引；用户标签按原键保留。
 
-**验证**：`clothing-insights.test.ts`（6）、`clothing-index.test.ts`（12）、
-`clothing-index.spec.ts` 深水区 E2E（真实 Electron：3 个 VAR + 1 个预设 →
-重复组/预设引用/材质替换/体积归因四条链路）。
+**C-2 补充（2026-12-01）**：`listVariantEntries` 按 `.vap` 主干配对同级图片
+（实测 `..._Black.vap` ↔ `..._Black.jpg`）；索引 schema 3 持久化 `thumbnailPath`。
+新增 `clothing.getVariants`（契约 181 → 182）与「变体浏览」标签：24/页
+（索引上限从旧版 200 提到 500，覆盖实测 452），
+优先变体图、无图回退物品缩略图。实测本机 68 个预设的 500 个引用与 452 变体
+目录均按同名主干配对，不共用目录首图。
+
+**验证**：`clothing-insights.test.ts`（6）、`clothing-index.test.ts`（13）、
+`packages/vam-formats/tests/clothing.test.ts`（19）；
+`clothing-index.spec.ts` E2E（真实 Electron：3 个 VAR + 1 个预设 →
+重复组/预设引用/材质替换/体积归因/变体缩略图五条链路）。

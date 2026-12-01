@@ -655,7 +655,7 @@ U0/U1 是全局前置，先做；U2 影响面最大，需一页一页迁。
 | VAR 差异对比 | **已接入（2026-11-29，P4）**。清理页组行「对比」按钮打开 `VarDiffModal`，走 `capsule.varDiffEntries` 真实中央目录 diff；A/B 可换选与交换，状态/筛选/打包提示见 D-22；批量结果面板已由 B6 接入（2026-11-30，`BatchDiffPanel`） |
 | 预设扫描 | **已接入**。`PresetPage` 的 `rows` 与依赖缺口标记使用真实解析结果 |
 | 统计聚合 | **已接入基础指标 + 评分/趋势**。`DataStatisticsPage` 复用同一扫描结果，展示 VAR 数、字节、作者、重复占用、多版本包与大小分布；评分落 `varAnnotationTable`，趋势快照落 `StatisticsDatabase`（2026-12-01） |
-| 服饰索引 | **已接入（2026-11-29，P7 首版）**。`ClothingPage` 走 `clothing.getCachePage/getCacheMeta` 真实索引；进入页 `prepareIndex` 检测未索引 VAR 弹「跳过/开始索引」；缩略图经 `clothing.getThumbnail` 读包内图片转 base64；性别侧栏 + 搜索 + 分页 + 用户标签回写。已升级为 `.vam` 粒度并补「原文」抽屉（2026-11-30，D-25）；跨包去重/使用率/材质替换/体积归因/预设图已补（C-3…C-7，2026-12-01）；变体缩略图仍待 C-2 |
+| 服饰索引 | **已接入（2026-11-29，P7 首版）**。`ClothingPage` 走 `clothing.getCachePage/getCacheMeta` 真实索引；进入页 `prepareIndex` 检测未索引 VAR 弹「跳过/开始索引」；缩略图经 `clothing.getThumbnail` 读包内图片转 base64；性别侧栏 + 搜索 + 分页 + 用户标签回写。已升级为 `.vam` 粒度并补「原文」抽屉（2026-11-30，D-25）；跨包去重/使用率/材质替换/体积归因/预设图已补（C-3…C-7，2026-12-01）；变体缩略图/变体浏览已补（C-2，2026-12-01） |
 | 依赖解析 | **已接入（2026-11-30，B2）**。选预设后经 `presetDepsBegin/Get` 与包索引求差，填充 `DownloadPage` 的 `missingDeps`，可导出缺失清单 |
 | 下载队列 | **已接入（2026-12-01，A1）**。`DownloadPage` 订阅下载推送；指定包名经 Hub 解析后走进程内 HTTP 队列（进度/速度/ETA/重试/跳过），或按批次在外部浏览器打开；本地 `.var` 复制进 `AddonPackages`；完成后强制同步库索引。第三方 CDN 受白名单限制（D-30） |
 | 开始页库根与启动 | **已接入**。开始页与顶栏共用 `useGameLaunch`；自动/自定义目标经路径守卫后调用 `shell.openPath`，不拼命令行 |
@@ -888,5 +888,4 @@ IPC 仍为 182 条；配置键从 15 增至 17（`start.commonFolders` /
 ### 16.5 仍缺（明确未实现，不伪造）
 
 预设缩略图（通道返回 null）、
-服饰变体缩略图（C-2 剩余）。
 AddonPackages 自动分类 K-1…K-7 已实现（清理页第 5 标签，2026-12-01）。

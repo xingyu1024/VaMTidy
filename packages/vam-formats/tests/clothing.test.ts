@@ -131,16 +131,23 @@ describe('listVamEntries / listVariantEntries（A7 / C-2）', () => {
     const entries = [
       { path: 'Custom/Clothing/Female/Acme/Dress/item.vam' },
       { path: 'Custom/Clothing/Female/Acme/Dress/item_Red.vap' },
+      { path: 'Custom/Clothing/Female/Acme/Dress/item_Red.jpg' },
       { path: 'Custom/Clothing/Female/Acme/Dress/item_Blue.vap' },
+      { path: 'Custom/Clothing/Female/Acme/Dress/item_Blue.png' },
       // 同目录另一件衣服（目录里可有 69 份 .vam），它的变体不该挂到 item 上
       { path: 'Custom/Clothing/Female/Acme/Dress/other.vam' },
       { path: 'Custom/Clothing/Female/Acme/Dress/other_Green.vap' },
+      { path: 'Custom/Clothing/Female/Acme/Dress/other_Green.jpg' },
       { path: 'Custom/Clothing/Female/Acme/Dress/item.vap.bak' },
       // 目录外的预设
       { path: 'Custom/Atom/Person/Clothing/Preset.vap' }
     ]
     const variants = listVariantEntries(entries, 'Custom/Clothing/Female/Acme/Dress/item.vam')
     expect(variants.map((row) => row.name)).toEqual(['Blue', 'Red'])
+    expect(variants.map((row) => row.thumbnailPath)).toEqual([
+      'Custom/Clothing/Female/Acme/Dress/item_Blue.png',
+      'Custom/Clothing/Female/Acme/Dress/item_Red.jpg'
+    ])
     expect(variants.some((row) => row.internalPath.includes('Preset.vap'))).toBe(false)
   })
 

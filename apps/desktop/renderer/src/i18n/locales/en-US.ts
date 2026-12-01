@@ -479,6 +479,10 @@ export default {
       colSize: 'Size',
       colCreator: 'Creator',
       colGender: 'Section',
+      variantSearchPlaceholder: 'Search variant, item, uid or package',
+      variantCount: '{n} variants',
+      variantEmpty: 'No variants',
+      variantEmptyHint: 'Indexed items with .vap files appear here.',
       colUsage: 'Preset usage',
       usageUnknown: 'Usage unknown',
       unused: 'Never used',
@@ -537,6 +541,7 @@ export default {
       tabs: {
         all: 'All clothing',
         byVar: 'By VAR',
+        variants: 'Variants',
         duplicates: 'Duplicates',
         presets: 'Preset usage',
         texture: 'Texture overrides',

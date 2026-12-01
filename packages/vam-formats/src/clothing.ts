@@ -266,13 +266,21 @@ export function listVamEntries(
 export function listVariantEntries(
   entries: ClothingPathEntry[],
   vamPath: string
-): { internalPath: string; name: string }[] {
+): { internalPath: string; name: string; thumbnailPath?: string }[] {
   const slash = vamPath.lastIndexOf('/')
   if (slash < 0) return []
   const folderPrefix = vamPath.slice(0, slash + 1).toLowerCase()
   const vamStem = stemOf(vamPath)
   const vamStemKey = vamStem.toLowerCase()
-  const out: { internalPath: string; name: string }[] = []
+  // 实测变体图与 .vap 同主干：`..._Black.vap` ↔ `..._Black.jpg`。
+  // 按目录共享一张图会让 452 个变体看起来一模一样，必须逐变体配对。
+  const imageByStem = new Map<string, string>()
+  for (const entry of entries) {
+    const lower = entry.path.toLowerCase()
+    if (!lower.startsWith(folderPrefix) || !IMAGE_RE.test(lower)) continue
+    imageByStem.set(stemOf(entry.path).toLowerCase(), entry.path)
+  }
+  const out: { internalPath: string; name: string; thumbnailPath?: string }[] = []
   for (const entry of entries) {
     const lower = entry.path.toLowerCase()
     if (!lower.startsWith(folderPrefix) || !VAP_RE.test(lower)) continue
@@ -281,7 +289,12 @@ export function listVariantEntries(
     if (vapStemKey !== vamStemKey && !vapStemKey.startsWith(`${vamStemKey}_`)) continue
     // 变体名保留原始大小写（`_Blue.vap` → `Blue`）
     const suffix = vapStemKey === vamStemKey ? vamStem : vapStem.slice(vamStem.length + 1)
-    out.push({ internalPath: entry.path, name: suffix })
+    const thumbnailPath = imageByStem.get(vapStemKey)
+    out.push({
+      internalPath: entry.path,
+      name: suffix,
+      ...(thumbnailPath ? { thumbnailPath } : {})
+    })
   }
   return out.sort((a, b) => a.name.localeCompare(b.name))
 }

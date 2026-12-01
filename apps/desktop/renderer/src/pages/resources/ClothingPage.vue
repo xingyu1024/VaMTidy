@@ -26,6 +26,7 @@ import Skeleton from '../../components/common/Skeleton.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import ClothingIndexModal from '../../components/clothing/ClothingIndexModal.vue'
 import ClothingInsightsPanel from '../../components/clothing/ClothingInsightsPanel.vue'
+import ClothingVariantsPanel from '../../components/clothing/ClothingVariantsPanel.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import type {
@@ -57,7 +58,7 @@ const appStore = useAppStore()
 type ViewMode = 'card' | 'table'
 type GenderFilter = 'all' | 'Female' | 'Male'
 type UsageFilter = 'all' | 'used' | 'unused'
-type TabKey = 'all' | 'byVar' | 'duplicates' | 'presets' | 'texture' | 'size'
+type TabKey = 'all' | 'byVar' | 'variants' | 'duplicates' | 'presets' | 'texture' | 'size'
 
 const view = ref<ViewMode>('card')
 /** 原版两个标签页：所有服饰 / 按Var查看（后者按所属 VAR 聚合展示）。 */
@@ -178,8 +179,10 @@ async function refresh(): Promise<void> {
 }
 
 const isInsightsTab = computed(
-  () => activeTab.value !== 'all' && activeTab.value !== 'byVar'
+  () => activeTab.value !== 'all' && activeTab.value !== 'byVar' && activeTab.value !== 'variants'
 )
+const isVariantTab = computed(() => activeTab.value === 'variants')
+const isSpecialTab = computed(() => isInsightsTab.value || isVariantTab.value)
 
 const insightsMode = computed<'duplicates' | 'texture' | 'presets' | 'size'>(() =>
   activeTab.value === 'duplicates' ||
@@ -428,6 +431,7 @@ const varGroups = computed(() => {
 const tabs = computed(() => [
   { key: 'all', label: t('pages.clothing.tabs.all') },
   { key: 'byVar', label: t('pages.clothing.tabs.byVar') },
+  { key: 'variants', label: t('pages.clothing.tabs.variants') },
   { key: 'duplicates', label: t('pages.clothing.tabs.duplicates') },
   { key: 'presets', label: t('pages.clothing.tabs.presets') },
   { key: 'texture', label: t('pages.clothing.tabs.texture') },
@@ -447,6 +451,7 @@ watch([gender, page, pageSize, usageFilter], () => {
 })
 
 watch(activeTab, (tab) => {
+  if (tab === 'variants') return
   if (tab === 'duplicates' || tab === 'presets' || tab === 'texture' || tab === 'size') {
     if (!insights.value && !insightsLoading.value) void loadInsights()
   } else {
@@ -492,7 +497,7 @@ onMounted(async () => {
       </NButton>
     </div>
 
-    <div v-if="hasRoot && !isInsightsTab" class="clothing__filters">
+    <div v-if="hasRoot && !isSpecialTab" class="clothing__filters">
       <NInput
         v-model:value="keyword"
         :placeholder="t('pages.clothing.searchPlaceholder')"
@@ -537,7 +542,7 @@ onMounted(async () => {
     </div>
 
     <!-- 原版「标签筛选」卡：部位 / 种类两组复选框 + 已选计数 + 清除 + 展开开关 -->
-    <Panel v-if="hasRoot && !isInsightsTab" class="clothing__tag-card">
+    <Panel v-if="hasRoot && !isSpecialTab" class="clothing__tag-card">
       <div class="clothing__tag-head">
         <h2 class="clothing__tag-title">{{ t('pages.clothing.tagFilterTitle') }}</h2>
         <div class="clothing__tag-head-actions">
@@ -575,7 +580,7 @@ onMounted(async () => {
     </Panel>
 
     <div class="clothing__explorer">
-      <Panel v-if="!isInsightsTab" class="clothing__source" :title="t('pages.clothing.genderFilter')">
+      <Panel v-if="!isSpecialTab" class="clothing__source" :title="t('pages.clothing.genderFilter')">
         <div class="clothing__tree">
           <!-- 原版 sidebar-card：header 12/16 + content 无内边距的 n-tree（行内自带 12px） -->
           <button
@@ -595,8 +600,10 @@ onMounted(async () => {
       <section class="clothing__main">
 
         <Panel class="clothing__body" padded>
+          <ClothingVariantsPanel v-if="isVariantTab" />
+
           <ClothingInsightsPanel
-            v-if="isInsightsTab"
+            v-else-if="isInsightsTab"
             :mode="insightsMode"
             :insights="insights"
             :loading="insightsLoading"
@@ -746,7 +753,7 @@ onMounted(async () => {
           </EmptyState>
         </Panel>
 
-        <Panel v-if="!isInsightsTab" class="clothing__footer">
+        <Panel v-if="!isSpecialTab" class="clothing__footer">
           <div class="clothing__footer-inner">
             <span class="clothing__summary">
               {{

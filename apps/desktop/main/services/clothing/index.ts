@@ -6,6 +6,9 @@ import type {
   ClothingItem,
   ClothingPageRequest,
   ClothingPageResult,
+  ClothingVariantEntry,
+  ClothingVariantPageRequest,
+  ClothingVariantPageResult,
   UnindexedClothingVar
 } from '@vamtidy/contracts'
 import {
@@ -47,7 +50,7 @@ interface IndexedVar {
   items: ClothingItem[]
 }
 
-const SCHEMA_VERSION = 2 as const
+const SCHEMA_VERSION = 3 as const
 
 interface IndexFile {
   schemaVersion: typeof SCHEMA_VERSION
@@ -56,8 +59,8 @@ interface IndexFile {
 const MAX_THUMB_BYTES = 4 * 1024 * 1024
 /** `.vam` 元数据实测 150–200 字节；给 64 KB 余量防止畸形文件拖库。 */
 const MAX_VAM_BYTES = 64 * 1024
-/** 每物品最多带多少变体进索引（实测最多 452 个，避免索引膨胀）。 */
-const MAX_VARIANTS = 200
+/** 每物品最多带多少变体进索引（实测最多 452 个；留余量 500，防畸形膨胀）。 */
+const MAX_VARIANTS = 500
 /** 本地服装预设实测 68 个、单文件很小；8 MB 足够且防畸形文件拖库。 */
 const MAX_PRESET_BYTES = 8 * 1024 * 1024
 
@@ -79,7 +82,12 @@ function isIndexFile(value: unknown): value is IndexFile {
 function migrateLegacyIndex(value: unknown): IndexFile | null {
   if (typeof value !== 'object' || value === null) return null
   const candidate = value as { schemaVersion?: unknown; vars?: unknown }
-  if (candidate.schemaVersion !== 1 || typeof candidate.vars !== 'object') return null
+  if (
+    (candidate.schemaVersion !== 1 && candidate.schemaVersion !== 2) ||
+    typeof candidate.vars !== 'object'
+  ) {
+    return null
+  }
   const vars: Record<string, IndexedVar> = {}
   for (const [path, entry] of Object.entries(candidate.vars as Record<string, unknown>)) {
     if (typeof entry !== 'object' || entry === null) continue
@@ -477,6 +485,53 @@ export class ClothingIndexService {
   private async usageByKey(root: string): Promise<Map<string, number>> {
     const presets = await this.scanPresets(root)
     return buildPresetUsage(this.allItems(), presets).usageByKey
+  }
+
+  /**
+   * C-2：变体浏览。一个 `.vap` 一条，变体图缺失时由渲染层回退物品缩略图。
+   */
+  async getVariants(request: ClothingVariantPageRequest): Promise<ClothingVariantPageResult> {
+    const keyword = (request.keyword ?? '').trim().toLowerCase()
+    const gender = (request.gender ?? '').trim()
+    const page = Math.max(1, request.page ?? 1)
+    const pageSize = Math.min(100, Math.max(1, request.pageSize ?? 20))
+    const variants: ClothingVariantEntry[] = []
+
+    for (const item of this.allItems()) {
+      if (item.textureOnly || !item.variants?.length) continue
+      if (gender && item.gender !== gender) continue
+      for (const variant of item.variants) {
+        const fileName = basename(item.varPath)
+        if (
+          keyword &&
+          !variant.name.toLowerCase().includes(keyword) &&
+          !item.name.toLowerCase().includes(keyword) &&
+          !item.internalPath.toLowerCase().includes(keyword) &&
+          !(item.uid?.toLowerCase().includes(keyword) ?? false) &&
+          !fileName.toLowerCase().includes(keyword)
+        ) {
+          continue
+        }
+        variants.push({
+          variantPath: variant.internalPath,
+          name: variant.name,
+          varPath: item.varPath,
+          itemInternalPath: item.internalPath,
+          itemName: item.name,
+          ...(item.uid ? { uid: item.uid } : {}),
+          gender: item.gender,
+          ...(variant.thumbnailPath ? { thumbnailPath: variant.thumbnailPath } : {}),
+          ...(item.thumbnailPath ? { fallbackThumbnailPath: item.thumbnailPath } : {})
+        })
+      }
+    }
+
+    variants.sort(
+      (a, b) => a.itemName.localeCompare(b.itemName) || a.name.localeCompare(b.name)
+    )
+    const total = variants.length
+    const start = (page - 1) * pageSize
+    return { variants: variants.slice(start, start + pageSize), total, page, pageSize }
   }
 
   /**

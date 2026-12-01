@@ -482,6 +482,10 @@ export default {
       colSize: '大小',
       colCreator: '创建者',
       colGender: '分区',
+      variantSearchPlaceholder: '搜索变体、物品、uid 或包名',
+      variantCount: '共 {n} 个变体',
+      variantEmpty: '没有变体',
+      variantEmptyHint: '索引完成后，含 .vap 的物品会出现在这里。',
       colUsage: '预设引用',
       usageUnknown: '引用未知',
       unused: '从未使用',
@@ -540,6 +544,7 @@ export default {
       tabs: {
         all: '所有服饰',
         byVar: '按Var查看',
+        variants: '变体浏览',
         duplicates: '重复服饰',
         presets: '预设引用',
         texture: '材质替换',

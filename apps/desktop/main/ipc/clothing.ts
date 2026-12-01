@@ -1,5 +1,5 @@
 import { CHANNEL, AppError, ERROR_CODE } from '@vamtidy/contracts'
-import type { ClothingPageRequest } from '@vamtidy/contracts'
+import type { ClothingPageRequest, ClothingVariantPageRequest } from '@vamtidy/contracts'
 import { handle } from './router'
 import { createLogger } from '../log'
 import { getClothingIndexService } from '../services/clothing'
@@ -101,6 +101,11 @@ export function registerClothingHandlers(): void {
     }
     return svc().getInsights(root)
   })
+
+  /** C-2：变体浏览（.vap 分页 + 逐变体缩略图路径）。 */
+  handle(CHANNEL.clothingGetVariants, async (_e, request: ClothingVariantPageRequest) =>
+    svc().getVariants(request ?? {})
+  )
 
   log.info('clothing 通道已注册（索引主链路已实现）')
 }

@@ -507,7 +507,7 @@ getCachePage({ offset, limit })  // limit 默认 200，上限 500
 getCacheMeta()                   // { total, scannedAt, userTags[], otherTags[] }
 ```
 
-实现版本已升至 **schema 2**（C-5/C-6 增加 `sizeBytes` / `textureOnly`）；
+实现版本已升至 **schema 3**（C-2 增加变体 `thumbnailPath`；C-5/C-6 增加 `sizeBytes` / `textureOnly`）；
 schema 1 读取时保留条目与用户标签、强制重建，见 `clothing-and-usage-design.md` §9。
 
 存储位置：`userData/cache/clothing-index.json`，**不入 electron-store**
@@ -670,7 +670,7 @@ P2/P4 可以在同一轮完成；P6 必须先做样本探测，不要直接照�
 | 把索引塞进 electron-store | 64 MB 级数据会拖垮 config.json |
 | 自动删除文件 | `autoSelect` 只给保留项，删除仍走既有清理流程 |
 | 猜测变形/服饰边界规则后写死 | 先探测后实现，见 §5.3 |
-| 新增 IPC 通道 | 现基线 181 条（2026-12-01，含 `classify.apply` 与 `clothing.getInsights`）；无关通道仍不新增 |
+| 新增 IPC 通道 | 现基线 182 条（2026-12-01，含 `classify.apply`、`clothing.getInsights` 与 `clothing.getVariants`）；无关通道仍不新增 |
 
 ---
 

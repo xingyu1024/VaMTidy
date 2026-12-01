@@ -214,7 +214,7 @@ test('服饰索引：一份 .vam 一条 + 原文抽屉 + 显示名回退（A7）
   }
 })
 
-test('服饰深水区：重复 uid / 预设引用 / 材质替换 / 体积归因（C-3…C-7）', async () => {
+test('服饰深水区：重复 uid / 预设引用 / 材质替换 / 体积归因 / 变体缩略图（C-2…C-7）', async () => {
   const userDataDir = mkdtempSync(join(tmpdir(), 'vamtidy-cloth-deep-'))
   const root = mkdtempSync(join(tmpdir(), 'vamtidy-cloth-deep-root-'))
   const addonDir = join(root, 'AddonPackages')
@@ -236,6 +236,7 @@ test('服饰深水区：重复 uid / 预设引用 / 材质替换 / 体积归因�
       { name: 'Custom/Clothing/Female/Acme/DressA/Dress.vaj', content: '{}' },
       { name: 'Custom/Clothing/Female/Acme/DressA/Dress.vab', content: 'x'.repeat(1200) },
       { name: 'Custom/Clothing/Female/Acme/DressA/Dress_Red.vap', content: '{}' },
+      { name: 'Custom/Clothing/Female/Acme/DressA/Dress_Red.jpg', content: 'red-jpg' },
       { name: 'Custom/Clothing/Female/Acme/DressA/Dress.jpg', content: 'jpg' }
     ])
   )
@@ -325,6 +326,11 @@ test('服饰深水区：重复 uid / 预设引用 / 材质替换 / 体积归因�
     await page.getByRole('tab', { name: '体积归因' }).click()
     await expect(page.locator('.ci__summary')).toContainText('服饰条目合计')
     await expect(page.locator('.ci__table').first()).toContainText('网格 .vab')
+
+    await page.getByRole('tab', { name: '变体浏览' }).click()
+    await expect(page.locator('.variants__card')).toHaveCount(1)
+    await expect(page.locator('.variants__card')).toContainText('Red')
+    await expect(page.locator('.variants__thumb img')).toHaveAttribute('src', /^data:image/)
   } finally {
     await shutdownAndCleanup(app, [userDataDir, root])
   }

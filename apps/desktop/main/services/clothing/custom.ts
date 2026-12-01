@@ -3,6 +3,11 @@ import { join, relative, sep } from 'node:path'
 import { isRecord, type ClothingItem, type SceneClothingRef } from '@vamtidy/contracts'
 import { parseVamMetadata } from '@vamtidy/vam-formats'
 
+function stemOf(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(0, dot) : name
+}
+
 /**
  * 散装服饰与场景引用（alignment-plan A7 第 4 项）。
  *
@@ -152,12 +157,21 @@ export async function parseLooseClothing(gameRoot: string): Promise<LooseClothin
         if (!meta) {
           invalid += 1
         } else {
+          const imageByStem = new Map<string, string>()
+          for (const entry of entries) {
+            if (!entry.isFile() || !/\.(png|jpe?g)$/i.test(entry.name)) continue
+            imageByStem.set(stemOf(entry.name).toLowerCase(), entry.name)
+          }
           const variants = entries
             .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.vap'))
-            .map((entry) => ({
-              internalPath: `${relDir}/${entry.name}`,
-              name: entry.name.replace(/\.vap$/i, '')
-            }))
+            .map((entry) => {
+              const image = imageByStem.get(stemOf(entry.name).toLowerCase())
+              return {
+                internalPath: `${relDir}/${entry.name}`,
+                name: entry.name.replace(/\.vap$/i, ''),
+                ...(image ? { thumbnailPath: `${relDir}/${image}` } : {})
+              }
+            })
             .sort((a, b) => a.name.localeCompare(b.name))
           items.push({
             varPath: dir,

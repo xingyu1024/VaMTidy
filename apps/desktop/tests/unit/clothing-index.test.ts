@@ -146,7 +146,7 @@ describe('ClothingIndexService', () => {
     await service.buildIndex(CLOTH_VAR)
     await service.updateTags(CLOTH_VAR, 'Custom/Clothing/Female/Acme/DressA', ['夏季', '连衣裙'])
     const raw = JSON.parse(readFileSync(indexPath, 'utf8'))
-    expect(raw.schemaVersion).toBe(2)
+    expect(raw.schemaVersion).toBe(3)
 
     // 重新实例化（模拟重启）后重建索引仍保留用户标签
     const reloaded = new ClothingIndexService({
@@ -234,6 +234,41 @@ describe('ClothingIndexService', () => {
     const rebuilt = await service.getPage({ keyword: 'DressA' })
     expect(rebuilt.items[0]?.userTags).toEqual(['old-tag'])
     expect(rebuilt.items[0]?.sizeBytes).toBeGreaterThan(0)
+  })
+
+  it('C-2：变体浏览返回逐变体缩略图，缺图时给物品缩略图回退', async () => {
+    const variantVar = '/lib/AddonPackages/Acme.Variants.1.var'
+    const { service } = setup(
+      {
+        [variantVar]: manifest(variantVar, [
+          'Custom/Clothing/Female/Acme/Dress/Dress.vam',
+          'Custom/Clothing/Female/Acme/Dress/Dress.vaj',
+          'Custom/Clothing/Female/Acme/Dress/Dress.jpg',
+          'Custom/Clothing/Female/Acme/Dress/Dress_Red.vap',
+          'Custom/Clothing/Female/Acme/Dress/Dress_Red.jpg',
+          'Custom/Clothing/Female/Acme/Dress/Dress_Blue.vap'
+        ])
+      },
+      4,
+      {
+        'Custom/Clothing/Female/Acme/Dress/Dress.vam': JSON.stringify({
+          uid: 'Acme:Dress',
+          itemType: 'ClothingFemale',
+          displayName: 'Dress'
+        })
+      }
+    )
+    await service.buildIndex(variantVar)
+    const result = await service.getVariants({ page: 1, pageSize: 10 })
+    expect(result.total).toBe(2)
+    expect(result.variants.find((variant) => variant.name === 'Red')).toMatchObject({
+      thumbnailPath: 'Custom/Clothing/Female/Acme/Dress/Dress_Red.jpg',
+      itemName: 'Dress',
+      fallbackThumbnailPath: 'Custom/Clothing/Female/Acme/Dress/Dress.jpg'
+    })
+    expect(result.variants.find((variant) => variant.name === 'Blue')?.thumbnailPath).toBeUndefined()
+    const paged = await service.getVariants({ page: 2, pageSize: 1 })
+    expect(paged.variants).toHaveLength(1)
   })
 
   it('C-6：无 .vam/.vaj 的目录标记 textureOnly，默认不计入服饰总数', async () => {

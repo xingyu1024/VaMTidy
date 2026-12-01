@@ -265,7 +265,7 @@ export interface ClothingItem {
   /** `.vam` 的原始 `tags` 字符串（74% 为空，**不可作筛选主依据**） */
   rawTags?: string
   /** 该物品目录下的 `.vap` 变体（C-2），最多列 200 个避免列表卡死 */
-  variants?: { internalPath: string; name: string }[]
+  variants?: { internalPath: string; name: string; thumbnailPath?: string }[]
   /** 物品相关文件（.vab/.vaj/贴图/变体）的近似占用，C-5 */
   sizeBytes?: number
   /** 无 `.vam`/`.vaj` 的纯贴图覆盖目录（C-6），不计入服饰总数 */
@@ -341,6 +341,35 @@ export interface ClothingPageRequest {
 
 export interface ClothingPageResult {
   items: ClothingItem[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+/** C-2：变体浏览的一条（一个 `.vap`）。 */
+export interface ClothingVariantEntry {
+  variantPath: string
+  name: string
+  varPath: string
+  itemInternalPath: string
+  itemName: string
+  uid?: string
+  gender: string
+  /** `.vap` 旁同名图片（C-2 实测命名） */
+  thumbnailPath?: string
+  /** 无变体图时回退物品缩略图 */
+  fallbackThumbnailPath?: string
+}
+
+export interface ClothingVariantPageRequest {
+  keyword?: string
+  gender?: string
+  page?: number
+  pageSize?: number
+}
+
+export interface ClothingVariantPageResult {
+  variants: ClothingVariantEntry[]
   total: number
   page: number
   pageSize: number

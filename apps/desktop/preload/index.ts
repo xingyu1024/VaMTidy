@@ -21,6 +21,8 @@ import {
   type LlmCallResult,
   type PrefKind,
   type ClothingInsights,
+  type ClothingVariantPageRequest,
+  type ClothingVariantPageResult,
   type ClothingItem,
   type HubPackageInfo,
   type MorphItem,
@@ -208,6 +210,8 @@ const api = {
     /** C-3…C-7：重复 uid / 使用率 / 材质替换 / 体积归因 / 预设引用图。 */
     getInsights: (root: string) =>
       invoke<ClothingInsights>(CHANNEL.clothingGetInsights, root),
+    getVariants: (request: ClothingVariantPageRequest) =>
+      invoke<ClothingVariantPageResult>(CHANNEL.clothingGetVariants, request),
     saveUserTags: (varPath: string, internalPath: string, tags: string[]) =>
       invoke(CHANNEL.clothingSaveUserTags, varPath, internalPath, tags),
     getThumbnail: (varPath: string, entryPath: string) =>
