@@ -1,19 +1,47 @@
 import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
+import { nativeImage } from 'electron'
 import { CHANNEL } from '@vamtidy/contracts'
 import { handle } from './router'
 import { assertInsideAny } from '../util/path-guard'
 import { getGameRoots } from '../store'
 import { copyFileAbortable } from '../services/fs-transfer'
+import { resolvePresetThumbnail } from '../services/preset/thumbnail'
 import { createLogger } from '../log'
 
 const log = createLogger('PresetPage')
 
+/** 原版 `getBase64` 接受的扩展；其它文件一律返回空串。 */
+const IMAGE_EXTENSIONS: Record<string, true> = {
+  jpg: true,
+  jpeg: true,
+  png: true
+}
+
+/** 原版语义：按质量 80 转成 JPEG data URL；读不到或解码失败返回空串。 */
+async function imageDataUrl(filePath: string): Promise<string> {
+  const extension = extname(filePath).slice(1).toLowerCase()
+  if (!IMAGE_EXTENSIONS[extension]) return ''
+  try {
+    const image = nativeImage.createFromPath(filePath)
+    if (image.isEmpty()) return ''
+    const jpeg = image.toJPEG(80)
+    return jpeg.length > 0 ? `data:image/jpeg;base64,${jpeg.toString('base64')}` : ''
+  } catch {
+    return ''
+  }
+}
+
 /** 预设文件（.json / .vap / 场景内嵌），由 preset:* 通道服务。 */
 export function registerPresetHandlers(): void {
-  handle(CHANNEL.presetGetThumbnail, () => null)
-  handle(CHANNEL.presetGetThumbnailBase64, () => null)
-  handle(CHANNEL.presetGetBase64, () => null)
+  handle(CHANNEL.presetGetThumbnail, async (_e, filePath: string) =>
+    resolvePresetThumbnail(filePath)
+  )
+  handle(CHANNEL.presetGetThumbnailBase64, async (_e, filePath: string) => {
+    const thumbnail = await resolvePresetThumbnail(filePath)
+    return thumbnail ? imageDataUrl(thumbnail) : null
+  })
+  handle(CHANNEL.presetGetBase64, async (_e, filePath: string) => imageDataUrl(filePath))
 
   handle(CHANNEL.presetGetBirthtime, async (_e, filePath: string): Promise<number | null> => {
     try {

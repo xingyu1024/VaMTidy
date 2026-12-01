@@ -161,6 +161,9 @@ const api = {
     birthtime: (p: string) => invoke(CHANNEL.presetGetBirthtime, p),
     modifiedtime: (p: string) => invoke(CHANNEL.presetGetModifiedtime, p),
     thumbnail: (p: string) => invoke(CHANNEL.presetGetThumbnail, p),
+    /** 同名 `.jpg` 转 JPEG data URL；没有缩略图返回 null。 */
+    thumbnailBase64: (p: string) =>
+      invoke<string | null>(CHANNEL.presetGetThumbnailBase64, p),
     /** 删除预设文件（过库根守卫）；返回 `false` 表示一个都没删掉。 */
     delete: (filePaths: string | string[]) =>
       invoke<{ deleted: number; total: number } | false>(CHANNEL.presetDelete, filePaths),

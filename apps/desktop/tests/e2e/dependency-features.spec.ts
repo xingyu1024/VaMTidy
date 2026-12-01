@@ -4,6 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { shutdownAndCleanup } from './helpers'
 
+/** 1×1 JPEG；验证原版“同名 .jpg → JPEG data URL”语义。 */
+const ONE_PIXEL_IMAGE = Buffer.from(
+  '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigD//2Q==',
+  'base64'
+)
+
 async function launch(
   config: Record<string, unknown> = {},
   createRoot = true
@@ -86,6 +92,7 @@ test('预设页展示真实依赖比对并筛选缺失项', async () => {
       join(root, 'Saves', 'Presets', 'MissingLook.vap'),
       '{"atom":"Creator.Installed.latest:/x","atom":"Creator.Missing.2:/y"}'
     )
+    writeFileSync(join(root, 'Saves', 'Presets', 'MissingLook.jpg'), ONE_PIXEL_IMAGE)
     writeFileSync(
       join(root, 'Saves', 'Scenes', 'CompleteScene.json'),
       '{"dependencies":{"Creator.SceneDep.min10":"/x"}}'
@@ -100,6 +107,12 @@ test('预设页展示真实依赖比对并筛选缺失项', async () => {
     const complete = cards.filter({ hasText: 'CompleteScene' })
     await expect(missing).toContainText('缺 1')
     await expect(complete).not.toContainText('缺 1')
+    // 同名 .jpg 经主进程 nativeImage 转成 JPEG data URL 后显示在卡片上
+    await expect(missing.locator('.preset__thumb-img')).toHaveAttribute(
+      'src',
+      /^data:image\/jpeg;base64,/
+    )
+    await expect(complete.locator('.preset__thumb-empty')).toBeVisible()
 
     await page.locator('.preset__only-missing').click()
     await expect(cards).toHaveCount(1)

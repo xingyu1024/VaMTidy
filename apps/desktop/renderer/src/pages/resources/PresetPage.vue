@@ -67,6 +67,8 @@ interface PresetRow {
   missingDeps: number
   depMode?: DependencyScanMode
   depError?: string
+  /** 同名 `.jpg` 的 JPEG data URL；`undefined` 表示还没加载。 */
+  thumbnail?: string
 }
 
 const rows = ref<PresetRow[]>([])
@@ -130,6 +132,56 @@ const paged = computed(() =>
 watch([keyword, dirFilter, onlyMissing, rows, sortDesc], () => {
   page.value = 1
 })
+
+/**
+ * 缩略图按当前页懒加载（原版同样在卡片初始化时拉 base64）。
+ * 键带上 mtime：文件没变时重扫/切页不重复走 IPC；文件变了自然失效。
+ */
+const thumbnailCache = new Map<string, string>()
+const thumbnailLoading = new Set<string>()
+
+function thumbnailKey(id: string, mtime: number): string {
+  return `${id}|${mtime}`
+}
+
+function cachedThumbnail(id: string, mtime: number): string | undefined {
+  return thumbnailCache.get(thumbnailKey(id, mtime))
+}
+
+/** 重扫可能替换行对象；把结果同步给当前同一预设，避免旧请求写进已丢弃的行。 */
+function applyThumbnail(row: PresetRow, value: string): void {
+  row.thumbnail = value
+  const current = rows.value.find(
+    (candidate) => candidate.id === row.id && candidate.mtime === row.mtime
+  )
+  if (current) current.thumbnail = value
+}
+
+async function loadPageThumbnails(): Promise<void> {
+  if (view.value !== 'card') return
+  const pending = paged.value.filter(
+    (row) =>
+      row.thumbnail === undefined && !thumbnailLoading.has(thumbnailKey(row.id, row.mtime))
+  )
+  if (pending.length === 0) return
+  for (const row of pending) thumbnailLoading.add(thumbnailKey(row.id, row.mtime))
+  await mapConcurrent(pending, 4, async (row) => {
+    const key = thumbnailKey(row.id, row.mtime)
+    try {
+      const data = await api.preset.thumbnailBase64(row.id)
+      const value = typeof data === 'string' ? data : ''
+      thumbnailCache.set(key, value)
+      applyThumbnail(row, value)
+    } catch {
+      // 单张失败不阻塞其它卡片；下次重扫仍会重试。
+      applyThumbnail(row, '')
+    } finally {
+      thumbnailLoading.delete(key)
+    }
+  })
+}
+
+watch([paged, view], () => void loadPageThumbnails(), { immediate: true })
 
 const columns = computed<DataTableColumns<PresetRow>>(() => [
   { type: 'selection' },
@@ -255,7 +307,8 @@ async function rescan(): Promise<void> {
           ? findMissingDependencies(result.dependencies, installedVarFiles).length
           : 0,
         depMode: result?.mode,
-        depError: errors.get(file)
+        depError: errors.get(file),
+        thumbnail: cachedThumbnail(file, mtime)
       }
     })
     scanned.value = true
@@ -305,7 +358,8 @@ async function hydrateFromIndex(): Promise<void> {
       size: 0,
       missingDeps: 0,
       depMode: undefined,
-      depError: row.dependencies_loaded ? undefined : t('pages.preset.depsError')
+      depError: row.dependencies_loaded ? undefined : t('pages.preset.depsError'),
+      thumbnail: cachedThumbnail(row.filepath, row.modified_at)
     }))
   } catch {
     // 索引不可用就等重扫结果
@@ -323,6 +377,7 @@ watch(
     rows.value = []
     selectedIds.value = []
     scanned.value = false
+    thumbnailCache.clear()
     if (next && next !== previous) void hydrateFromIndex().then(() => rescan())
   }
 )
@@ -597,7 +652,14 @@ async function openRoot(): Promise<void> {
                 tabindex="0"
               >
                 <div class="preset__thumb">
-                  <span class="preset__thumb-empty">
+                  <img
+                    v-if="item.thumbnail"
+                    class="preset__thumb-img"
+                    :src="item.thumbnail"
+                    :alt="item.name"
+                    draggable="false"
+                  />
+                  <span v-else class="preset__thumb-empty">
                     <NIcon size="22"><AppIcon name="preset" /></NIcon>
                   </span>
                   <span class="preset__thumb-type">{{ categoryLabel(item.category) }}</span>
@@ -922,6 +984,14 @@ async function openRoot(): Promise<void> {
   overflow: hidden;
   background: #000;
   border-radius: var(--vt-radius-sm) var(--vt-radius-sm) 0 0;
+}
+
+.preset__thumb-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .preset__thumb-empty {
