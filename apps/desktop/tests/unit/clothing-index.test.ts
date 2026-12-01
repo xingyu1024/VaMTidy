@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -54,7 +54,9 @@ const clothingPaths = [
   'meta.json',
   'Custom/Clothing/Female/Acme/DressA/tex.png',
   'Custom/Clothing/Female/Acme/DressA/thumb.png',
-  'Custom/Clothing/Male/Acme/JacketB/item.jpg'
+  'Custom/Clothing/Female/Acme/DressA/item.vaj',
+  'Custom/Clothing/Male/Acme/JacketB/item.jpg',
+  'Custom/Clothing/Male/Acme/JacketB/item.vaj'
 ]
 
 describe('ClothingIndexService', () => {
@@ -144,7 +146,7 @@ describe('ClothingIndexService', () => {
     await service.buildIndex(CLOTH_VAR)
     await service.updateTags(CLOTH_VAR, 'Custom/Clothing/Female/Acme/DressA', ['夏季', '连衣裙'])
     const raw = JSON.parse(readFileSync(indexPath, 'utf8'))
-    expect(raw.schemaVersion).toBe(1)
+    expect(raw.schemaVersion).toBe(2)
 
     // 重新实例化（模拟重启）后重建索引仍保留用户标签
     const reloaded = new ClothingIndexService({
@@ -180,8 +182,14 @@ describe('ClothingIndexService', () => {
     const third = '/lib/AddonPackages/Acme.MiscPack.1.var'
     const { service, indexPath } = setup({
       [CLOTH_VAR]: manifest(CLOTH_VAR, clothingPaths),
-      [second]: manifest(second, ['Custom/Clothing/Male/Acme/HatC/item.jpg']),
-      [third]: manifest(third, ['Custom/Clothing/Female/Acme/SkirtD/thumb.png'])
+      [second]: manifest(second, [
+        'Custom/Clothing/Male/Acme/HatC/item.jpg',
+        'Custom/Clothing/Male/Acme/HatC/item.vaj'
+      ]),
+      [third]: manifest(third, [
+        'Custom/Clothing/Female/Acme/SkirtD/thumb.png',
+        'Custom/Clothing/Female/Acme/SkirtD/item.vaj'
+      ])
     })
 
     await service.buildIndex([CLOTH_VAR, second, third])
@@ -191,6 +199,126 @@ describe('ClothingIndexService', () => {
     expect(meta.total).toBe(4)
     const raw = JSON.parse(readFileSync(indexPath, 'utf8'))
     expect(Object.keys(raw.vars)).toHaveLength(3)
+  })
+
+  it('schema 1 → 2 迁移保留用户标签，并强制重建', async () => {
+    const { service, indexPath } = setup({ [CLOTH_VAR]: manifest(CLOTH_VAR, clothingPaths) })
+    writeFileSync(
+      indexPath,
+      JSON.stringify({
+        schemaVersion: 1,
+        vars: {
+          [CLOTH_VAR]: {
+            fileSize: 100,
+            fileMtimeMs: 1000,
+            scannedAt: 1,
+            items: [
+              {
+                varPath: CLOTH_VAR,
+                internalPath: 'Custom/Clothing/Female/Acme/DressA',
+                category: 'Clothing',
+                name: 'DressA',
+                creator: 'Acme',
+                gender: 'Female',
+                builtinTags: ['Female'],
+                userTags: ['old-tag']
+              }
+            ]
+          }
+        }
+      })
+    )
+    const page = await service.getPage({})
+    expect(page.items[0]?.userTags).toEqual(['old-tag'])
+    await service.buildIndex(CLOTH_VAR)
+    const rebuilt = await service.getPage({ keyword: 'DressA' })
+    expect(rebuilt.items[0]?.userTags).toEqual(['old-tag'])
+    expect(rebuilt.items[0]?.sizeBytes).toBeGreaterThan(0)
+  })
+
+  it('C-6：无 .vam/.vaj 的目录标记 textureOnly，默认不计入服饰总数', async () => {
+    const textureOnlyVar = '/lib/AddonPackages/Acme.Texture.1.var'
+    const { service } = setup({
+      [textureOnlyVar]: manifest(textureOnlyVar, [
+        'Custom/Clothing/Female/Acme/DressA/tex.png',
+        'Custom/Clothing/Female/Acme/DressA/thumb.png'
+      ])
+    })
+    const [texture] = await service.buildIndex(textureOnlyVar)
+    expect(texture?.textureOnly).toBe(true)
+    expect(await service.getPage({})).toMatchObject({ total: 0 })
+    expect(await service.getPage({ textureOnly: true })).toMatchObject({
+      total: 1,
+      items: [{ textureOnly: true }]
+    })
+    expect(await service.getMeta()).toMatchObject({ total: 0, textureCount: 1 })
+  })
+
+  it('C-6：混合包同时保留 .vam 条目与无 .vam 的贴图覆盖目录', async () => {
+    const mixed = '/lib/AddonPackages/Acme.Mixed.1.var'
+    const { service } = setup(
+      {
+        [mixed]: manifest(mixed, [
+          'Custom/Clothing/Female/Acme/Real/Dress.vam',
+          'Custom/Clothing/Female/Acme/Real/Dress.vaj',
+          'Custom/Clothing/Female/Acme/Override/tex.png'
+        ])
+      },
+      4,
+      {
+        'Custom/Clothing/Female/Acme/Real/Dress.vam': JSON.stringify({
+          uid: 'Acme:Real',
+          itemType: 'ClothingFemale'
+        })
+      }
+    )
+    const items = await service.buildIndex(mixed)
+    expect(items.find((item) => item.uid === 'Acme:Real')?.textureOnly).toBeFalsy()
+    expect(items.find((item) => item.internalPath.endsWith('/Override'))).toMatchObject({
+      textureOnly: true
+    })
+    expect((await service.getPage({})).total).toBe(1)
+    expect((await service.getPage({ textureOnly: true })).total).toBe(1)
+  })
+
+  it('C-5：单件目录的大小按中央目录累加，非单件只算主干文件', async () => {
+    const singleVar = '/lib/AddonPackages/Acme.Single.1.var'
+    const multiVar = '/lib/AddonPackages/Acme.Multi.1.var'
+    const withSize = (filePath: string, rows: [string, number][]): VarManifest => ({
+      ...manifest(filePath, rows.map(([path]) => path)),
+      entries: rows.map(([path, size]) => ({ path, size, crc: 0 }))
+    })
+    const { service } = setup({
+      [singleVar]: withSize(singleVar, [
+        ['Custom/Clothing/Female/Acme/DressA/A.vam', 10],
+        ['Custom/Clothing/Female/Acme/DressA/A.vab', 100],
+        ['Custom/Clothing/Female/Acme/DressA/texture/t.png', 20]
+      ]),
+      [multiVar]: withSize(multiVar, [
+        ['Custom/Clothing/Female/Acme/Shoes/A.vam', 10],
+        ['Custom/Clothing/Female/Acme/Shoes/A.vab', 100],
+        ['Custom/Clothing/Female/Acme/Shoes/B.vam', 10],
+        ['Custom/Clothing/Female/Acme/Shoes/B.vab', 200],
+        ['Custom/Clothing/Female/Acme/Shoes/shared.png', 300]
+      ])
+    }, 4, {
+      'Custom/Clothing/Female/Acme/DressA/A.vam': JSON.stringify({
+        uid: 'Acme:A',
+        itemType: 'ClothingFemale'
+      }),
+      'Custom/Clothing/Female/Acme/Shoes/A.vam': JSON.stringify({
+        uid: 'Acme:ShoeA',
+        itemType: 'ClothingFemale'
+      }),
+      'Custom/Clothing/Female/Acme/Shoes/B.vam': JSON.stringify({
+        uid: 'Acme:ShoeB',
+        itemType: 'ClothingFemale'
+      })
+    })
+    const items = await service.buildIndex([singleVar, multiVar])
+    expect(items.find((item) => item.uid === 'Acme:A')?.sizeBytes).toBe(130)
+    expect(items.find((item) => item.uid === 'Acme:ShoeA')?.sizeBytes).toBe(110)
+    expect(items.find((item) => item.uid === 'Acme:ShoeB')?.sizeBytes).toBe(210)
   })
 
   it('clear 清空索引；thumbnail 返回 base64 与 mime', async () => {

@@ -71,7 +71,7 @@ apps/desktop/renderer/src/    Vue 3 + Naive UI
   theme/                      tokens.css（深色默认 + 浅色覆盖）· naive.ts
 
 packages/contracts/           IPC 契约唯一事实源
-  src/channels.ts             180 个 handler + 16 个推送事件
+  src/channels.ts             181 个 handler + 16 个推送事件
   src/errors.ts               三段式错误码（14 个）
   src/store-keys.ts           18 个自主命名配置键
   src/routes.ts               3 分区 / 17 叶子菜单表
@@ -174,9 +174,9 @@ pnpm dist:portable   # 便携版
 
 骨架已完成并可运行，界面已按 1.2.2 实测 CSS 全量重做（U10）：
 
-- **契约**：180 通道 / 16 推送 / 14 错误码 / 18 配置键 / 17 路由，全部有测试守护。
+- **契约**：181 通道 / 16 推送 / 14 错误码 / 18 配置键 / 17 路由，全部有测试守护。
 - **主进程**：18 个 ipc 模块（另有 `index.ts` 注册入口与 `router.ts` 封装），
-  180 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
+  181 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
 - **preload**：白名单桥，**只暴露 `api` 一个命名空间**（D-16；不再透传
   `electron`/`ipcRenderer`/`process.env`）。7 条契约测试守住「无裸字符串通道、
   无 electronAPI 透传」。
@@ -208,7 +208,7 @@ pnpm dist:portable   # 便携版
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **389 条单测/契约测试绿、54 条 E2E 绿**、三段构建成功。
+  **399 条单测/契约测试绿、55 条 E2E 绿**、三段构建成功。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、
@@ -244,11 +244,13 @@ pnpm dist:portable   # 便携版
 `@jsquash/*` WASM 解码后缩到 256px 长边 + WebP q72，失败/超大回退原图；D-31）、
 **AddonPackages 自动分类**（K-1…K-7：两套布局纯函数、清理页第 5 标签只读分析、
 预演→执行、`classify.apply` 主进程串行移动并推 20 条聚合进度、台账
-`AddonPackages/_VaMTidy/categories.json` + 一键撤销；D-32）。
+`AddonPackages/_VaMTidy/categories.json` + 一键撤销；D-32）、
+**服饰深水区**（C-3…C-7：跨包 uid 重复、预设使用率、体积归因、纯贴图覆盖目录、
+预设→服饰图；四个新标签 + `clothing.getInsights`；D-33）。
 
 **待实现**：
-- 服饰深水区 C-3…C-7（重复 uid / 使用率 / 体积归因 / 材质替换 / 预设→服饰图）
 - 服饰标签写回包内 + 回滚（P8，Q3 默认先不做）
+- 服饰变体缩略图（C-2 剩余）
 
 逐项的「原版做法 / 本仓现状 / 差在哪 / 验收方式 / 工作量」见
 `docs/parity/alignment-plan.md`（含批次顺序与需先决策项）。

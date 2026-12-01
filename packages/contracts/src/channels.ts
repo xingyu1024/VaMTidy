@@ -65,6 +65,8 @@ export const CHANNEL = {
   clothingGetCachePage: 'clothing.getCachePage',
   clothingUnloadCache: 'clothing.unloadCache',
   clothingUpdateCacheItem: 'clothing.updateCacheItem',
+  /** C-3…C-7：重复 uid / 使用率 / 材质替换 / 体积归因 / 预设引用图 */
+  clothingGetInsights: 'clothing.getInsights',
 
   // ── 账号（仅外观，不接私有服务端） ────────────────────────────────
   accountUserRegister: 'account.userRegister',

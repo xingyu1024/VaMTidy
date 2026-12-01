@@ -2,6 +2,7 @@ import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:
 import { basename, dirname, join } from 'node:path'
 import type {
   ClothingCacheMeta,
+  ClothingInsights,
   ClothingItem,
   ClothingPageRequest,
   ClothingPageResult,
@@ -17,6 +18,13 @@ import {
 } from '@vamtidy/vam-formats'
 import { getVamManifestCache, readZipEntriesCached, zipPool } from '../vam-index'
 import type { ManifestReaderPool, VarManifestCache } from '../vam-index/manifest-cache'
+import { parsePresetClothingRefs } from './custom'
+import {
+  buildInsights,
+  buildPresetUsage,
+  type PresetScanResult,
+  type SizeInput
+} from './insights'
 
 /**
  * 服饰索引服务。
@@ -25,7 +33,8 @@ import type { ManifestReaderPool, VarManifestCache } from '../vam-index/manifest
  *
  * 粒度这一点被实测改过一次：最初按「物品目录」建索引，扫全库发现
  * **749 个目录含多份 `.vam`**（最多 69 份），按目录会把一整套鞋部件压成 1 条。
- * 现在每份 `.vam` 一条；只有连 `.vam` 都没有的纯贴图目录（109 个）回落到目录粒度。
+ * 现在每份 `.vam` 一条；同包里没有 `.vam` 的目录（纯贴图覆盖/异常 `.vaj`）
+ * 仍回落到目录粒度，否则混合包里的覆盖目录会消失（C-6）。
  *
  * 未索引检测比对 VAR 的 size+mtime：包更新后索引视为过期，重新进入待索引列表。
  * 取数复用 VAR 清单缓存（中央目录），缩略图复用 ZIP 句柄池，不解包整包。
@@ -38,17 +47,19 @@ interface IndexedVar {
   items: ClothingItem[]
 }
 
+const SCHEMA_VERSION = 2 as const
+
 interface IndexFile {
-  schemaVersion: 1
+  schemaVersion: typeof SCHEMA_VERSION
   vars: Record<string, IndexedVar>
 }
-
-const SCHEMA_VERSION = 1 as const
 const MAX_THUMB_BYTES = 4 * 1024 * 1024
 /** `.vam` 元数据实测 150–200 字节；给 64 KB 余量防止畸形文件拖库。 */
 const MAX_VAM_BYTES = 64 * 1024
 /** 每物品最多带多少变体进索引（实测最多 452 个，避免索引膨胀）。 */
 const MAX_VARIANTS = 200
+/** 本地服装预设实测 68 个、单文件很小；8 MB 足够且防畸形文件拖库。 */
+const MAX_PRESET_BYTES = 8 * 1024 * 1024
 
 function emptyIndex(): IndexFile {
   return { schemaVersion: SCHEMA_VERSION, vars: {} }
@@ -60,8 +71,89 @@ function isIndexFile(value: unknown): value is IndexFile {
   return candidate.schemaVersion === SCHEMA_VERSION && typeof candidate.vars === 'object'
 }
 
+/**
+ * schema 1 迁移：旧索引没有 sizeBytes/textureOnly，但用户标签只存在这里。
+ * 保留旧条目、把 size/mtime 置 -1 强制重建；`buildIndex` 会按 internalPath
+ * 继承 userTags，重建完成后写回 schema 2。
+ */
+function migrateLegacyIndex(value: unknown): IndexFile | null {
+  if (typeof value !== 'object' || value === null) return null
+  const candidate = value as { schemaVersion?: unknown; vars?: unknown }
+  if (candidate.schemaVersion !== 1 || typeof candidate.vars !== 'object') return null
+  const vars: Record<string, IndexedVar> = {}
+  for (const [path, entry] of Object.entries(candidate.vars as Record<string, unknown>)) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const row = entry as Partial<IndexedVar>
+    if (!Array.isArray(row.items)) continue
+    vars[path] = {
+      fileSize: -1,
+      fileMtimeMs: -1,
+      scannedAt: typeof row.scannedAt === 'number' ? row.scannedAt : 0,
+      items: row.items as ClothingItem[]
+    }
+  }
+  return { schemaVersion: SCHEMA_VERSION, vars }
+}
+
+/** 包内路径 → 小写目录前缀（含末尾斜杠）。 */
+function folderPrefix(folder: string): string {
+  return `${folder.replace(/\\/g, '/').toLowerCase()}/`
+}
+
+function stemKey(path: string): string {
+  const name = path.replace(/\\/g, '/').split('/').pop() ?? path
+  const dot = name.lastIndexOf('.')
+  return (dot > 0 ? name.slice(0, dot) : name).toLowerCase()
+}
+
+/** 单件 `.vam` 的近似占用：单件目录算整个目录，多件目录只算主干及其变体。 */
+function sizeForVam(
+  entries: readonly { path: string; size: number }[],
+  folder: string,
+  vamPath: string,
+  single: boolean
+): number {
+  const prefix = folderPrefix(folder)
+  const stem = stemKey(vamPath)
+  let total = 0
+  for (const entry of entries) {
+    const path = entry.path.replace(/\\/g, '/').toLowerCase()
+    if (!path.startsWith(prefix)) continue
+    if (single) {
+      total += entry.size
+      continue
+    }
+    const relative = path.slice(prefix.length)
+    if (relative.startsWith(`${stem}.`) || relative.startsWith(`${stem}_`)) total += entry.size
+  }
+  return total
+}
+
+function sizeForFolder(
+  entries: readonly { path: string; size: number }[],
+  folder: string
+): number {
+  const prefix = folderPrefix(folder)
+  return entries.reduce(
+    (sum, entry) =>
+      entry.path.replace(/\\/g, '/').toLowerCase().startsWith(prefix) ? sum + entry.size : sum,
+    0
+  )
+}
+
+function folderHasVaj(entries: readonly { path: string }[], folder: string): boolean {
+  const prefix = folderPrefix(folder)
+  return entries.some((entry) => {
+    const path = entry.path.replace(/\\/g, '/').toLowerCase()
+    return path.startsWith(prefix) && path.endsWith('.vaj')
+  })
+}
+
 export class ClothingIndexService {
   private data: IndexFile | null = null
+  /** 按库根缓存预设扫描；索引变化/清空时失效。 */
+  private presetCache = new Map<string, PresetScanResult[]>()
+  private insightsCache = new Map<string, ClothingInsights>()
 
   constructor(
     private readonly options: {
@@ -75,7 +167,7 @@ export class ClothingIndexService {
     if (this.data) return this.data
     try {
       const parsed: unknown = JSON.parse(await readFile(this.options.indexPath, 'utf8'))
-      this.data = isIndexFile(parsed) ? parsed : emptyIndex()
+      this.data = isIndexFile(parsed) ? parsed : (migrateLegacyIndex(parsed) ?? emptyIndex())
     } catch {
       this.data = emptyIndex()
     }
@@ -182,10 +274,15 @@ export class ClothingIndexService {
       const prevTags = new Map<string, string[]>()
       for (const item of previous?.items ?? []) prevTags.set(item.internalPath, item.userTags)
 
-      // A7 / C-1：读包内 `.vam` 拿 uid + itemType。索引粒度就是 `.vam`，
-      // 只有整包没有 `.vam` 时才回落目录粒度（实测 109 个纯贴图目录）。
+      // A7 / C-1：读包内 `.vam` 拿 uid + itemType。索引粒度就是 `.vam`；
+      // 没有 `.vam` 的目录再回落目录粒度（纯贴图覆盖包/异常 `.vaj`）。
       const vamByPath = await this.readVamMetadata(varPath, manifest.entries)
       const vamItems = extractVamItems(manifest.entries)
+      const vamCountByFolder = new Map<string, number>()
+      for (const item of vamItems) {
+        const key = item.internalPath.toLowerCase()
+        vamCountByFolder.set(key, (vamCountByFolder.get(key) ?? 0) + 1)
+      }
 
       const items: ClothingItem[] = []
       for (const extracted of vamItems) {
@@ -209,25 +306,35 @@ export class ClothingIndexService {
           ...(meta ? { uid: meta.uid, uidKey: meta.uidKey, rawTags: meta.tags } : {}),
           ...(meta?.itemType ? { itemType: meta.itemType } : {}),
           ...(extracted.vamPath ? { vamPath: extracted.vamPath } : {}),
+          sizeBytes: sizeForVam(
+            manifest.entries,
+            extracted.internalPath,
+            extracted.vamPath ?? '',
+            (vamCountByFolder.get(extracted.internalPath.toLowerCase()) ?? 1) === 1
+          ),
           ...(variants.length > 0 ? { variants: variants.slice(0, MAX_VARIANTS) } : {})
         })
       }
 
-      // 没有任何 `.vam` 的目录（纯贴图覆盖包）退回目录粒度，否则整包消失
-      if (vamItems.length === 0) {
-        for (const extracted of extractClothingItems(manifest.entries)) {
-          items.push({
-            varPath,
-            internalPath: extracted.internalPath,
-            category: extracted.category,
-            name: extracted.name,
-            creator: extracted.creator,
-            gender: extracted.gender,
-            builtinTags: [extracted.gender],
-            userTags: prevTags.get(extracted.internalPath) ?? [],
-            ...(extracted.thumbnailPath ? { thumbnailPath: extracted.thumbnailPath } : {})
-          })
-        }
+      // 没有 `.vam` 的目录退回目录粒度：纯贴图覆盖目录（textureOnly）和
+      // 只有 `.vaj` 的异常目录都要保留。即使同包已有 `.vam`，混合包里的
+      // 贴图覆盖目录也不能丢（C-6 实测 316 处）。
+      const vamFolders = new Set(vamItems.map((item) => item.internalPath.toLowerCase()))
+      for (const extracted of extractClothingItems(manifest.entries)) {
+        if (vamFolders.has(extracted.internalPath.toLowerCase())) continue
+        items.push({
+          varPath,
+          internalPath: extracted.internalPath,
+          category: extracted.category,
+          name: extracted.name,
+          creator: extracted.creator,
+          gender: extracted.gender,
+          builtinTags: [extracted.gender],
+          userTags: prevTags.get(extracted.internalPath) ?? [],
+          ...(extracted.thumbnailPath ? { thumbnailPath: extracted.thumbnailPath } : {}),
+          sizeBytes: sizeForFolder(manifest.entries, extracted.internalPath),
+          textureOnly: !folderHasVaj(manifest.entries, extracted.internalPath)
+        })
       }
 
       data.vars[varPath] = {
@@ -239,6 +346,8 @@ export class ClothingIndexService {
       out.push(...items)
     }
 
+    this.presetCache.clear()
+    this.insightsCache.clear()
     await this.persist()
     return out
   }
@@ -276,6 +385,101 @@ export class ClothingIndexService {
   }
 
   /**
+   * C-4/C-7：扫本地服装预设 `Custom/Atom/Person/Clothing/` 下所有 `.vap`。
+   *
+   * 预设根对象直接有 `storables`（没有场景的 `atoms` 层），复用
+   * `parsePresetClothingRefs`。单文件读取失败只跳过该预设，不中断图。
+   */
+  private async scanPresets(root: string): Promise<PresetScanResult[]> {
+    const cached = this.presetCache.get(root)
+    if (cached) return cached
+    const base = join(root, 'Custom', 'Atom', 'Person', 'Clothing')
+    const files: string[] = []
+    const walk = async (dir: string): Promise<void> => {
+      let entries
+      try {
+        entries = await readdir(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const entry of entries) {
+        const full = join(dir, entry.name)
+        if (entry.isDirectory()) await walk(full)
+        else if (entry.isFile() && entry.name.toLowerCase().endsWith('.vap')) files.push(full)
+      }
+    }
+    await walk(base)
+    const presets: PresetScanResult[] = []
+    for (const file of files.sort()) {
+      try {
+        const info = await stat(file)
+        if (!info.isFile() || info.size > MAX_PRESET_BYTES) continue
+        const refs = parsePresetClothingRefs(await readFile(file, 'utf8'))
+        presets.push({
+          presetPath: file,
+          presetName: basename(file).replace(/\.vap$/i, ''),
+          refs
+        })
+      } catch {
+        // 坏预设/权限不足：跳过，保留其余图
+      }
+    }
+    this.presetCache.set(root, presets)
+    return presets
+  }
+
+  private allItems(): ClothingItem[] {
+    return Object.values(this.data?.vars ?? {}).flatMap((entry) => entry.items)
+  }
+
+  /**
+   * C-5：读取已索引包的中央目录，按服装条目聚合体积。
+   * 缓存只在索引变化时失效；分析页重复切标签不再重扫。
+   */
+  private async sizeInputs(): Promise<SizeInput[]> {
+    const data = await this.load()
+    const pathList = Object.keys(data.vars)
+    const out: SizeInput[] = []
+    const CONCURRENCY = 8
+    for (let i = 0; i < pathList.length; i += CONCURRENCY) {
+      const chunk = pathList.slice(i, i + CONCURRENCY)
+      const rows = await Promise.all(
+        chunk.map(async (varPath) => {
+          try {
+            const manifest = await this.options.manifestCache.get(varPath)
+            return {
+              varPath,
+              fileName: basename(varPath),
+              entries: manifest.entries.map((entry) => ({ path: entry.path, size: entry.size }))
+            }
+          } catch {
+            return null
+          }
+        })
+      )
+      for (const row of rows) if (row) out.push(row)
+    }
+    return out
+  }
+
+  /** C-3…C-7 聚合入口；按库根缓存。 */
+  async getInsights(root: string): Promise<ClothingInsights> {
+    const cached = this.insightsCache.get(root)
+    if (cached) return cached
+    const presets = await this.scanPresets(root)
+    const sizeInputs = await this.sizeInputs()
+    const value = buildInsights(this.allItems(), presets, sizeInputs)
+    this.insightsCache.set(root, value)
+    return value
+  }
+
+  /** getPage 的 C-4 装饰：返回 uidKey → 预设引用数。 */
+  private async usageByKey(root: string): Promise<Map<string, number>> {
+    const presets = await this.scanPresets(root)
+    return buildPresetUsage(this.allItems(), presets).usageByKey
+  }
+
+  /**
    * 索引里出现过的所有身份（`uidKey`），供场景引用对撞。
    *
    * 只收 `.vam` 解析成功的条目：没有 uid 的目录（纯贴图覆盖包）无法被
@@ -295,11 +499,20 @@ export class ClothingIndexService {
   async getMeta(): Promise<ClothingCacheMeta> {
     const data = await this.load()
     const vars = Object.values(data.vars)
+    let total = 0
+    let textureCount = 0
+    for (const entry of vars) {
+      for (const item of entry.items) {
+        if (item.textureOnly) textureCount += 1
+        else total += 1
+      }
+    }
     return {
       schemaVersion: SCHEMA_VERSION,
       scannedAt: vars.reduce((max, v) => Math.max(max, v.scannedAt), 0),
-      total: vars.reduce((sum, v) => sum + v.items.length, 0),
-      scannedVars: vars.length
+      total,
+      scannedVars: vars.length,
+      textureCount
     }
   }
 
@@ -312,12 +525,17 @@ export class ClothingIndexService {
     const pageSize = Math.min(100, Math.max(1, request.pageSize ?? 20))
 
     let items = Object.values(data.vars).flatMap((v) => v.items)
+    // C-6：纯贴图覆盖目录默认不进「服饰」列表，单独走材质替换标签。
+    items = request.textureOnly
+      ? items.filter((item) => item.textureOnly)
+      : items.filter((item) => !item.textureOnly)
     if (keyword) {
       items = items.filter(
         (item) =>
           item.name.toLowerCase().includes(keyword) ||
           item.creator.toLowerCase().includes(keyword) ||
           item.internalPath.toLowerCase().includes(keyword) ||
+          (item.uid?.toLowerCase().includes(keyword) ?? false) ||
           basename(item.varPath).toLowerCase().includes(keyword)
       )
     }
@@ -327,6 +545,16 @@ export class ClothingIndexService {
       )
     }
     if (gender) items = items.filter((item) => item.gender === gender)
+
+    if (request.root) {
+      const usage = await this.usageByKey(request.root)
+      items = items.map((item) => ({
+        ...item,
+        usageCount: item.uidKey ? (usage.get(item.uidKey) ?? 0) : 0
+      }))
+      if (request.usage === 'used') items = items.filter((item) => (item.usageCount ?? 0) > 0)
+      if (request.usage === 'unused') items = items.filter((item) => (item.usageCount ?? 0) === 0)
+    }
     items = items.sort((a, b) => a.name.localeCompare(b.name))
 
     const total = items.length
@@ -346,6 +574,8 @@ export class ClothingIndexService {
 
   async clear(): Promise<void> {
     this.data = emptyIndex()
+    this.presetCache.clear()
+    this.insightsCache.clear()
     await this.persist()
   }
 

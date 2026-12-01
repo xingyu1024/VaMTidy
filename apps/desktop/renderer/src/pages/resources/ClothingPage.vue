@@ -25,14 +25,17 @@ import EmptyState from '../../components/common/EmptyState.vue'
 import Skeleton from '../../components/common/Skeleton.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import ClothingIndexModal from '../../components/clothing/ClothingIndexModal.vue'
+import ClothingInsightsPanel from '../../components/clothing/ClothingInsightsPanel.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import type {
   ClothingCacheMeta,
+  ClothingInsights,
   ClothingItem,
   ClothingPageResult,
   UnindexedClothingVar
 } from '@vamtidy/contracts'
+import { formatBytes } from '../../utils/format'
 
 /**
  * 服饰资源工作台（原版 clothing）。
@@ -53,12 +56,15 @@ const appStore = useAppStore()
 
 type ViewMode = 'card' | 'table'
 type GenderFilter = 'all' | 'Female' | 'Male'
+type UsageFilter = 'all' | 'used' | 'unused'
+type TabKey = 'all' | 'byVar' | 'duplicates' | 'presets' | 'texture' | 'size'
 
 const view = ref<ViewMode>('card')
 /** 原版两个标签页：所有服饰 / 按Var查看（后者按所属 VAR 聚合展示）。 */
-const activeTab = ref<'all' | 'byVar'>('all')
+const activeTab = ref<TabKey>('all')
 const keyword = ref('')
 const gender = ref<GenderFilter>('all')
+const usageFilter = ref<UsageFilter>('all')
 const items = ref<ClothingItem[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -67,6 +73,8 @@ const loading = ref(false)
 const meta = ref<ClothingCacheMeta | null>(null)
 const thumbs = reactive<Record<string, string>>({})
 const selectedKeys = ref<string[]>([])
+const insights = ref<ClothingInsights | null>(null)
+const insightsLoading = ref(false)
 
 /**
  * 「原文」抽屉：只读展示包内 `.vam` 的原始 JSON。
@@ -153,6 +161,8 @@ async function refresh(): Promise<void> {
     const res = (await api.clothing.getCachePage({
       keyword: keyword.value || undefined,
       gender: gender.value === 'all' ? undefined : gender.value,
+      root: hasRoot.value ? appStore.activeGameRoot : undefined,
+      usage: usageFilter.value === 'all' ? undefined : usageFilter.value,
       page: page.value,
       pageSize: pageSize.value
     })) as ClothingPageResult
@@ -165,6 +175,52 @@ async function refresh(): Promise<void> {
   } finally {
     loading.value = false
   }
+}
+
+const isInsightsTab = computed(
+  () => activeTab.value !== 'all' && activeTab.value !== 'byVar'
+)
+
+const insightsMode = computed<'duplicates' | 'texture' | 'presets' | 'size'>(() =>
+  activeTab.value === 'duplicates' ||
+  activeTab.value === 'texture' ||
+  activeTab.value === 'presets' ||
+  activeTab.value === 'size'
+    ? activeTab.value
+    : 'duplicates'
+)
+
+async function loadInsights(): Promise<void> {
+  if (!hasRoot.value) {
+    insights.value = null
+    return
+  }
+  insightsLoading.value = true
+  try {
+    insights.value = (await api.clothing.getInsights(
+      appStore.activeGameRoot
+    )) as ClothingInsights
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    insightsLoading.value = false
+  }
+}
+
+function openTextureMatch(name: string): void {
+  activeTab.value = 'all'
+  sourceFilter.value = 'all'
+  usageFilter.value = 'all'
+  keyword.value = name
+  page.value = 1
+  void refresh()
+}
+
+function usageLabel(item: ClothingItem): string {
+  if (typeof item.usageCount !== 'number') return t('pages.clothing.usageUnknown')
+  return item.usageCount === 0
+    ? t('pages.clothing.unused')
+    : t('pages.clothing.used', { n: item.usageCount })
 }
 
 async function checkUnindexed(): Promise<void> {
@@ -196,12 +252,15 @@ async function startIndex(paths: string[]): Promise<void> {
   }
   indexing.value = false
   showIndexModal.value = false
+  insights.value = null
   await refresh()
 }
 
 async function rescan(): Promise<void> {
+  insights.value = null
   await refresh()
   await checkUnindexed()
+  if (isInsightsTab.value) await loadInsights()
 }
 
 function openTagModal(): void {
@@ -234,6 +293,18 @@ const columns = computed<DataTableColumns<ClothingItem>>(() => [
     key: 'varPath',
     ellipsis: { tooltip: true },
     render: (row) => row.varPath.replace(/\\/g, '/').split('/').pop() ?? row.varPath
+  },
+  {
+    title: t('pages.clothing.colUsage'),
+    key: 'usage',
+    width: 110,
+    render: (row) => usageLabel(row)
+  },
+  {
+    title: t('pages.clothing.colSize'),
+    key: 'sizeBytes',
+    width: 100,
+    render: (row) => formatBytes(row.sizeBytes ?? 0)
   },
   {
     title: t('pages.clothing.colRaw'),
@@ -281,6 +352,7 @@ function toggleTag(tag: string): void {
 function clearFilters(): void {
   keyword.value = ''
   gender.value = 'all'
+  usageFilter.value = 'all'
   activeTags.value = new Set()
   page.value = 1
 }
@@ -355,7 +427,11 @@ const varGroups = computed(() => {
 
 const tabs = computed(() => [
   { key: 'all', label: t('pages.clothing.tabs.all') },
-  { key: 'byVar', label: t('pages.clothing.tabs.byVar') }
+  { key: 'byVar', label: t('pages.clothing.tabs.byVar') },
+  { key: 'duplicates', label: t('pages.clothing.tabs.duplicates') },
+  { key: 'presets', label: t('pages.clothing.tabs.presets') },
+  { key: 'texture', label: t('pages.clothing.tabs.texture') },
+  { key: 'size', label: t('pages.clothing.tabs.size') }
 ])
 
 let keywordTimer: ReturnType<typeof setTimeout> | undefined
@@ -366,8 +442,16 @@ watch(keyword, () => {
     void refresh()
   }, 300)
 })
-watch([gender, page, pageSize], () => {
+watch([gender, page, pageSize, usageFilter], () => {
   void refresh()
+})
+
+watch(activeTab, (tab) => {
+  if (tab === 'duplicates' || tab === 'presets' || tab === 'texture' || tab === 'size') {
+    if (!insights.value && !insightsLoading.value) void loadInsights()
+  } else {
+    void refresh()
+  }
 })
 
 onMounted(async () => {
@@ -408,7 +492,7 @@ onMounted(async () => {
       </NButton>
     </div>
 
-    <div v-if="hasRoot" class="clothing__filters">
+    <div v-if="hasRoot && !isInsightsTab" class="clothing__filters">
       <NInput
         v-model:value="keyword"
         :placeholder="t('pages.clothing.searchPlaceholder')"
@@ -439,10 +523,21 @@ onMounted(async () => {
         ]"
         @update:value="(value: GenderFilter) => { gender = value; page = 1 }"
       />
+      <NSelect
+        :value="usageFilter"
+        size="medium"
+        class="clothing__filter-select"
+        :options="[
+          { label: t('pages.clothing.allUsage'), value: 'all' },
+          { label: t('pages.clothing.usageUsedFilter'), value: 'used' },
+          { label: t('pages.clothing.usageUnusedFilter'), value: 'unused' }
+        ]"
+        @update:value="(value: UsageFilter) => { usageFilter = value; page = 1 }"
+      />
     </div>
 
     <!-- 原版「标签筛选」卡：部位 / 种类两组复选框 + 已选计数 + 清除 + 展开开关 -->
-    <Panel v-if="hasRoot" class="clothing__tag-card">
+    <Panel v-if="hasRoot && !isInsightsTab" class="clothing__tag-card">
       <div class="clothing__tag-head">
         <h2 class="clothing__tag-title">{{ t('pages.clothing.tagFilterTitle') }}</h2>
         <div class="clothing__tag-head-actions">
@@ -480,7 +575,7 @@ onMounted(async () => {
     </Panel>
 
     <div class="clothing__explorer">
-      <Panel class="clothing__source" :title="t('pages.clothing.genderFilter')">
+      <Panel v-if="!isInsightsTab" class="clothing__source" :title="t('pages.clothing.genderFilter')">
         <div class="clothing__tree">
           <!-- 原版 sidebar-card：header 12/16 + content 无内边距的 n-tree（行内自带 12px） -->
           <button
@@ -500,7 +595,15 @@ onMounted(async () => {
       <section class="clothing__main">
 
         <Panel class="clothing__body" padded>
-          <Skeleton v-if="loading && items.length === 0" variant="grid" :count="12" />
+          <ClothingInsightsPanel
+            v-if="isInsightsTab"
+            :mode="insightsMode"
+            :insights="insights"
+            :loading="insightsLoading"
+            @open-match="openTextureMatch"
+          />
+
+          <Skeleton v-else-if="loading && items.length === 0" variant="grid" :count="12" />
 
           <template v-else-if="sourcedItems.length > 0">
             <NDataTable
@@ -537,6 +640,16 @@ onMounted(async () => {
                       </span>
                       <span class="clothing__source-badge clothing__source-badge--var">VAR</span>
                       <span class="clothing__creator">{{ item.creator }}</span>
+                      <span
+                        v-if="typeof item.usageCount === 'number'"
+                        class="clothing__usage-badge"
+                        :class="{ 'clothing__usage-badge--unused': item.usageCount === 0 }"
+                      >
+                        {{ usageLabel(item) }}
+                      </span>
+                      <span v-if="item.sizeBytes" class="clothing__size-badge">
+                        {{ formatBytes(item.sizeBytes) }}
+                      </span>
                       <span class="clothing__info">
                         <span class="clothing__name">{{ item.name }}</span>
                       </span>
@@ -571,6 +684,16 @@ onMounted(async () => {
                   </span>
                   <span class="clothing__source-badge clothing__source-badge--var">VAR</span>
                   <span class="clothing__creator">{{ item.creator }}</span>
+                      <span
+                        v-if="typeof item.usageCount === 'number'"
+                        class="clothing__usage-badge"
+                        :class="{ 'clothing__usage-badge--unused': item.usageCount === 0 }"
+                      >
+                        {{ usageLabel(item) }}
+                      </span>
+                      <span v-if="item.sizeBytes" class="clothing__size-badge">
+                        {{ formatBytes(item.sizeBytes) }}
+                      </span>
                   <span class="clothing__info">
                     <span class="clothing__name">{{ item.name }}</span>
                   </span>
@@ -623,7 +746,7 @@ onMounted(async () => {
           </EmptyState>
         </Panel>
 
-        <Panel class="clothing__footer">
+        <Panel v-if="!isInsightsTab" class="clothing__footer">
           <div class="clothing__footer-inner">
             <span class="clothing__summary">
               {{
@@ -1112,6 +1235,30 @@ onMounted(async () => {
 
 .clothing__source-badge--var {
   background: rgb(32 128 240 / 85%);
+}
+
+.clothing__usage-badge,
+.clothing__size-badge {
+  position: absolute;
+  top: 30px;
+  z-index: 3;
+  padding: 2px 6px;
+  font-size: 10px;
+  color: #fff;
+  background: rgb(15 18 28 / 72%);
+  border-radius: 4px;
+}
+
+.clothing__usage-badge {
+  left: 8px;
+}
+
+.clothing__size-badge {
+  right: 8px;
+}
+
+.clothing__usage-badge--unused {
+  color: #ffd591;
 }
 
 .clothing__creator {

@@ -507,6 +507,9 @@ getCachePage({ offset, limit })  // limit 默认 200，上限 500
 getCacheMeta()                   // { total, scannedAt, userTags[], otherTags[] }
 ```
 
+实现版本已升至 **schema 2**（C-5/C-6 增加 `sizeBytes` / `textureOnly`）；
+schema 1 读取时保留条目与用户标签、强制重建，见 `clothing-and-usage-design.md` §9。
+
 存储位置：`userData/cache/clothing-index.json`，**不入 electron-store**
 （64 MB 级数据会拖垮 config.json 的读写）。写入用「临时文件 + rename」
 保证原子性；读取时校验 `schemaVersion` 与 JSON 可解析，失败则丢弃重建。
@@ -667,7 +670,7 @@ P2/P4 可以在同一轮完成；P6 必须先做样本探测，不要直接照�
 | 把索引塞进 electron-store | 64 MB 级数据会拖垮 config.json |
 | 自动删除文件 | `autoSelect` 只给保留项，删除仍走既有清理流程 |
 | 猜测变形/服饰边界规则后写死 | 先探测后实现，见 §5.3 |
-| 新增 IPC 通道 | 现基线 180 条（2026-12-01，含 K-5 `classify.apply`）；无关通道仍不新增 |
+| 新增 IPC 通道 | 现基线 181 条（2026-12-01，含 `classify.apply` 与 `clothing.getInsights`）；无关通道仍不新增 |
 
 ---
 
@@ -727,4 +730,4 @@ D-18/D-19，下一批可从 P4 VAR 差异或 P5 完整自动选择继续。
   状态筛选、打包差异提示），3 条 E2E（真实 ZIP 字节链路）。
 - 刻意差异登记为 D-21（批量稳健性 + 进度推送）与 D-22（入口交互）。
 - 批量结果的 UI 消费已由 B6 补齐（2026-11-30，`BatchDiffPanel`）；IPC 层批量取消通道仍未做。
-  下一批：P8 标签写回（Q3 待决策）或服饰 C-3…C-7（见 `clothing-and-usage-design.md`）。
+  下一批：P8 标签写回（Q3 待决策）；服饰 C-3…C-7 已于 2026-12-01 落地。

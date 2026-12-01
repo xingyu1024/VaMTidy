@@ -35,39 +35,57 @@ export interface LooseClothingResult {
  * 只认 `id === 'geometry'` 的 storable —— 实测场景里服饰只出现在这里，
  * `Skynet:*:plugin#…` 那类 storables 是插件配置，不是引用。
  */
-export function parseSceneClothingRefs(text: string): SceneClothingRef[] {
+function collectRefs(storables: unknown, out: Map<string, SceneClothingRef>): void {
+  if (!Array.isArray(storables)) return
+  for (const storable of storables) {
+    if (!isRecord(storable) || storable.id !== 'geometry') continue
+    const list = storable.clothing
+    if (!Array.isArray(list)) continue
+    for (const entry of list) {
+      if (!isRecord(entry)) continue
+      const internalId = typeof entry.internalId === 'string' ? entry.internalId.trim() : ''
+      // 原版内置服饰（Tank Top / Shorts）没有 internalId，只有一个显示名，
+      // 不是库内资产，跳过。
+      if (!internalId) continue
+      const key = internalId.toLowerCase()
+      if (out.has(key)) continue
+      out.set(key, {
+        packagePath: typeof entry.id === 'string' ? entry.id : '',
+        internalId,
+        enabled: entry.enabled === 'true' || entry.enabled === true
+      })
+    }
+  }
+}
+
+function parseRefs(text: string, rootStorables: boolean): SceneClothingRef[] {
   let doc: unknown
   try {
     doc = JSON.parse(text.replace(/^\uFEFF/, ''))
   } catch {
     return []
   }
-  if (!isRecord(doc) || !Array.isArray(doc.atoms)) return []
-
+  if (!isRecord(doc)) return []
   const out = new Map<string, SceneClothingRef>()
-  for (const atom of doc.atoms) {
-    if (!isRecord(atom) || !Array.isArray(atom.storables)) continue
-    for (const storable of atom.storables) {
-      if (!isRecord(storable) || storable.id !== 'geometry') continue
-      const list = storable.clothing
-      if (!Array.isArray(list)) continue
-      for (const entry of list) {
-        if (!isRecord(entry)) continue
-        const internalId = typeof entry.internalId === 'string' ? entry.internalId.trim() : ''
-        // 原版内置服饰（Tank Top / Shorts）没有 internalId，只有一个显示名，
-        // 不是库内资产，跳过。
-        if (!internalId) continue
-        const key = internalId.toLowerCase()
-        if (out.has(key)) continue
-        out.set(key, {
-          packagePath: typeof entry.id === 'string' ? entry.id : '',
-          internalId,
-          enabled: entry.enabled === 'true' || entry.enabled === true
-        })
-      }
+  if (rootStorables) collectRefs(doc.storables, out)
+  if (Array.isArray(doc.atoms)) {
+    for (const atom of doc.atoms) {
+      if (isRecord(atom)) collectRefs(atom.storables, out)
     }
   }
   return [...out.values()]
+}
+
+export function parseSceneClothingRefs(text: string): SceneClothingRef[] {
+  return parseRefs(text, false)
+}
+
+/**
+ * 本地服装预设（`Custom/Atom/Person/Clothing/*.vap`）的根对象没有 `atoms`，
+ * 服饰直接挂在 `storables` 下；与场景共用同一套 geometry 解析。
+ */
+export function parsePresetClothingRefs(text: string): SceneClothingRef[] {
+  return parseRefs(text, true)
 }
 
 /**

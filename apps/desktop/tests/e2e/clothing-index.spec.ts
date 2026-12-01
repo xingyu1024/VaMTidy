@@ -31,7 +31,9 @@ async function launch(): Promise<{
       { name: 'meta.json', content: '{}' },
       { name: 'Custom/Clothing/Female/Acme/DressA/tex.png', content: 'png' },
       { name: 'Custom/Clothing/Female/Acme/DressA/thumb.png', content: 'png' },
-      { name: 'Custom/Clothing/Male/Acme/JacketB/item.jpg', content: 'jpg' }
+      { name: 'Custom/Clothing/Female/Acme/DressA/item.vaj', content: '{}' },
+      { name: 'Custom/Clothing/Male/Acme/JacketB/item.jpg', content: 'jpg' },
+      { name: 'Custom/Clothing/Male/Acme/JacketB/item.vaj', content: '{}' }
     ])
   )
   writeFileSync(
@@ -207,6 +209,122 @@ test('服饰索引：一份 .vam 一条 + 原文抽屉 + 显示名回退（A7）
     await expect(drawer.locator('.clothing__raw-variants')).toBeVisible()
     await expect(drawer.locator('.clothing__raw-variants')).toContainText('1 个变体')
     await expect(drawer.locator('.clothing__raw-variants')).toContainText('Red')
+  } finally {
+    await shutdownAndCleanup(app, [userDataDir, root])
+  }
+})
+
+test('服饰深水区：重复 uid / 预设引用 / 材质替换 / 体积归因（C-3…C-7）', async () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'vamtidy-cloth-deep-'))
+  const root = mkdtempSync(join(tmpdir(), 'vamtidy-cloth-deep-root-'))
+  const addonDir = join(root, 'AddonPackages')
+  mkdirSync(addonDir, { recursive: true })
+  const presetDir = join(root, 'Custom', 'Atom', 'Person', 'Clothing')
+  mkdirSync(presetDir, { recursive: true })
+
+  const vam = (uid: string, displayName: string): string =>
+    JSON.stringify({ itemType: 'ClothingFemale', uid, displayName, creatorName: 'Acme' })
+
+  writeFileSync(
+    join(addonDir, 'Acme.Dress.1.var'),
+    makeZip([
+      { name: 'meta.json', content: '{}' },
+      {
+        name: 'Custom/Clothing/Female/Acme/DressA/Dress.vam',
+        content: vam('Acme:DressA', 'Dress A')
+      },
+      { name: 'Custom/Clothing/Female/Acme/DressA/Dress.vaj', content: '{}' },
+      { name: 'Custom/Clothing/Female/Acme/DressA/Dress.vab', content: 'x'.repeat(1200) },
+      { name: 'Custom/Clothing/Female/Acme/DressA/Dress_Red.vap', content: '{}' },
+      { name: 'Custom/Clothing/Female/Acme/DressA/Dress.jpg', content: 'jpg' }
+    ])
+  )
+  writeFileSync(
+    join(addonDir, 'Other.Dress.1.var'),
+    makeZip([
+      { name: 'meta.json', content: '{}' },
+      {
+        name: 'Custom/Clothing/Female/Other/DressA/Dress.vam',
+        content: vam('Acme:DressA', 'Dress A copy')
+      },
+      { name: 'Custom/Clothing/Female/Other/DressA/Dress.vaj', content: '{}' },
+      { name: 'Custom/Clothing/Female/Other/DressA/Dress.vab', content: 'x'.repeat(600) }
+    ])
+  )
+  writeFileSync(
+    join(addonDir, 'Acme.Texture.1.var'),
+    makeZip([
+      { name: 'meta.json', content: '{}' },
+      { name: 'Custom/Clothing/Female/Acme/DressA/tex.png', content: 'tex' }
+    ])
+  )
+  writeFileSync(
+    join(presetDir, 'P1.vap'),
+    JSON.stringify({
+      storables: [
+        {
+          id: 'geometry',
+          clothing: [
+            {
+              id: 'Acme.Dress.1:/Custom/Clothing/Female/Acme/DressA/Dress.vam',
+              internalId: 'Acme:DressA',
+              enabled: 'true'
+            },
+            { id: 'ghost', internalId: 'Acme:Missing', enabled: 'true' }
+          ]
+        }
+      ]
+    })
+  )
+  writeFileSync(
+    join(userDataDir, 'config.json'),
+    JSON.stringify({
+      'app.gameRoots': [root],
+      'app.activeGameRoot': root,
+      'ui.theme': 'dark',
+      'ui.locale': 'zh-CN'
+    })
+  )
+
+  const app = await electron.launch({
+    args: ['.', `--user-data-dir=${userDataDir}`],
+    env: { ...process.env, NODE_ENV: 'test' }
+  })
+  try {
+    const page = await app.firstWindow()
+    await page.waitForLoadState('domcontentloaded')
+    await page.waitForTimeout(700)
+    await openRoute(page, 'resources/clothing')
+    const modal = page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })
+    await expect(modal).toBeVisible()
+    await expect(modal.locator('.idx-modal__row')).toHaveCount(3)
+    await modal.getByRole('button', { name: '开始索引' }).click()
+    await expect(modal).toBeHidden()
+    await expect(page.locator('.clothing__card')).toHaveCount(2)
+    await expect(page.locator('.clothing__usage-badge').first()).toContainText('被 1 个预设使用')
+
+    await page.getByRole('tab', { name: '重复服饰' }).click()
+    await expect(page.locator('.ci__summary')).toContainText('跨包重复 1 组')
+    await page.locator('.ci__group-head').filter({ hasText: 'Acme:DressA' }).click()
+    await expect(page.locator('.ci__row')).toHaveCount(2)
+    await expect(page.locator('.ci__row').first()).toContainText('Acme.Dress.1.var')
+
+    await page.getByRole('tab', { name: '预设引用' }).click()
+    await expect(page.locator('.ci__summary')).toContainText('本地服装预设 1 个')
+    await expect(page.locator('.ci__summary')).toContainText('引用 2 条')
+    await expect(page.locator('.ci__summary')).toContainText('缺失引用 1')
+    await page.locator('.ci__group-head').filter({ hasText: 'P1' }).click()
+    await expect(page.locator('.ci__row').filter({ hasText: 'Acme:Missing' })).toContainText('库内缺失')
+
+    await page.getByRole('tab', { name: '材质替换' }).click()
+    await expect(page.locator('.ci__summary')).toContainText('纯贴图目录 1 处')
+    await page.getByRole('button', { name: /查看同名/ }).click()
+    await expect(page.locator('.clothing__search input')).toHaveValue('DressA')
+    await expect(page.locator('.clothing__card')).toHaveCount(2)
+
+    await page.getByRole('tab', { name: '体积归因' }).click()
+    await expect(page.locator('.ci__summary')).toContainText('服饰条目合计')
+    await expect(page.locator('.ci__table').first()).toContainText('网格 .vab')
   } finally {
     await shutdownAndCleanup(app, [userDataDir, root])
   }

@@ -454,5 +454,5 @@ K-1…K-7 按本设计实现，实际入口与验收如下：
   源/目标均过路径守卫，避免桥接层传入任意路径。
 
 **验证**：`classify.test.ts`（15）、`classify-apply.test.ts`（5）、
-`contracts.test.ts`（180 通道）、E2E `classify-organize.spec.ts`
+`contracts.test.ts`（当时 180；C-3…C-7 后为 181）、E2E `classify-organize.spec.ts`
 （真实 Electron：服装出方案 → 作者优先路径 → dry-run → 移动 → 台账 → 撤销）。

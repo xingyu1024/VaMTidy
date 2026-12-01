@@ -266,6 +266,12 @@ export interface ClothingItem {
   rawTags?: string
   /** 该物品目录下的 `.vap` 变体（C-2），最多列 200 个避免列表卡死 */
   variants?: { internalPath: string; name: string }[]
+  /** 物品相关文件（.vab/.vaj/贴图/变体）的近似占用，C-5 */
+  sizeBytes?: number
+  /** 无 `.vam`/`.vaj` 的纯贴图覆盖目录（C-6），不计入服饰总数 */
+  textureOnly?: boolean
+  /** 被多少个服装预设引用（C-4）；undefined = 未扫描/未知，0 = 从未使用 */
+  usageCount?: number
 }
 
 /**
@@ -304,10 +310,12 @@ export interface MorphItem {
 export interface ClothingCacheMeta {
   schemaVersion: number
   scannedAt: number
-  /** 条目总数 */
+  /** 服饰条目总数（不含纯贴图覆盖目录） */
   total: number
   /** 已扫描完成的 VAR 文件数 */
   scannedVars: number
+  /** 纯贴图覆盖目录数（C-6） */
+  textureCount: number
 }
 
 /** 未建立索引（或索引已过期）的服饰 VAR。 */
@@ -321,6 +329,12 @@ export interface ClothingPageRequest {
   /** 命中内置或用户标签 */
   tag?: string
   gender?: string
+  /** 库根；传了才会扫描本地服装预设以填充 usageCount / usage 过滤 */
+  root?: string
+  /** used / unused：按 C-4 的预设引用状态过滤 */
+  usage?: 'used' | 'unused'
+  /** true 只返回纯贴图覆盖目录；缺省只返回真实服饰 */
+  textureOnly?: boolean
   page?: number
   pageSize?: number
 }
@@ -330,6 +344,120 @@ export interface ClothingPageResult {
   total: number
   page: number
   pageSize: number
+}
+
+/** C-3：同一 uidKey 的跨包副本（同包双性别组不进入该列表）。 */
+export interface ClothingDuplicateEntry {
+  varPath: string
+  fileName: string
+  internalPath: string
+  vamPath?: string
+  uid: string
+  gender: string
+  sizeBytes: number
+  usageCount?: number
+}
+
+export interface ClothingDuplicateGroup {
+  uidKey: string
+  uid: string
+  /** 原始 uid 集合；大小写不同会在这里出现多个 */
+  uidVariants: string[]
+  entries: ClothingDuplicateEntry[]
+  /** 出现的不同 VAR 数；>=2 才是跨包重复 */
+  packageCount: number
+  /** 条目数 - 1，与设计文档「多余条目」口径一致 */
+  extraEntries: number
+  totalSizeBytes: number
+}
+
+export interface ClothingDuplicateSummary {
+  groups: number
+  extraEntries: number
+  /** 跨包组 / 仅同包组（同包多性别），后者只统计、不出现在列表中 */
+  crossPackageGroups: number
+  samePackageGroups: number
+}
+
+/** C-7：预设里的单条服饰引用。 */
+export interface ClothingPresetRefDetail {
+  internalId: string
+  enabled: boolean
+  missing: boolean
+}
+
+export interface ClothingPresetGraph {
+  presetPath: string
+  presetName: string
+  refs: ClothingPresetRefDetail[]
+  refCount: number
+  missingCount: number
+}
+
+/** C-4：预设引用汇总。 */
+export interface ClothingUsageSummary {
+  presetCount: number
+  refCount: number
+  usedUids: number
+  knownUids: number
+  unusedUids: number
+  missingRefs: number
+}
+
+export interface ClothingTextureMatch {
+  varPath: string
+  fileName: string
+  internalPath: string
+  name: string
+  uid?: string
+}
+
+/** C-6：无 `.vam`/`.vaj` 的覆盖目录及其跨包同名物品。 */
+export interface ClothingTextureEntry {
+  varPath: string
+  fileName: string
+  internalPath: string
+  name: string
+  creator: string
+  sizeBytes: number
+  matches: ClothingTextureMatch[]
+}
+
+export type ClothingSizeKind = 'texture' | 'mesh' | 'manifest' | 'variants' | 'other'
+
+export interface ClothingSizeBucket {
+  kind: ClothingSizeKind
+  count: number
+  sizeBytes: number
+}
+
+export interface ClothingSizeFile {
+  varPath: string
+  fileName: string
+  internalPath: string
+  sizeBytes: number
+  kind: ClothingSizeKind
+}
+
+export interface ClothingSizePackage {
+  varPath: string
+  fileName: string
+  totalBytes: number
+}
+
+/** C-3…C-7 一次聚合；按库根计算，不写回索引。 */
+export interface ClothingInsights {
+  duplicates: ClothingDuplicateGroup[]
+  duplicateSummary: ClothingDuplicateSummary
+  usage: ClothingUsageSummary
+  presets: ClothingPresetGraph[]
+  textures: ClothingTextureEntry[]
+  size: {
+    totalBytes: number
+    byType: ClothingSizeBucket[]
+    topFiles: ClothingSizeFile[]
+    topPackages: ClothingSizePackage[]
+  }
 }
 
 /**

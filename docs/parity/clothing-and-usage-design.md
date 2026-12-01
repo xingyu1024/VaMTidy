@@ -1,8 +1,9 @@
 # 服饰资源设计 + VaM 使用痛点与功能建议
 
 > 状态：**设计与建议文档，不含代码改动**。实测日 2026-11-30。
-> **实施状态（2026-12-01）**：C-1 已完成（alignment-plan A7）；C-2 仅完成变体按主干
-> 归属，变体缩略图未做；C-3…C-7 未开工。§6 的 Q1–Q4 仍未决。
+> **实施状态（2026-12-01）**：C-1 已完成（alignment-plan A7）；C-2 完成变体归属，
+> 变体缩略图未做；**C-3…C-7 已完成**（重复 uid / 使用率 / 体积归因 / 材质替换 /
+> 预设引用图，见 §9）。Q1/Q3/Q4 仍只影响 C-2/P8 的后续取舍。
 > 取证方式：直接扫描本机真实 VaM 库 `F:/VAM`，逐个解包读 `AddonPackages/**/*.var` 内的
 > 中央目录与 `.vam` / `.vaj` / `.vap` 真实内容，并读取 `Custom/` 下的散装资产与
 > `Custom/Atom/Person/Clothing/` 的 68 个服装预设。**表中每个数字都可由 §8 的命令复现。**
@@ -550,3 +551,28 @@ print({k: round(v / 1024, 1) for k, v in sorted(by.items(), key=lambda kv: -kv[1
 - **D-25** 记录的是「当前实现为目录粒度」这一偏差；C-1 完成后应改写为
   「已升级到 uid 粒度，保留目录路径作回退」。
 - 本文的实测数字可被 `packages/contracts/tests/` 或未来的 parity 测试断言守护。
+
+---
+
+## 9. C-3…C-7 实施记录（2026-12-01）
+
+数据入口为 `clothing.getInsights`（一次聚合，契约 180 → 181），页面入口是服饰页新增的
+「重复服饰 / 预设引用 / 材质替换 / 体积归因」四个标签。
+
+| 阶段 | 实际行为 | 关键位置 |
+| --- | --- | --- |
+| C-3 | 按 `uidKey` 分组；同包双性别组只计数不进入可处理列表；跨包组展示每份副本、包数、体积、预设引用数。删除粒度为整包，Q2 未决，本轮**只检测不删除** | `services/clothing/insights.ts` |
+| C-4 | 扫 `Custom/Atom/Person/Clothing/**/*.vap` 的 geometry 引用；`enabled=true` 才计入使用；卡片/表格显示「被 N 个预设使用 / 从未使用」，并可按 used/unused 过滤 | `services/clothing/index.ts`、`custom.ts` |
+| C-5 | 索引构建时给每个条目估算 `sizeBytes`；归因页按贴图/`.vab`/`.vaj`/`.vap`/其他汇总，列最大包与最大单条目（只读） | `services/clothing/index.ts`、`insights.ts` |
+| C-6 | 无 `.vam`/`.vaj` 的目录标 `textureOnly`，不计入服饰总数；混合包中的覆盖目录也保留；按 `<作者>/<目录名>` 跨包匹配并支持跳转同名搜索 | `services/clothing/index.ts`、`insights.ts` |
+| C-7 | 预设根对象 `storables`（不是场景的 `atoms`）单独解析；图列出每个预设的引用、库内存在/缺失/关闭；缺失只统计启用项 | `custom.ts`、`insights.ts` |
+
+**实测对拍**：本机 `F:/VAM/Custom/Atom/Person/Clothing` 共 **68** 个 `.vap`，
+enabled 引用去重 **500** 个 internalId，与 §0 的 68 / 500 一致。
+
+**索引版本**：`ClothingIndexService` schema 从 1 升到 2（新增 `sizeBytes` /
+`textureOnly`），旧索引视为过期，进入服饰页会重新提示索引；用户标签按原键保留。
+
+**验证**：`clothing-insights.test.ts`（6）、`clothing-index.test.ts`（12）、
+`clothing-index.spec.ts` 深水区 E2E（真实 Electron：3 个 VAR + 1 个预设 →
+重复组/预设引用/材质替换/体积归因四条链路）。

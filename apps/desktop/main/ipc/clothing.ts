@@ -1,4 +1,4 @@
-import { CHANNEL } from '@vamtidy/contracts'
+import { CHANNEL, AppError, ERROR_CODE } from '@vamtidy/contracts'
 import type { ClothingPageRequest } from '@vamtidy/contracts'
 import { handle } from './router'
 import { createLogger } from '../log'
@@ -90,6 +90,17 @@ export function registerClothingHandlers(): void {
   handle(CHANNEL.clothingUpdateCacheItem, async (_e, varPath: string, internalPath: string, tags: string[]) =>
     svc().updateTags(varPath, internalPath, tags)
   )
+
+  /**
+   * C-3…C-7 聚合：重复 uid / 使用率 / 材质替换 / 体积归因 / 预设引用图。
+   * 一次调用返回全部，页面切标签不再重复扫描预设与中央目录。
+   */
+  handle(CHANNEL.clothingGetInsights, async (_e, root: string) => {
+    if (typeof root !== 'string' || !root) {
+      throw new AppError(ERROR_CODE.invalidArgument, '缺少库根，无法分析服饰')
+    }
+    return svc().getInsights(root)
+  })
 
   log.info('clothing 通道已注册（索引主链路已实现）')
 }
