@@ -18,13 +18,19 @@ import Panel from '../../components/common/Panel.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import Skeleton from '../../components/common/Skeleton.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
+import CollectionPickerModal from '../../components/collection/CollectionPickerModal.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import { LruCache } from '../../utils/lru-cache'
 import { mapConcurrent } from '../../utils/concurrency'
 import { joinRoot } from '../../utils/path'
 import type { VarPackageInfo } from '@vamtidy/contracts'
-import { queryPackages, type LibrarySyncSummary, type PackageRecord } from '../../db/repositories'
+import {
+  queryPackages,
+  type CollectionMembershipResult,
+  type LibrarySyncSummary,
+  type PackageRecord
+} from '../../db/repositories'
 import { formatBytes } from '../../utils/format'
 
 /**
@@ -257,6 +263,23 @@ function invertSelection(): void {
   selected.value = next
 }
 
+/** 批量加入合集：目标文件用 `fileName`（与 CollectionDatabase 的 varFilename 同口径）。 */
+const showCollectionPicker = ref(false)
+const collectionTargets = ref<string[]>([])
+
+function openCollectionPicker(): void {
+  if (selected.value.size === 0) {
+    message.warning(t('pages.collection.selectFirst'))
+    return
+  }
+  collectionTargets.value = [...selected.value]
+  showCollectionPicker.value = true
+}
+
+function onCollectionAdded(result: CollectionMembershipResult): void {
+  if (result.added > 0) selected.value = new Set()
+}
+
 // 原版底部分页（20/页）。本仓此前一次渲染全部，补分页对齐布局。
 const page = ref(1)
 const pageSize = ref(20)
@@ -273,6 +296,17 @@ watch(paged, (list) => void loadThumbs(list), { immediate: true })
 // 表格视图不需要缩略图；卡片视图首屏即补齐当前页
 
 const columns = computed<DataTableColumns<VarPackageInfo>>(() => [
+  {
+    title: '',
+    key: 'select',
+    width: 42,
+    render: (row) =>
+      h(NCheckbox, {
+        checked: selected.value.has(row.fileName),
+        'aria-label': row.fileName,
+        'onUpdate:checked': () => toggleSelect(row)
+      })
+  },
   { title: t('pages.varfile.fileName'), key: 'fileName', ellipsis: { tooltip: true } },
   { title: t('pages.varfile.creator'), key: 'creator', width: 140, ellipsis: { tooltip: true } },
   {
@@ -438,6 +472,14 @@ watch(
             {{ t('pages.varfile.invert') }}
           </NButton>
           <NButton
+            v-if="selected.size > 0"
+            size="small"
+            secondary
+            @click="openCollectionPicker"
+          >
+            {{ t('pages.varfile.addToCollection') }}
+          </NButton>
+          <NButton
             size="small"
             secondary
             :aria-pressed="view === 'table'"
@@ -553,6 +595,12 @@ watch(
     </div>
       </section>
     </div>
+
+    <CollectionPickerModal
+      v-model:show="showCollectionPicker"
+      :filenames="collectionTargets"
+      @added="onCollectionAdded"
+    />
   </section>
 </template>
 

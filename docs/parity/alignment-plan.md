@@ -48,6 +48,8 @@
 > **2026-12-01 更新**：A1–A8、B1–B6、C1–C6 全部完成；
 > P8 标签旁车已落地；`clothing-and-usage-design.md` C-2…C-7 已落地。
 > `addonpackages-auto-classify.md` K-1…K-7 已落地。
+> 合集成员管理已补：Var 页批量「加入合集」+ 选择器内联新建合集/分组 +
+> 合集详情查看/移除；复用 `collectionItemTable`，未新增通道或表。
 
 ---
 

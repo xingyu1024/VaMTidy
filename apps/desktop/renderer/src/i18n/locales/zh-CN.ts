@@ -385,7 +385,20 @@ export default {
       empty: '没有找到 VAR 包',
       emptyHint: '请确认库根下的 AddonPackages 目录里有 .var 文件。',
       syncPartial: '已索引 {total} 个包，其中 {failed} 个读取失败（列表保留文件名）',
-      syncSummary: '索引 {total} · 新增 {added} · 更新 {updated} · 移除 {removed} · 跳过 {skipped}'
+      syncSummary: '索引 {total} · 新增 {added} · 更新 {updated} · 移除 {removed} · 跳过 {skipped}',
+      addToCollection: '加入合集',
+      collectionPicker: {
+        title: '加入合集',
+        hint: '将选中的 {n} 个 VAR 加入合集；已包含全部文件的合集不可重复选择。',
+        noCollections: '还没有合集，可在下方直接新建。',
+        alreadyContains: '已全部包含',
+        memberCount: '{n} 个 VAR',
+        chooseFirst: '请先选择合集',
+        added: '已新增 {n} 条合集成员',
+        alreadyIn: '所选包已在目标合集中',
+        created: '已创建合集「{name}」',
+        selectGroup: '选择分组'
+      }
     },
     collection: {
       title: '合集标注',
@@ -417,7 +430,12 @@ export default {
       sortName: '名称',
       imageView: '图片视图',
       tableView: '列表视图',
-      invert: '反选'
+      invert: '反选',
+      detailEmpty: '合集中还没有 VAR',
+      detailHint: '去 Var 文件页勾选包后点击「加入合集」。',
+      removeItem: '移除',
+      removed: '已从合集移除',
+      close: '关闭'
     },
     download: {
       title: '下载',

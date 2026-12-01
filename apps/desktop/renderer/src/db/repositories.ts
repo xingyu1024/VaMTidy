@@ -864,6 +864,63 @@ export async function saveCollections(
   )
 }
 
+export interface CollectionMembershipResult {
+  /** 实际发生变化的合集数 */
+  collections: number
+  /** 新增的「合集—VAR」关系数（已存在的不计） */
+  added: number
+}
+
+/**
+ * 把若干 VAR 文件名加入指定合集。
+ *
+ * 只增不删：同一文件重复加入是幂等的；未选中的合集完全不动。合集页与
+ * VAR 页的批量操作共用这一条路径，避免两边各写一套 `saveCollections`。
+ */
+export async function addFilenamesToCollections(
+  collectionIds: readonly string[],
+  filenames: readonly string[]
+): Promise<CollectionMembershipResult> {
+  const ids = new Set(collectionIds)
+  const files = [...new Set(filenames.filter((name) => name.length > 0))]
+  const result: CollectionMembershipResult = { collections: 0, added: 0 }
+  if (ids.size === 0 || files.length === 0) return result
+
+  const { groups, collections } = await loadCollections()
+  const now = Date.now()
+  for (const collection of collections) {
+    if (!ids.has(collection.id)) continue
+    const present = new Set(collection.items)
+    let changed = false
+    for (const filename of files) {
+      if (present.has(filename)) continue
+      present.add(filename)
+      changed = true
+      result.added += 1
+    }
+    if (!changed) continue
+    collection.items = [...present]
+    collection.updatedAt = now
+    result.collections += 1
+  }
+  if (result.collections > 0) await saveCollections(groups, collections)
+  return result
+}
+
+/** 从单个合集移除一个 VAR 文件名；不存在时为空操作。 */
+export async function removeFilenameFromCollection(
+  collectionId: string,
+  filename: string
+): Promise<boolean> {
+  const { groups, collections } = await loadCollections()
+  const collection = collections.find((item) => item.id === collectionId)
+  if (!collection || !collection.items.includes(filename)) return false
+  collection.items = collection.items.filter((item) => item !== filename)
+  collection.updatedAt = Date.now()
+  await saveCollections(groups, collections)
+  return true
+}
+
 // ── 按需启动方案（DemandDatabase v4） ───────────────────────────────
 
 export interface DemandGroupView {

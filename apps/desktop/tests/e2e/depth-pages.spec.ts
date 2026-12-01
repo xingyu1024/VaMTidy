@@ -66,6 +66,42 @@ test('Var 文件目录树：点击子目录仅显示该目录 VAR，全部目录
   }
 })
 
+test('合集成员：Var 页加入合集，详情展示并可移除', async () => {
+  const { page, cleanup } = await launch(true)
+  try {
+    await openRoute(page, 'resources/varfile')
+    await expect(page.locator('.var-card')).toHaveCount(2)
+    const first = page.locator('.var-card').first()
+    const filename = await first.getAttribute('title')
+    expect(filename).toBeTruthy()
+    await first.click()
+
+    await page.getByRole('button', { name: '加入合集' }).click()
+    const picker = page.locator('.n-modal').filter({ hasText: '加入合集' })
+    await expect(picker).toBeVisible()
+    await picker.getByPlaceholder('合集名称').fill('成员合集')
+    await picker.getByRole('button', { name: '新建合集' }).click()
+    await expect(
+      picker.locator('.collection-picker__row').filter({ hasText: '成员合集' }).locator('.n-checkbox')
+    ).toHaveClass(/n-checkbox--checked/)
+    await picker.getByRole('button', { name: '确定' }).click()
+    await expect(picker).toBeHidden()
+    await expect(page.getByText(/已新增/)).toBeVisible()
+
+    await openRoute(page, 'resources/collection')
+    await page.locator('.collection-page__group').filter({ hasText: '未分组' }).click()
+    await expect(page.locator('.collection-card__name')).toHaveText('成员合集')
+    await page.locator('.collection-card').click()
+    const detail = page.locator('.n-modal').filter({ hasText: '成员合集' })
+    await expect(detail.locator('.collection-detail__file')).toHaveText(filename as string)
+    await detail.getByRole('button', { name: '移除' }).click()
+    await expect(detail.locator('.collection-detail__file')).toHaveCount(0)
+    await expect(detail).toContainText('合集中还没有 VAR')
+  } finally {
+    await cleanup()
+  }
+})
+
 test('合集分组：新建分组/合集、批量改组、批量删除', async () => {
   const { page, cleanup } = await launch(false)
   try {

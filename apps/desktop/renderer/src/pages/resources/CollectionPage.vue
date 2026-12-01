@@ -6,7 +6,11 @@ import PageTitle from '../../components/common/PageTitle.vue'
 import Panel from '../../components/common/Panel.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
-import { loadCollections, saveCollections } from '../../db/repositories'
+import {
+  loadCollections,
+  removeFilenameFromCollection,
+  saveCollections
+} from '../../db/repositories'
 import {
   BackupFormatError,
   parseCollectionBackup,
@@ -51,6 +55,8 @@ const newGroupName = ref('')
 const showMove = ref(false)
 const moveTarget = ref('')
 const keyword = ref('')
+/** 当前打开的合集详情；卡片点击进入，可查看/移除成员。 */
+const detail = ref<Collection | null>(null)
 /** 合集视图：网格（图片视图）/ 紧凑列表，二者都是真实渲染，不伪造控件。 */
 const view = ref<'grid' | 'table'>('grid')
 const sortMode = ref<'updated' | 'name'>('updated')
@@ -200,6 +206,24 @@ const allSelected = computed(
 function toggleAll(): void {
   if (allSelected.value) selected.value = new Set()
   else selected.value = new Set(visibleCollections.value.map((c) => c.id))
+}
+
+function openDetail(item: Collection): void {
+  detail.value = item
+}
+
+async function removeDetailItem(filename: string): Promise<void> {
+  const current = detail.value
+  if (!current) return
+  try {
+    await removeFilenameFromCollection(current.id, filename)
+    const target = collections.value.find((item) => item.id === current.id)
+    if (target) target.items = target.items.filter((item) => item !== filename)
+    detail.value = target ?? null
+    message.success(t('pages.collection.removed'))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
 }
 
 async function batchDelete(): Promise<void> {
@@ -353,7 +377,10 @@ const moveOptions = computed(() => groups.value.map((g) => ({ label: g.name, val
               :key="item.id"
               class="collection-card"
               :class="{ 'collection-card--selected': selected.has(item.id) }"
+              role="button"
               tabindex="0"
+              @click="openDetail(item)"
+              @keydown.enter="openDetail(item)"
             >
               <div class="collection-card__head">
                 <NCheckbox
@@ -403,6 +430,36 @@ const moveOptions = computed(() => groups.value.map((g) => ({ label: g.name, val
       </template>
     </NModal>
 
+    <!-- 合集详情：成员列表与移除（加入入口在 Var 文件页的批量操作） -->
+    <NModal
+      :show="detail !== null"
+      preset="card"
+      :title="detail?.name ?? ''"
+      style="width: 560px"
+      @update:show="(value: boolean) => { if (!value) detail = null }"
+    >
+      <div v-if="detail" class="collection-detail">
+        <ul v-if="detail.items.length > 0" class="collection-detail__list">
+          <li v-for="filename in detail.items" :key="filename" class="collection-detail__row">
+            <span class="collection-detail__file">{{ filename }}</span>
+            <NButton text type="error" size="tiny" @click="removeDetailItem(filename)">
+              {{ t('pages.collection.removeItem') }}
+            </NButton>
+          </li>
+        </ul>
+        <EmptyState
+          v-else
+          :description="t('pages.collection.detailEmpty')"
+          :hint="t('pages.collection.detailHint')"
+        />
+      </div>
+      <template #footer>
+        <div class="collection-page__modal-footer">
+          <NButton size="small" @click="detail = null">{{ t('pages.collection.close') }}</NButton>
+        </div>
+      </template>
+    </NModal>
+
     <!-- 批量修改分组 -->
     <NModal
       v-model:show="showMove"
@@ -422,6 +479,38 @@ const moveOptions = computed(() => groups.value.map((g) => ({ label: g.name, val
 </template>
 
 <style scoped>
+.collection-detail__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 360px;
+  padding: 0;
+  margin: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.collection-detail__row {
+  display: flex;
+  gap: var(--vt-space-3);
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: var(--vt-radius-sm);
+}
+
+.collection-detail__row:hover {
+  background: var(--vt-bg-hover);
+}
+
+.collection-detail__file {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--vt-font-size-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .collection-page {
   display: flex;
   flex-direction: column;

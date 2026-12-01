@@ -271,6 +271,9 @@ function themeColors(primary: string): GlobalThemeOverrides['common'] {
 | 模板 | 结构 | 用于 |
 | --- | --- | --- |
 | **T1 列表型** | 工具栏卡 + 表格卡 + 底部条卡 | varfile、collection、download、clothing（表格视图）、preset |
+
+> 合集页：卡片点击打开成员详情（查看/逐个移除）；成员加入在 Var 文件页
+> 勾选后点「加入合集」，选择器支持内联新建合集/分组。
 | **T2 分栏型** | 左栏卡片 + 右区（工具栏卡/主体卡） | preset（200 类型）、sweep（320 选项） |
 | **T3 看板型** | 指标卡网格 + 图表卡 | statistics |
 | **T4 表单型** | 通栏卡片（不再限宽 720px） | setting、theme、about、updates |

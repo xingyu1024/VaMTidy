@@ -382,7 +382,20 @@ export default {
       empty: 'No VAR packages found',
       emptyHint: 'Make sure the AddonPackages folder under your library root contains .var files.',
       syncPartial: 'Indexed {total} packages, {failed} failed to read (names kept)',
-      syncSummary: 'Index {total} · added {added} · updated {updated} · removed {removed} · skipped {skipped}'
+      syncSummary: 'Index {total} · added {added} · updated {updated} · removed {removed} · skipped {skipped}',
+      addToCollection: 'Add to collection',
+      collectionPicker: {
+        title: 'Add to collection',
+        hint: 'Add the {n} selected VAR file(s) to collections. Collections already containing all of them are disabled.',
+        noCollections: 'No collections yet. Create one below.',
+        alreadyContains: 'Already contains all',
+        memberCount: '{n} VARs',
+        chooseFirst: 'Select at least one collection',
+        added: 'Added {n} collection membership(s)',
+        alreadyIn: 'The selected packages are already in the target collections',
+        created: 'Created collection “{name}”',
+        selectGroup: 'Select group'
+      }
     },
     collection: {
       title: 'Collection Tags',
@@ -414,7 +427,12 @@ export default {
       sortName: 'Name',
       imageView: 'Image view',
       tableView: 'List view',
-      invert: 'Invert'
+      invert: 'Invert',
+      detailEmpty: 'This collection has no VARs yet',
+      detailHint: 'Select packages on the Var Files page and choose “Add to collection”.',
+      removeItem: 'Remove',
+      removed: 'Removed from collection',
+      close: 'Close'
     },
     download: {
       title: 'Downloads',
