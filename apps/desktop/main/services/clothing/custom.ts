@@ -1,0 +1,183 @@
+import { readFile, readdir, stat } from 'node:fs/promises'
+import { join, relative, sep } from 'node:path'
+import { isRecord, type ClothingItem, type SceneClothingRef } from '@vamtidy/contracts'
+import { parseVamMetadata } from '@vamtidy/vam-formats'
+
+/**
+ * 散装服饰与场景引用（alignment-plan A7 第 4 项）。
+ *
+ * 「散装」= 游戏目录 `Custom/Clothing/<性别>/<作者>/<物品>/` 下的 `.vam`，
+ * 不装在 VAR 里。实测本机 `F:/VAM/Custom/Clothing` 只有 **16 个 `.vam`、0 个 `.vap`**，
+ * 所以这条路径是**补充**：索引主体永远是 VAR。
+ *
+ * 「场景引用」= 场景 JSON 里 Person atom 的 `geometry` storable：
+ *
+ * ```json
+ * { "id":"geometry", "clothing":[
+ *     { "id":"Skippy.Skippy_Cum.2:/Custom/Clothing/Male/Skippy/Cum/Gens.vam",
+ *       "internalId":"Skippy:Gens_M1", "enabled":"true" } ] }
+ * ```
+ *
+ * `id` 是**引用时的包路径**（包可能已经升级/改名），`internalId` 才是身份。
+ * 所以匹配一律按 `internalId` 的小写形式（与 `.vam` 的 `uid` 同空间），
+ * 不看 `id` —— 原版按路径匹配会漏掉所有升级过包名的引用。
+ */
+
+export interface LooseClothingResult {
+  items: ClothingItem[]
+  /** 读到但解析失败的 `.vam` 数（畸形 JSON / 缺 uid） */
+  invalid: number
+}
+
+/**
+ * 从场景 JSON 文本里抽出全部服饰引用（去重，按 internalId）。
+ *
+ * 只认 `id === 'geometry'` 的 storable —— 实测场景里服饰只出现在这里，
+ * `Skynet:*:plugin#…` 那类 storables 是插件配置，不是引用。
+ */
+export function parseSceneClothingRefs(text: string): SceneClothingRef[] {
+  let doc: unknown
+  try {
+    doc = JSON.parse(text.replace(/^\uFEFF/, ''))
+  } catch {
+    return []
+  }
+  if (!isRecord(doc) || !Array.isArray(doc.atoms)) return []
+
+  const out = new Map<string, SceneClothingRef>()
+  for (const atom of doc.atoms) {
+    if (!isRecord(atom) || !Array.isArray(atom.storables)) continue
+    for (const storable of atom.storables) {
+      if (!isRecord(storable) || storable.id !== 'geometry') continue
+      const list = storable.clothing
+      if (!Array.isArray(list)) continue
+      for (const entry of list) {
+        if (!isRecord(entry)) continue
+        const internalId = typeof entry.internalId === 'string' ? entry.internalId.trim() : ''
+        // 原版内置服饰（Tank Top / Shorts）没有 internalId，只有一个显示名，
+        // 不是库内资产，跳过。
+        if (!internalId) continue
+        const key = internalId.toLowerCase()
+        if (out.has(key)) continue
+        out.set(key, {
+          packagePath: typeof entry.id === 'string' ? entry.id : '',
+          internalId,
+          enabled: entry.enabled === 'true' || entry.enabled === true
+        })
+      }
+    }
+  }
+  return [...out.values()]
+}
+
+/**
+ * 用已知身份集合匹配场景引用。
+ *
+ * 返回三组：`matched`（库内存在）、`missing`（库内没有）、`disabled`（场景里关掉了，
+ * 仍然列出但不计入缺失 —— 用户看到的是「这条引用存在」而不是「你缺一个包」）。
+ */
+export function matchSceneClothing(
+  refs: SceneClothingRef[],
+  knownUidKeys: ReadonlySet<string>
+): {
+  matched: SceneClothingRef[]
+  missing: SceneClothingRef[]
+  disabled: SceneClothingRef[]
+} {
+  const matched: SceneClothingRef[] = []
+  const missing: SceneClothingRef[] = []
+  const disabled: SceneClothingRef[] = []
+  for (const ref of refs) {
+    if (!ref.enabled) disabled.push(ref)
+    else if (knownUidKeys.has(ref.internalId.toLowerCase())) matched.push(ref)
+    else missing.push(ref)
+  }
+  return { matched, missing, disabled }
+}
+
+/**
+ * 扫描游戏目录下的散装服饰。
+ *
+ * 目录约定 `Custom/Clothing/<性别>/<作者>/<物品>/*.vam`，与 VAR 内的同构。
+ * `internalPath` 用**正斜杠相对路径**（与包内条目同形），让 UI 复用同一套渲染。
+ * 产物**不进 VAR 索引**：索引以 `varPath` 为主键，散装条目没有 VAR，
+ * 混进去会让缩略图/重扫逻辑都得特判。
+ */
+export async function parseLooseClothing(gameRoot: string): Promise<LooseClothingResult> {
+  const clothingRoot = join(gameRoot, 'Custom', 'Clothing')
+  const items: ClothingItem[] = []
+  let invalid = 0
+
+  const walk = async (dir: string): Promise<void> => {
+    let entries
+    try {
+      entries = await readdir(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    const vams = entries.filter(
+      (entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.vam')
+    )
+    if (vams.length > 0) {
+      const relDir = relative(gameRoot, dir).split(sep).join('/')
+      const parts = relDir.split('/')
+      // Custom/Clothing/<性别>/<作者>/<物品>
+      if (parts.length >= 5) {
+        const target = vams[0]
+        let meta
+        try {
+          const text = await readFile(join(dir, target.name), 'utf8')
+          meta = parseVamMetadata(text)
+        } catch {
+          meta = null
+        }
+        if (!meta) {
+          invalid += 1
+        } else {
+          const variants = entries
+            .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.vap'))
+            .map((entry) => ({
+              internalPath: `${relDir}/${entry.name}`,
+              name: entry.name.replace(/\.vap$/i, '')
+            }))
+            .sort((a, b) => a.name.localeCompare(b.name))
+          items.push({
+            varPath: dir,
+            internalPath: relDir,
+            category: 'Clothing',
+            name: meta.displayName.trim() || parts[4],
+            creator: meta.creatorName.trim() || parts[3],
+            gender: meta.gender ?? parts[2],
+            builtinTags: [meta.gender ?? parts[2]],
+            userTags: [],
+            uid: meta.uid,
+            uidKey: meta.uidKey,
+            rawTags: meta.tags,
+            ...(meta.itemType ? { itemType: meta.itemType } : {}),
+            vamPath: `${relDir}/${target.name}`,
+            ...(variants.length > 0 ? { variants } : {})
+          })
+        }
+      }
+    }
+
+    for (const entry of entries) {
+      if (entry.isDirectory()) await walk(join(dir, entry.name))
+    }
+  }
+
+  const exists = await stat(clothingRoot).then(
+    (value) => value.isDirectory(),
+    () => false
+  )
+  if (exists) await walk(clothingRoot)
+  return { items, invalid }
+}
+
+/** 从磁盘读一个场景/预设 JSON 并抽出服饰引用。 */
+export async function readSceneClothingRefs(filePath: string, maxBytes = 32 * 1024 * 1024): Promise<SceneClothingRef[]> {
+  const info = await stat(filePath)
+  if (!info.isFile() || info.size > maxBytes) return []
+  const text = await readFile(filePath, 'utf8')
+  return parseSceneClothingRefs(text)
+}

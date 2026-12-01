@@ -6,6 +6,10 @@ import type {
   LibraryVarFile
 } from '@vamtidy/contracts'
 import { buildDuplicateGroups, parseVarFileName } from '@vamtidy/vam-formats'
+import { mapConcurrent } from './concurrency'
+
+/** 哈希并发数：原先是内联写死的 3，抽成常量以便与其它限并发点对齐。 */
+const HASH_CONCURRENCY = 3
 
 export interface LibraryScanDeps {
   readDir: (dir: string) => Promise<DirDetailEntry[]>
@@ -105,30 +109,22 @@ export async function scanLibrary(
 
   const targets = [...hashTargets.values()]
   const hashes = new Map<string, string>()
-  let cursor = 0
   let completed = 0
-  async function hashWorker(): Promise<void> {
-    while (cursor < targets.length) {
-      throwIfAborted(signal)
-      const file = targets[cursor++]
-      try {
-        hashes.set(file.filePath, await deps.hash(file.filePath))
-      } catch (error) {
-        issues.push({ path: file.filePath, message: errorMessage(error) })
-      }
-      completed += 1
-      onProgress?.({
-        phase: 'hashing',
-        done: completed,
-        total: targets.length,
-        current: file.filePath
-      })
+  await mapConcurrent(targets, HASH_CONCURRENCY, async (file) => {
+    throwIfAborted(signal)
+    try {
+      hashes.set(file.filePath, await deps.hash(file.filePath))
+    } catch (error) {
+      issues.push({ path: file.filePath, message: errorMessage(error) })
     }
-  }
-
-  await Promise.all(
-    Array.from({ length: Math.min(3, targets.length) }, () => hashWorker())
-  )
+    completed += 1
+    onProgress?.({
+      phase: 'hashing',
+      done: completed,
+      total: targets.length,
+      current: file.filePath
+    })
+  })
   throwIfAborted(signal)
 
   const hashedFiles = files.map((file) =>

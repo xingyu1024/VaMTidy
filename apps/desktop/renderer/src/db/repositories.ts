@@ -1,0 +1,991 @@
+import type { CommonFolder, VarPackageInfo } from '@vamtidy/contracts'
+import { parseVarFileName } from '@vamtidy/vam-formats'
+import { api } from '../api'
+import { mapConcurrent } from '../utils/concurrency'
+import { joinRoot } from '../utils/path'
+
+export { joinRoot }
+import {
+  getCollectionDatabase,
+  getCommonDatabase,
+  getDemandDatabase,
+  getPackageDatabase,
+  getPresetDatabase,
+  getStatisticsDatabase,
+  type BasePackageRow,
+  type BasePresetRow,
+  type CollectionGroupRow,
+  type CollectionItemRow,
+  type CollectionRow,
+  type CommonFolderRow,
+  type DemandGroupRow,
+  type DemandPlanRow,
+  type PackageDependencyRow,
+  type PackagePathRow,
+  type GameDirectoryRow,
+  type LibrarySnapshotRow
+} from './schema'
+
+/**
+ * IndexedDB 数据访问层。结构照 1.2.2（见 `schema.ts`），这里只做读写与增量同步。
+ *
+ * 原则：页面不再自己拼内存数组——列表数据一律从库里查，否则 IDB 只是
+ * 一份没人读的副本。
+ */
+
+const VAR_EXT = /\.var$/i
+const DEP_SESSION_CHUNK = 2000
+const MTIME_CONCURRENCY = 8
+const PARSE_CONCURRENCY = 8
+/** 每批解析并提交的包数：批越小计数越早出现，批越大事务开销越少 */
+const BATCH_SIZE = 200
+
+export interface PackageRecord {
+  fileName: string
+  creator: string
+  packageName: string
+  version: string
+  isLatest: boolean
+  filePath: string
+  size: number
+  mtime: number
+  contentTypes: string[]
+  parsingStatus: string
+  dependenciesCount: number
+}
+
+export interface LibrarySyncSummary {
+  total: number
+  added: number
+  updated: number
+  removed: number
+  /** 包内 meta.json 读不出来（坏包），行仍保留、标 Failed */
+  failed: number
+  /** mtime 未变、本次跳过解析 */
+  skipped: number
+}
+
+export interface LibrarySyncProgress {
+  done: number
+  total: number
+  current: string
+}
+
+function newId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `id-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+export function baseNameOf(path: string): string {
+  const parts = path.replace(/\\/g, '/').split('/').filter(Boolean)
+  return parts[parts.length - 1] ?? path
+}
+
+export function stemOf(fileName: string): string {
+  return fileName.replace(VAR_EXT, '')
+}
+
+// ── 库目录 + 常用文件夹（CommonDatabase v1） ────────────────────────
+
+/**
+ * 把库根镜像进 `gameDirectoryTable`。
+ *
+ * 主进程仍是路径守卫的唯一来源（不变量 4）；IDB 侧保持与 1.2.2 同表同字段，
+ * 让「库目录」页与常用文件夹有真正的数据表，而不是再拼一个内存对象。
+ */
+export async function syncGameDirectories(roots: readonly string[]): Promise<GameDirectoryRow[]> {
+  const db = getCommonDatabase()
+  const existing = await db.gameDirectoryTable.toArray()
+  const rows: GameDirectoryRow[] = []
+  for (const root of roots) {
+    const prev = existing.find((row) => row.gamePath.toLowerCase() === root.toLowerCase())
+    let isNtfs = prev?.isNTFS ?? false
+    let isValid = false
+    try {
+      isNtfs = (await api.system.checkNtfs(root)) as boolean
+      isValid = (await api.fs.exists(root)) as boolean
+    } catch {
+      // 探测失败保留上一个已知值
+    }
+    rows.push({
+      id: prev?.id ?? newId(),
+      name: baseNameOf(root),
+      gamePath: root,
+      vamPath: joinRoot(root, 'VaM.exe'),
+      addonPath: joinRoot(root, 'AddonPackages'),
+      isValid,
+      isTransfer: prev?.isTransfer ?? false,
+      isNTFS: isNtfs
+    })
+  }
+  await db.transaction('rw', db.gameDirectoryTable, async () => {
+    for (const row of rows) await db.gameDirectoryTable.put(row)
+    const keep = new Set(rows.map((row) => row.id))
+    for (const row of existing) if (!keep.has(row.id)) await db.gameDirectoryTable.delete(row.id)
+  })
+  return rows
+}
+
+/**
+ * 库根在 `gameDirectoryTable` 里的行 id（常用文件夹的 `game_id` 外键）。
+ *
+ * 没有就用 `syncGameDirectories` 建一行——否则常用文件夹会挂在一个随时会变的
+ * 兜底 id 上，切库后查不到。主进程的库根列表仍是唯一入口。
+ */
+async function gameIdOf(root: string): Promise<string> {
+  const rows = await getCommonDatabase().gameDirectoryTable.toArray()
+  const found = rows.find((row) => row.gamePath.toLowerCase() === root.toLowerCase())
+  if (found) return found.id
+  const created = await syncGameDirectories([...rows.map((row) => row.gamePath), root])
+  return created[created.length - 1].id
+}
+
+export async function loadCommonFolders(root: string): Promise<CommonFolder[]> {
+  const db = getCommonDatabase()
+  const rows = await db.commonFolderTable.where('game_id').equals(await gameIdOf(root)).toArray()
+  return rows
+    .sort((a, b) => a.created_at - b.created_at)
+    .map((row) => ({ id: row.id, label: row.name, path: row.path }))
+}
+
+export async function saveCommonFolders(root: string, folders: readonly CommonFolder[]): Promise<void> {
+  const db = getCommonDatabase()
+  const gameId = await gameIdOf(root)
+  const existing = await db.commonFolderTable.where('game_id').equals(gameId).toArray()
+  const createdAt = new Map(existing.map((row) => [row.id, row.created_at]))
+  const rows: CommonFolderRow[] = folders.map((folder) => ({
+    id: folder.id,
+    name: folder.label,
+    path: folder.path,
+    game_id: gameId,
+    created_at: createdAt.get(folder.id) ?? Date.now()
+  }))
+  await db.transaction('rw', db.commonFolderTable, async () => {
+    for (const row of rows) await db.commonFolderTable.put(row)
+    const keep = new Set(rows.map((row) => row.id))
+    for (const row of existing) if (!keep.has(row.id)) await db.commonFolderTable.delete(row.id)
+  })
+}
+
+// ── VAR 元数据索引（PackageDatabase v5） ────────────────────────────
+
+/**
+ * `var.parse` 的返回值。
+ *
+ * preload 已声明 `VarPackageInfo | null`，所以这里不再逐字段手工校验——
+ * 但**坏包仍会返回 null**，必须显式处理（否则一行 `Failed` 会丢元数据）。
+ */
+interface ParsedVar {
+  creator: string
+  packageName: string
+  version: string
+  isLatest: boolean
+  size: number
+  contentTypes: string[]
+}
+
+function toParsedVar(info: VarPackageInfo | null): ParsedVar | null {
+  if (!info) return null
+  return {
+    creator: info.creator ?? '',
+    packageName: info.packageName ?? '',
+    version: info.version || '0',
+    isLatest: Boolean(info.isLatest),
+    size: Number.isFinite(info.size) ? info.size : 0,
+    contentTypes: Array.isArray(info.contentTypes) ? info.contentTypes : []
+  }
+}
+
+/** 依赖清单：复用主进程既有依赖会话，不新增通道。 */
+async function fetchDependencies(paths: readonly string[]): Promise<Map<string, string[]>> {
+  const result = new Map<string, string[]>()
+  for (let offset = 0; offset < paths.length; offset += DEP_SESSION_CHUNK) {
+    const chunk = paths.slice(offset, offset + DEP_SESSION_CHUNK)
+    let sessionId = ''
+    try {
+      const begun = await api.capsule.presetDepsBegin([...chunk])
+      sessionId = begun?.sessionId ?? ''
+      if (!sessionId) throw new Error('依赖会话未建立')
+      await mapConcurrent(chunk, PARSE_CONCURRENCY, async (filePath) => {
+        try {
+          const parsed = await api.capsule.presetDepsGet(sessionId, filePath)
+          result.set(filePath, parsed?.dependencies ?? [])
+        } catch {
+          result.set(filePath, [])
+        }
+      })
+    } catch {
+      // 会话建立失败（依赖模式 off / 超限）时留空，不阻塞列表
+      for (const filePath of chunk) if (!result.has(filePath)) result.set(filePath, [])
+    } finally {
+      if (sessionId) await api.capsule.presetDepsEnd(sessionId).catch(() => undefined)
+    }
+  }
+  return result
+}
+
+export interface SyncOptions {
+  /** 强制重新解析全部包（忽略 mtime 命中） */
+  force?: boolean
+  signal?: AbortSignal
+  /**
+   * 是否在本次同步里顺带解析依赖（默认 false）。
+   *
+   * 性能计划 P2：依赖解析原本串行嵌在每批 200 个包的提交之前——每批都必须
+   * 先等依赖会话返回才轮到 `var.parse` 与提交，于是首屏 `Database: N` 迟迟
+   * 涨不上去。现在默认先只写 `basePackageTable`（`dependenciesCount` 记 0），
+   * 让列表尽快可用；依赖由 `syncDependencies()` 在后台补齐。
+   */
+  withDependencies?: boolean
+}
+
+/** 依赖解析结果：包路径 → 依赖清单。 */
+export type DependencyMap = Map<string, string[]>
+
+/**
+ * 增量同步一个库根的 VAR 索引。
+ *
+ * 与原版一致：
+ * - 解析失败**不丢行**，写 `parsingStatus: 'Failed'`（列表照常显示文件名）；
+ * - 磁盘上已消失的包连同 `packagePathTable` / `packageDependencyTable` 一并删除；
+ * - 依赖写 `packageDependencyTable`，条数写 `dependenciesCount`。
+ *
+ * 增量判定只看 mtime（一次 IPC），未变化的包不重新解析。
+ *
+ * **两阶段（性能计划 P2）**：默认调用只走第一阶段（写包行，依赖计数记 0），
+ * 让状态条与列表尽快完整；第二阶段 `syncDependencies()` 单独跑，失败不影响列表。
+ * 只有显式传 `withDependencies: true` 才在同一次调用里连依赖一起做（供测试与
+ * 「一键重建」使用）。
+ */
+export async function syncPackageLibrary(
+  root: string,
+  options: SyncOptions = {},
+  onProgress?: (progress: LibrarySyncProgress) => void
+): Promise<LibrarySyncSummary> {
+  const db = getPackageDatabase()
+  const addonDir = joinRoot(root, 'AddonPackages')
+  const summary: LibrarySyncSummary = {
+    total: 0,
+    added: 0,
+    updated: 0,
+    removed: 0,
+    failed: 0,
+    skipped: 0
+  }
+  if (!((await api.fs.exists(addonDir)) as boolean)) return summary
+
+  const files = ((await api.fs.getAllFiles(addonDir, ['.var'])) as string[]).filter((file) =>
+    VAR_EXT.test(file)
+  )
+  summary.total = files.length
+
+  const [pathRows, baseRows] = await Promise.all([
+    db.packagePathTable.toArray(),
+    db.basePackageTable.toArray()
+  ])
+  const baseByPath = new Map(
+    baseRows.filter((row) => row.filepath).map((row) => [row.filepath.toLowerCase(), row])
+  )
+
+  const mtimes = new Map<string, number>()
+  let read = 0
+  await mapConcurrent(files, MTIME_CONCURRENCY, async (filePath) => {
+    try {
+      mtimes.set(filePath, (await api.fs.mtime(filePath)) as number)
+    } catch {
+      mtimes.set(filePath, 0)
+    }
+    read += 1
+    onProgress?.({ done: read, total: files.length, current: filePath })
+  })
+
+  const changed = files.filter((filePath) => {
+    if (options.force) return true
+    const prev = baseByPath.get(filePath.toLowerCase())
+    return !prev || prev.mtime !== mtimes.get(filePath)
+  })
+  summary.skipped = files.length - changed.length
+  summary.updated = changed.filter((filePath) => baseByPath.has(filePath.toLowerCase())).length
+  summary.added = changed.length - summary.updated
+
+  // 磁盘上已消失的包先删，避免中途失败留下「库里有、磁盘没有」的行
+  const onDisk = new Set(files.map((filePath) => filePath.toLowerCase()))
+  const stalePathRows = pathRows.filter((row) => !onDisk.has(row.filepath.toLowerCase()))
+  const staleBaseRows = baseRows.filter((row) => row.filepath && !onDisk.has(row.filepath.toLowerCase()))
+  summary.removed = staleBaseRows.length
+  await db.transaction(
+    'rw',
+    db.basePackageTable,
+    db.packagePathTable,
+    db.packageDependencyTable,
+    db.addonLibraryTable,
+    async () => {
+      const existingAddon = await db.addonLibraryTable.toArray()
+      for (const row of existingAddon) if (row.id !== root) await db.addonLibraryTable.delete(row.id)
+      await db.addonLibraryTable.put({
+        id: root,
+        name: baseNameOf(root),
+        path: addonDir,
+        isValid: true,
+        gameId: root
+      })
+      if (stalePathRows.length > 0) {
+        await db.packagePathTable.bulkDelete(stalePathRows.map((row) => row.filepath))
+      }
+      const staleIds = staleBaseRows
+        .map((row) => row.id)
+        .filter((id): id is number => typeof id === 'number')
+      if (staleIds.length > 0) await db.basePackageTable.bulkDelete(staleIds)
+      const staleNames = [...new Set(stalePathRows.map((row) => row.filename))]
+      for (const filename of staleNames) {
+        await db.packageDependencyTable.where('filename').equals(filename).delete()
+      }
+    }
+  )
+
+  /**
+   * 分批解析 + 分批提交。
+   *
+   * 原实现把 4000+ 个包全解析完才开一个事务，于是 `Database: N` 在几分钟内
+   * 一直是 0，看起来像「没在索引」。1.2.2 的做法是边扫边写、状态条实时推进，
+   * 这里同样按 BATCH_SIZE 提交，每批结束就刷新计数。
+   */
+  const withDependencies = options.withDependencies === true
+
+  for (let offset = 0; offset < changed.length; offset += BATCH_SIZE) {
+    if (options.signal?.aborted) break
+    const batch = changed.slice(offset, offset + BATCH_SIZE)
+    // 第一阶段默认不解析依赖：省掉每批串行的会话往返（P2）
+    const dependencies: DependencyMap = withDependencies
+      ? await fetchDependencies(batch)
+      : new Map()
+    const packages: BasePackageRow[] = []
+    const paths: PackagePathRow[] = []
+    const deps: PackageDependencyRow[] = []
+
+    await mapConcurrent(batch, PARSE_CONCURRENCY, async (filePath) => {
+      const fileName = baseNameOf(filePath)
+      const prev = baseByPath.get(filePath.toLowerCase()) ?? null
+      const parsed = parseVarFileName(filePath)
+      let author = parsed?.creator ?? ''
+      let packageName = parsed?.packageName ?? ''
+      let version = parsed?.version ?? '0'
+      let isLatest = parsed?.isLatest ?? false
+      let size = prev?.filesize ?? 0
+      let contentTypes = prev?.categoryList ?? []
+      let status = 'Failed'
+      try {
+        const info = toParsedVar(await api.var.parse(filePath))
+        if (info) {
+          author = info.creator
+          packageName = info.packageName
+          version = info.version
+          isLatest = info.isLatest
+          size = info.size
+          contentTypes = info.contentTypes
+          status = 'Normal'
+        }
+      } catch {
+        // 坏包：保留行并标 Failed，与原始列表行为一致
+      }
+      if (status === 'Failed') summary.failed += 1
+      const filename = stemOf(fileName)
+      packages.push({
+        id: prev?.id,
+        fileHash: prev?.fileHash ?? null,
+        filename,
+        author,
+        packageName,
+        version,
+        category: contentTypes[0] ?? 'Unknown',
+        categoryList: contentTypes,
+        // 第一阶段不解析依赖时沿用上次的值，避免把已有计数清成 0
+        dependenciesCount: withDependencies
+          ? (dependencies.get(filePath) ?? []).length
+          : (prev?.dependenciesCount ?? 0),
+        filesize: size,
+        parsingStatus: status,
+        metaCreateTime: prev?.metaCreateTime ?? mtimes.get(filePath) ?? Date.now(),
+        thumbnailPath: prev?.thumbnailPath ?? null,
+        filepath: filePath,
+        gameRoot: root,
+        isLatest,
+        mtime: mtimes.get(filePath) ?? 0
+      })
+      paths.push({ filepath: filePath, filename, fileHash: prev?.fileHash ?? null, addonId: root })
+      for (const dependency of dependencies.get(filePath) ?? []) {
+        deps.push({ id: `${filename}::${dependency}`, filename, dependency })
+      }
+    })
+
+    await db.transaction(
+      'rw',
+      db.basePackageTable,
+      db.packagePathTable,
+      db.packageDependencyTable,
+      async () => {
+        await db.basePackageTable.bulkPut(packages)
+        await db.packagePathTable.bulkPut(paths)
+        if (deps.length > 0) {
+          const names = [...new Set(deps.map((row) => row.filename))]
+          for (const filename of names) {
+            await db.packageDependencyTable.where('filename').equals(filename).delete()
+          }
+          await db.packageDependencyTable.bulkPut(deps)
+        }
+      }
+    )
+
+    onProgress?.({
+      done: Math.min(offset + batch.length, changed.length),
+      total: changed.length,
+      current: batch[batch.length - 1] ?? ''
+    })
+  }
+
+  return summary
+}
+
+export interface DependencySyncProgress {
+  done: number
+  total: number
+  current: string
+}
+
+/**
+ * 第二阶段：只补依赖（性能计划 P2）。
+ *
+ * 与 `syncPackageLibrary` 解耦的理由：依赖要走 `capsule.presetDepsBegin/Get`
+ * 会话，单包约 0.9 ms，且**必须串行等会话返回**；把它塞在每批提交之前会让
+ * 首屏列表晚几分钟才完整。这里单独跑，失败只影响 `dependenciesCount`。
+ *
+ * 只处理 `basePackageTable` 里 `dependenciesCount === 0` 的包——已经被填过的
+ * 不重复解析；`force` 时全量重来。
+ *
+ * @returns 更新了依赖条数的包数量
+ */
+export async function syncDependencies(
+  root: string,
+  options: { force?: boolean; signal?: AbortSignal } = {},
+  onProgress?: (progress: DependencySyncProgress) => void
+): Promise<number> {
+  const db = getPackageDatabase()
+  const rows = await db.basePackageTable.toArray()
+  const prefix = `${root.replace(/\//g, '\\').toLowerCase()}\\`
+  const targets = rows
+    .filter((row) => row.filepath && row.filepath.toLowerCase().startsWith(prefix))
+    .filter((row) => options.force || row.dependenciesCount === 0)
+  if (targets.length === 0) return 0
+
+  let updated = 0
+  for (let offset = 0; offset < targets.length; offset += BATCH_SIZE) {
+    if (options.signal?.aborted) break
+    const batch = targets.slice(offset, offset + BATCH_SIZE)
+    const paths = batch.map((row) => row.filepath)
+    const dependencies = await fetchDependencies(paths)
+
+    // basePackageTable 的自增主键已知，按主键批量改依赖计数
+    const byPath = new Map(batch.map((row) => [row.filepath, row]))
+    const deps: PackageDependencyRow[] = []
+    const updates: { id: number; count: number }[] = []
+    for (const [filePath, list] of dependencies) {
+      const row = byPath.get(filePath)
+      if (!row || typeof row.id !== 'number') continue
+      updates.push({ id: row.id, count: list.length })
+      for (const dependency of list) {
+        deps.push({ id: `${row.filename}::${dependency}`, filename: row.filename, dependency })
+      }
+    }
+
+    await db.transaction(
+      'rw',
+      db.basePackageTable,
+      db.packageDependencyTable,
+      async () => {
+        for (const update of updates) {
+          await db.basePackageTable.update(update.id, { dependenciesCount: update.count })
+        }
+        if (deps.length > 0) {
+          const names = [...new Set(deps.map((row) => row.filename))]
+          for (const filename of names) {
+            await db.packageDependencyTable.where('filename').equals(filename).delete()
+          }
+          await db.packageDependencyTable.bulkPut(deps)
+        }
+      }
+    )
+
+    updated += updates.length
+    onProgress?.({
+      done: Math.min(offset + batch.length, targets.length),
+      total: targets.length,
+      current: batch[batch.length - 1]?.filepath ?? ''
+    })
+  }
+  return updated
+}
+
+/** 查询索引（按库根过滤）。`filepath` / `gameRoot` 不在 schema 索引内，内存过滤。 */
+export async function queryPackages(root?: string): Promise<PackageRecord[]> {
+  const rows = await getPackageDatabase().basePackageTable.toArray()
+  const prefix = root ? `${root.replace(/\//g, '\\').toLowerCase()}\\` : null
+  return rows
+    .filter((row) => !prefix || row.filepath.toLowerCase().startsWith(prefix))
+    .sort((a, b) => a.filename.localeCompare(b.filename))
+    .map((row) => ({
+      fileName: `${row.filename}.var`,
+      creator: row.author,
+      packageName: row.packageName,
+      version: row.version,
+      isLatest: row.isLatest,
+      filePath: row.filepath,
+      size: row.filesize,
+      mtime: row.mtime,
+      contentTypes: row.categoryList,
+      parsingStatus: row.parsingStatus,
+      dependenciesCount: row.dependenciesCount
+    }))
+}
+
+// ── 清理页标签查询（alignment-plan A4） ──────────────────────────────
+
+export interface StaleVersionEntry {
+  /** 同 `creator.packageName` 的版本号，按版本降序 */
+  versions: string[]
+  /** 非最新版本的行（即可清理项） */
+  stale: PackageRecord[]
+}
+
+/**
+ * 旧版本包：同一 `creator.packageName` 有多个版本时，除最新外的都是旧版。
+ *
+ * 纯查询，`basePackageTable` 早已有版本号，不需要解析包。
+ * 版本比较用整数语义（VaM 版本号必须是整数，见 `vam-formats/var-name.ts`），
+ * 非整数版本（历史脏数据）回落到字符串比较，不会因为 `Number('latest')` 是 NaN
+ * 而把它们全判成「旧」。
+ */
+export async function findStaleVersions(root?: string): Promise<StaleVersionEntry[]> {
+  const rows = await queryPackages(root)
+  const byPackage = new Map<string, PackageRecord[]>()
+  for (const row of rows) {
+    const key = `${row.creator.toLowerCase()}.${row.packageName.toLowerCase()}`
+    const bucket = byPackage.get(key) ?? []
+    bucket.push(row)
+    byPackage.set(key, bucket)
+  }
+
+  const compare = (a: string, b: string): number => {
+    const left = Number(a)
+    const right = Number(b)
+    if (Number.isFinite(left) && Number.isFinite(right)) return left - right
+    return a.localeCompare(b)
+  }
+
+  const out: StaleVersionEntry[] = []
+  for (const bucket of byPackage.values()) {
+    if (bucket.length < 2) continue
+    const sorted = [...bucket].sort((a, b) => compare(b.version, a.version))
+    const versions = [...new Set(sorted.map((row) => row.version))]
+    if (versions.length < 2) continue
+    out.push({ versions, stale: sorted.slice(1) })
+  }
+  return out.sort((a, b) => a.stale[0].fileName.localeCompare(b.stale[0].fileName))
+}
+
+export interface UnusedPackageEntry extends PackageRecord {
+  /** 体积，便于按可回收空间排序 */
+  size: number
+}
+
+/**
+ * 不被需要的包：**没有任何已入库预设**把它列进依赖。
+ *
+ * 数据源是 `packageDependencyTable`（预设扫描时写入，`filename` 指向被引用包）。
+ * 注意只统计「预设引用」这一路，不含场景引用 —— 场景引用的扫描归 A7/C5，
+ * 那部分没做之前把「没被预设引用」直接说成「不需要」会误导用户，
+ * 所以这个函数名只承诺它测到的范围，UI 上也要写清楚。
+ */
+export async function findUnusedPackages(root?: string): Promise<UnusedPackageEntry[]> {
+  const db = getPackageDatabase()
+  const [rows, dependencyRows] = await Promise.all([
+    queryPackages(root),
+    db.packageDependencyTable.toArray()
+  ])
+  // 被引用包的 filename（含版本），与 basePackageTable.filename 同形
+  const referenced = new Set(dependencyRows.map((row) => row.dependency.toLowerCase()))
+  return rows
+    .filter((row) => {
+      const stem = row.fileName.replace(/\.var$/i, '').toLowerCase()
+      return !referenced.has(stem) && !referenced.has(row.fileName.toLowerCase())
+    })
+    .map((row) => ({ ...row, size: row.size }))
+    .sort((a, b) => b.size - a.size)
+}
+
+/**
+ * 数据库里的 VAR 路径行数——底部状态条 `Database: N` 的数字来源。
+ *
+ * 对应 1.2.2 的 `PackagePathMapper.countAll()`：数的是**已入库的包路径**，
+ * 不是磁盘文件数（首次同步完成前会是 0，与原版一致）。
+ */
+export async function countPackages(): Promise<number> {
+  return getPackageDatabase().packagePathTable.count()
+}
+
+/** 清空预设索引（1.2.2 的 `clearPresetsDatabase`）。 */
+export async function clearPresetIndex(): Promise<void> {
+  await getPresetDatabase().basePresetTable.clear()
+}
+
+/** 清空按需启动方案与分组。 */
+export async function clearDemandIndex(): Promise<void> {
+  const db = getDemandDatabase()
+  await db.transaction('rw', db.demandPlanTable, db.demandGroupTable, db.demandUsingPlanTable, async () => {
+    await db.demandPlanTable.clear()
+    await db.demandGroupTable.clear()
+    await db.demandUsingPlanTable.clear()
+  })
+}
+
+/** 清空合集、分组、条目、动态规则、标签定义与评分记录。 */
+export async function clearCollections(): Promise<void> {
+  const db = getCollectionDatabase()
+  // Dexie 的 transaction 最多接受 5 个表参数（+ 模式 + 回调），所以拆成两个事务。
+  // 清空操作本身幂等，中途失败重跑即可，不需要跨表原子性。
+  await db.transaction(
+    'rw',
+    db.collectionTable,
+    db.collectionGroupTable,
+    db.collectionItemTable,
+    async () => {
+      await db.collectionTable.clear()
+      await db.collectionGroupTable.clear()
+      await db.collectionItemTable.clear()
+    }
+  )
+  await db.transaction(
+    'rw',
+    db.dynamicRuleTable,
+    db.varAnnotationTable,
+    db.tagDefinitionTable,
+    async () => {
+      await db.dynamicRuleTable.clear()
+      await db.varAnnotationTable.clear()
+      await db.tagDefinitionTable.clear()
+    }
+  )
+}
+
+export async function clearPackageIndex(): Promise<void> {
+  const db = getPackageDatabase()
+  await db.transaction(
+    'rw',
+    db.basePackageTable,
+    db.packagePathTable,
+    db.packageDependencyTable,
+    db.addonLibraryTable,
+    async () => {
+      await db.basePackageTable.clear()
+      await db.packagePathTable.clear()
+      await db.packageDependencyTable.clear()
+      await db.addonLibraryTable.clear()
+    }
+  )
+}
+
+// ── 预设索引（PresetDatabase v3） ───────────────────────────────────
+
+export async function replacePresets(root: string, rows: readonly BasePresetRow[]): Promise<void> {
+  const db = getPresetDatabase()
+  await db.transaction('rw', db.basePresetTable, async () => {
+    await db.basePresetTable.where('gameId').equals(root).delete()
+    if (rows.length > 0) await db.basePresetTable.bulkPut([...rows])
+  })
+}
+
+export async function queryPresets(root: string): Promise<BasePresetRow[]> {
+  return getPresetDatabase().basePresetTable.where('gameId').equals(root).toArray()
+}
+
+// ── 合集（CollectionDatabase v4） ───────────────────────────────────
+
+export interface CollectionGroupView {
+  id: string
+  name: string
+  builtin: boolean
+}
+
+export interface CollectionView {
+  id: string
+  name: string
+  groupId: string
+  items: string[]
+  updatedAt: number
+}
+
+export async function loadCollections(): Promise<{
+  groups: CollectionGroupView[]
+  collections: CollectionView[]
+}> {
+  const db = getCollectionDatabase()
+  const [groupRows, collectionRows, itemRows] = await Promise.all([
+    db.collectionGroupTable.toArray(),
+    db.collectionTable.toArray(),
+    db.collectionItemTable.toArray()
+  ])
+  const itemsByCollection = new Map<string, string[]>()
+  for (const row of itemRows) {
+    const list = itemsByCollection.get(row.collectionId) ?? []
+    list.push(row.varFilename)
+    itemsByCollection.set(row.collectionId, list)
+  }
+  return {
+    groups: groupRows
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .map((row) => ({ id: row.id, name: row.name, builtin: row.source === 'system' })),
+    collections: collectionRows
+      .sort((a, b) => a.sortOrder - b.sortOrder || b.updatedAt - a.updatedAt)
+      .map((row) => ({
+        id: row.id,
+        name: row.name,
+        groupId: row.belongGroupId,
+        items: itemsByCollection.get(row.id) ?? [],
+        updatedAt: row.updatedAt
+      }))
+  }
+}
+
+export async function saveCollections(
+  groups: readonly CollectionGroupView[],
+  collections: readonly CollectionView[]
+): Promise<void> {
+  const db = getCollectionDatabase()
+  const now = Date.now()
+  await db.transaction(
+    'rw',
+    db.collectionGroupTable,
+    db.collectionTable,
+    db.collectionItemTable,
+    async () => {
+      const existingGroups = await db.collectionGroupTable.toArray()
+      const groupCreated = new Map(existingGroups.map((row) => [row.id, row.createdAt]))
+      const groupRows: CollectionGroupRow[] = groups.map((group) => ({
+        id: group.id,
+        name: group.name,
+        source: group.builtin ? 'system' : 'user',
+        createdAt: groupCreated.get(group.id) ?? now
+      }))
+      if (groupRows.length > 0) await db.collectionGroupTable.bulkPut(groupRows)
+      const keepGroups = new Set(groupRows.map((row) => row.id))
+      for (const row of existingGroups) if (!keepGroups.has(row.id)) await db.collectionGroupTable.delete(row.id)
+
+      const existingCollections = await db.collectionTable.toArray()
+      const created = new Map(existingCollections.map((row) => [row.id, row.createdAt]))
+      const collectionRows: CollectionRow[] = collections.map((collection, index) => ({
+        id: collection.id,
+        name: collection.name,
+        parentId: '',
+        type: 'manual',
+        source: collection.id.startsWith('c-') ? 'user' : 'system',
+        exclusive: false,
+        createdAt: created.get(collection.id) ?? now,
+        updatedAt: now,
+        sortOrder: index,
+        belongGroupId: collection.groupId
+      }))
+      if (collectionRows.length > 0) await db.collectionTable.bulkPut(collectionRows)
+      const keepCollections = new Set(collectionRows.map((row) => row.id))
+      for (const row of existingCollections) {
+        if (keepCollections.has(row.id)) continue
+        await db.collectionTable.delete(row.id)
+        await db.collectionItemTable.where('collectionId').equals(row.id).delete()
+      }
+
+      for (const collection of collections) {
+        const current = await db.collectionItemTable
+          .where('collectionId')
+          .equals(collection.id)
+          .toArray()
+        const desired = new Set(collection.items)
+        for (const row of current) {
+          if (!desired.has(row.varFilename)) await db.collectionItemTable.delete(row.id)
+        }
+        const present = new Set(current.map((row) => row.varFilename))
+        const missing: CollectionItemRow[] = collection.items
+          .filter((varFilename) => !present.has(varFilename))
+          .map((varFilename) => ({
+            id: `${collection.id}::${varFilename}`,
+            collectionId: collection.id,
+            varFilename
+          }))
+        if (missing.length > 0) await db.collectionItemTable.bulkPut(missing)
+      }
+    }
+  )
+}
+
+// ── 按需启动方案（DemandDatabase v4） ───────────────────────────────
+
+export interface DemandGroupView {
+  id: string
+  name: string
+}
+
+export interface DemandPlanView {
+  id: string
+  name: string
+  groupId: string
+  createdAt: number
+}
+
+export async function loadDemand(): Promise<{
+  groups: DemandGroupView[]
+  plans: DemandPlanView[]
+}> {
+  const db = getDemandDatabase()
+  const [groups, plans] = await Promise.all([
+    db.demandGroupTable.toArray(),
+    db.demandPlanTable.toArray()
+  ])
+  return {
+    groups: groups
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .map((row) => ({ id: row.id, name: row.name })),
+    plans: plans
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((row) => ({
+        id: row.id,
+        name: row.name,
+        groupId: row.belongGroupId,
+        createdAt: row.createdAt
+      }))
+  }
+}
+
+export async function saveDemand(
+  groups: readonly DemandGroupView[],
+  plans: readonly DemandPlanView[]
+): Promise<void> {
+  const db = getDemandDatabase()
+  const now = Date.now()
+  await db.transaction('rw', db.demandGroupTable, db.demandPlanTable, async () => {
+    const existingGroups = await db.demandGroupTable.toArray()
+    const created = new Map(existingGroups.map((row) => [row.id, row.createdAt]))
+    const groupRows: DemandGroupRow[] = groups.map((group) => ({
+      id: group.id,
+      name: group.name,
+      createdAt: created.get(group.id) ?? now
+    }))
+    if (groupRows.length > 0) await db.demandGroupTable.bulkPut(groupRows)
+    const keepGroups = new Set(groupRows.map((row) => row.id))
+    for (const row of existingGroups) if (!keepGroups.has(row.id)) await db.demandGroupTable.delete(row.id)
+
+    const existingPlans = await db.demandPlanTable.toArray()
+    const planRows: DemandPlanRow[] = plans.map((plan) => ({
+      id: plan.id,
+      name: plan.name,
+      createdAt: plan.createdAt,
+      type: 'manual',
+      belongGroupId: plan.groupId
+    }))
+    if (planRows.length > 0) await db.demandPlanTable.bulkPut(planRows)
+    const keepPlans = new Set(planRows.map((row) => row.id))
+    for (const row of existingPlans) if (!keepPlans.has(row.id)) await db.demandPlanTable.delete(row.id)
+  })
+}
+
+// ── 评分标注 / 趋势快照（alignment-plan B5） ──────────────────────
+
+export interface VarRatingEntry {
+  /** 包文件名（含 `.var`），与 `basePackageTable.filename` 同形 */
+  filename: string
+  /** 1–5 星；0 表示清空评分 */
+  rating: number
+  updatedAt: number
+}
+
+/**
+ * 读全部人工评分。
+ *
+ * 只保留 1–5 的评分：历史上可能存在 0 或越界值（清空残留、手改库），
+ * 把它们当有效评分会让「平均分」与「已评分数」都失真。
+ */
+export async function loadVarRatings(): Promise<VarRatingEntry[]> {
+  const db = getCollectionDatabase()
+  const rows = await db.varAnnotationTable.toArray()
+  return rows
+    .filter((row) => Number.isFinite(row.rating) && row.rating >= 1 && row.rating <= 5)
+    .map((row) => ({ filename: row.filename, rating: row.rating, updatedAt: row.updatedAt }))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+}
+
+/**
+ * 写一个包的评分。`rating <= 0` 删除记录（不是存 0）——
+ * 存 0 会让「已评分」计数把它算进去。
+ */
+export async function saveVarRating(filename: string, rating: number): Promise<void> {
+  const db = getCollectionDatabase()
+  if (!filename) throw new Error('评分必须指定包文件名')
+  if (!Number.isFinite(rating) || rating <= 0) {
+    await db.varAnnotationTable.delete(filename)
+    return
+  }
+  const clamped = Math.min(5, Math.max(1, Math.round(rating)))
+  await db.varAnnotationTable.put({ filename, rating: clamped, updatedAt: Date.now() })
+}
+
+/**
+ * 记录一次库快照（扫描完成后调用）。
+ *
+ * 与上一次比较：`total`、`bytes`、`duplicateBytes` 全都没变就**不写**——
+ * 否则用户点十次「开始清理」，趋势图就会多出十个相同的点。
+ * 返回 `true` 表示真的新增了一条。
+ */
+export async function recordLibrarySnapshot(input: {
+  gameRoot: string
+  total: number
+  bytes: number
+  duplicateBytes: number
+  creators: number
+}): Promise<boolean> {
+  const db = getStatisticsDatabase()
+  const previous = await db.librarySnapshotTable
+    .where('gameRoot')
+    .equals(input.gameRoot)
+    .reverse()
+    .sortBy('takenAt')
+  const last = previous[previous.length - 1]
+  if (
+    last &&
+    last.total === input.total &&
+    last.bytes === input.bytes &&
+    last.duplicateBytes === input.duplicateBytes &&
+    last.creators === input.creators
+  ) {
+    return false
+  }
+  // 同一毫秒内连续记录时，`Date.now()` 会重复，主键 `${gameRoot}|${takenAt}`
+  // 相同，`put()` 会覆盖上一行（指标明明变了却只剩一条）。按库根单调递增。
+  const takenAt = Math.max(Date.now(), (last?.takenAt ?? 0) + 1)
+  await db.librarySnapshotTable.put({
+    id: `${input.gameRoot}|${takenAt}`,
+    gameRoot: input.gameRoot,
+    takenAt,
+    total: input.total,
+    bytes: input.bytes,
+    duplicateBytes: input.duplicateBytes,
+    creators: input.creators
+  })
+  return true
+}
+
+/** 读某库根最近 `limit` 个快照，按时间升序（趋势图从左到右）。 */
+export async function loadLibrarySnapshots(
+  gameRoot: string,
+  limit = 30
+): Promise<LibrarySnapshotRow[]> {
+  const db = getStatisticsDatabase()
+  const rows = await db.librarySnapshotTable.where('gameRoot').equals(gameRoot).toArray()
+  return rows.sort((a, b) => a.takenAt - b.takenAt).slice(-limit)
+}

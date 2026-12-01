@@ -1,8 +1,9 @@
-import { CHANNEL, AppError, ERROR_CODE } from '@vamtidy/contracts'
+import { CHANNEL } from '@vamtidy/contracts'
 import type { ClothingPageRequest } from '@vamtidy/contracts'
 import { handle } from './router'
 import { createLogger } from '../log'
 import { getClothingIndexService } from '../services/clothing'
+import { matchSceneClothing, parseLooseClothing, readSceneClothingRefs } from '../services/clothing/custom'
 
 const log = createLogger('ClothingService')
 
@@ -12,23 +13,21 @@ const log = createLogger('ClothingService')
  * 取证：1.2.2 有 15 条 c:c* 通道 + 独立 ClothingCacheService / ClothingIndexCapsule，
  * 带分级缓存（prepareIndex / getCacheMeta / getCachePage / updateCacheItem）。
  * 本轮实现索引主链路：未索引检测 → 逐包解析写索引 → 分页查询 → 标签回写 →
- * 缩略图读取；场景服饰匹配（scanForeignScene / matchForeignScene）与自定义解析
- * 仍留待后续轮次，明确抛 notImplemented 而非静默返回假数据。
+ * 缩略图读取、散装服饰解析（parseCustom）、场景服饰引用匹配
+ * （scanForeignScene / matchForeignScene）、`.vam` 原文读取（走 `var.readText`）。
  */
-
-const NOT_READY = (): never => {
-  throw new AppError(
-    ERROR_CODE.notImplemented,
-    '服饰解析尚未实现',
-    '服饰域在后续轮次实现；当前版本不提供该页的解析结果'
-  )
-}
 
 export function registerClothingHandlers(): void {
   const svc = (): ReturnType<typeof getClothingIndexService> => getClothingIndexService()
 
   handle(CHANNEL.clothingParse, async (_e, varPath: string) => svc().buildIndex(varPath))
-  handle(CHANNEL.clothingParseCustom, NOT_READY)
+  /**
+   * 散装服饰：游戏目录 `Custom/Clothing` 下**不在 VAR 里**的 `.vam`。
+   *
+   * 实测本机只有 16 个，是 VAR 索引的补充。返回 `{ items, invalid }`，
+   * 与 VAR 索引**分开存**（索引主键是 varPath，散装条目没有 VAR）。
+   */
+  handle(CHANNEL.clothingParseCustom, async (_e, gameRoot: string) => parseLooseClothing(gameRoot))
   handle(CHANNEL.clothingSaveUserTags, async (_e, varPath: string, internalPath: string, tags: string[]) =>
     svc().updateTags(varPath, internalPath, tags)
   )
@@ -38,8 +37,46 @@ export function registerClothingHandlers(): void {
   handle(CHANNEL.clothingGetThumbnailBatch, async (_e, requests: { varPath: string; entryPath: string }[]) =>
     Promise.all(requests.map((r) => svc().thumbnail(r.varPath, r.entryPath)))
   )
-  handle(CHANNEL.clothingScanForeignScene, () => [])
-  handle(CHANNEL.clothingMatchForeignScene, () => [])
+  /**
+   * 扫场景/服饰预设 JSON，抽出全部服饰引用（`geometry.clothing[].internalId`）。
+   *
+   * `source` 是文件路径数组；返回去重后的引用清单。解析失败的文件静默跳过
+   * （场景 JSON 里混有插件配置，坏一个不该让整次扫描失败）。
+   */
+  handle(CHANNEL.clothingScanForeignScene, async (_e, source: string | string[]) => {
+    const files = typeof source === 'string' ? [source] : source
+    const refs = []
+    const seen = new Set<string>()
+    for (const file of files) {
+      let list
+      try {
+        list = await readSceneClothingRefs(file)
+      } catch {
+        continue
+      }
+      for (const ref of list) {
+        const key = ref.internalId.toLowerCase()
+        if (seen.has(key)) continue
+        seen.add(key)
+        refs.push(ref)
+      }
+    }
+    return refs
+  })
+
+  /**
+   * 把场景引用与库内身份对撞，分成 库内存在 / 缺失 / 场景里已关闭 三组。
+   *
+   * 身份用 `internalId`（`作者:物品名`），**不用引用路径**：路径里的包版本会
+   * 随升级变化，按路径匹配会把所有升级过包的引用判成缺失。
+   */
+  handle(
+    CHANNEL.clothingMatchForeignScene,
+    async (_e, refs: { packagePath: string; internalId: string; enabled: boolean }[]) => {
+      const known = await svc().knownUidKeys()
+      return matchSceneClothing(refs, known)
+    }
+  )
   handle(CHANNEL.clothingGetCache, () => null)
   handle(CHANNEL.clothingSetCache, () => true)
   handle(CHANNEL.clothingClearCache, async () => {

@@ -6,6 +6,10 @@
 取证母体：`F:/vambox-v1.2.2/resources/app.asar`（`package.json` 内 version = 1.2.2，
 大小 152,380,631 B，asar 内共 7,062 个文件，其中 `dist/` 应用层 99 个）。
 
+> **尚未对齐的功能缺口**（实现了但假、或压根没实现）不登记在这里，
+> 见 [`alignment-plan.md`](./alignment-plan.md)：那里按「原版做法 / 本仓现状 /
+> 差在哪 / 验收方式 / 工作量」逐项列出。本文件只收**决定不做**的差异。
+
 ---
 
 ## D-01 preload 由「全透传」改为「白名单桥」
@@ -182,23 +186,61 @@ UI 侧引导用户「改用复制」。
 
 ---
 
-## D-11 持久化用 electron-store，不用 Dexie
+## D-11 持久化与 1.2.2 同构：Dexie + IndexedDB（2026-11-30 改）
 
-AGENTS.md 原写「数据落 Dexie（IndexedDB）」。对 1.2.2 实测：
+**原版实测**：1.2.2 渲染层用 Dexie 4.2.1（`package.json` 生产依赖
+`dexie: ^4.2.1`）+ IndexedDB，共 5 个库：
 
-```
-73 个 renderer chunk 中，应用层 Dexie 实例化次数 = 0
-（仅 Dexie 库代码本身在包内，作为依赖被打入）
-应用数据读写实测走 electron-store（set-local / get-local 6 条通道）
-+ localStorage（少量 UI 状态）
-```
+| 库 | 版本 | 表 | 索引（照抄） |
+| --- | --- | --- | --- |
+| `CommonDatabase` | v1 | `gameDirectoryTable` / `commonFolderTable` | `id,name,gamePath,vamPath,addonPath,isValid,isTransfer,isNTFS` / `id,name,path,game_id,created_at` |
+| `PackageDatabase` | v5 | `addonLibraryTable` / `basePackageTable` / `packagePathTable` / `packageDependencyTable` | `basePackageTable` 为 `++id,fileHash,...,thumbnailPath,[author+packageName]` |
+| `DemandDatabase` | v4 | `demandPlanTable` / `demandGroupTable` / `demandUsingPlanTable` | 见 `db/schema.ts` |
+| `PresetDatabase` | v3 | `basePresetTable` | `filepath,filename,gameId,type,ext,packages_count,created_at,modified_at,dependencies_loaded` |
+| `CollectionDatabase` | v4 | `collectionTable` / `collectionGroupTable` / `collectionItemTable` / `dynamicRuleTable` / `varAnnotationTable` / `tagDefinitionTable` | 见 `db/schema.ts` |
 
-因此本仓按实测实现：配置走 `electron-store`（`main/store`），
-不引入 Dexie 作为数据主链。`dexie` 依赖已从 package.json 移除
-（未使用即不引入，减少攻击面与体积）。
+取证：`app.asar` 入口 chunk `dist/renderer/assets/index-DEu1EM7a.js`
+（4,869,260 B，由 `dist/renderer/index.html` 的 `<script type="module">` 直接加载），
+混淆串按数组还原后得到上述 schema 字面量；磁盘
+`%APPDATA%\vambox\IndexedDB\file__0.indexeddb.leveldb\` 共 13 个数据文件、
+27,237,416 B，其中只有 `PackageDatabase` 被真正打开过（库名出现 111 次，
+其余 4 个 0 次——Dexie 懒打开）。
 
-**影响**：若后续需要大量结构化索引（如服饰缓存分页），
-可在 renderer 侧单独引入 Dexie，不影响现有契约。
+旧版本条目写的「73 个 renderer chunk、应用层 Dexie 实例化 0 次」是**错的**：
+`dist/renderer/assets` 实为 60 个 `.js`，当次扫描漏掉了唯一被加载的入口 chunk，
+`strings` 命中的只是 Dexie 自带的 README。
+
+**本仓处理（已改）**：`apps/desktop/renderer/src/db/` 按上表 1:1 建库，
+`dexie` 锁 **4.2.1**（与原版同版本，不是 ^4.4）。数据来源换成我们自己的解析，
+表结构不做任何「优化」：
+
+| 库 | 写入口 | 说明 |
+| --- | --- | --- |
+| `CommonDatabase` | `syncGameDirectories` / `saveCommonFolders` | 库根从 electron-store 镜像进来（主进程仍是路径守卫唯一来源）；常用文件夹以 IDB 为正本，electron-store 那份只做一次性迁移 + 镜像回写 |
+| `PackageDatabase` | `syncPackageLibrary` | 按 mtime 增量；坏包写 `parsingStatus: 'Failed'` 但**保留行**；磁盘上消失的包连同 path/dependency 行一起删；**每 200 个包提交一次**，状态条 `Database: N` 边扫边涨 |
+| `PresetDatabase` | `replacePresets` | 每次重扫整库替换；`dependencies` 存在扩展字段里，供离线算缺口 |
+| `CollectionDatabase` | `saveCollections` | 合集/分组/成员三表，成员写 `collectionItemTable`（`[collectionId+varFilename]` 复合索引） |
+| `DemandDatabase` | `saveDemand` | 方案/分组；原版还有 `demandUsingPlanTable`，本仓暂不写 |
+
+**同时消掉的旧缺陷**：`VarFilePage` 原先 `files.slice(0, 500)` 现场解析，
+**超过 500 个 VAR 的库会少列**；现在列表一律查 `basePackageTable`，E2E 用
+520 个包验证总数不再截断。
+
+**仍存的差异**：
+
+| 项 | 原版 | 本仓 |
+| --- | --- | --- |
+| 索引写入范围 | 只索引 `AddonPackages` 下的 VAR | 同 |
+| 服饰缓存 | electron-store 单键 `clothing-items-cache`（14.5 MB 字符串） | `userData/clothing-index.json` 独立文件（D-25） |
+| VAR 中央目录缓存 | `packagePathTable.fileHash` 等 | 另有 `userData/cache/manifests/<sha256>.json`（D-11 旧实现保留，供 diff/依赖复用） |
+| `addonLibraryTable` | 每个 VAR 库一行 | 只保留当前库根一行 |
+
+**理由**：用户要的是「和 vambox 一样」，那就同一套库、同一套表、同一套版本号——
+`%APPDATA%/VaMTidy/IndexedDB` 与 `%APPDATA%/vambox/IndexedDB` 从此同构，
+schema 变更也会在两边同样报 `VersionError`，不会出现「本仓能跑、原版打不开」。
+
+**影响**：`userData/IndexedDB/` 现在会被创建（E2E 断言库名与版本）；
+`config.json` 不再承载合集/方案/常用文件夹的完整数据，体积回落。
 
 ---
 
@@ -209,12 +251,12 @@ AGENTS.md 原写「数据落 Dexie（IndexedDB）」。对 1.2.2 实测：
 详见 `ui-ux-design.md` §14.1 的实测表。
 
 **本仓处理**：U10（2026-11-24）按实测值重做全部 22 页视觉，令牌、
-组件规格与动画时长均照实测落地。以下 5 处为**刻意保留的差异**：
+组件规格与动画时长均照实测落地。以下 4 处为**刻意保留的差异**：
 
 | 项 | 原版 | 本仓 | 理由 |
 | --- | --- | --- | --- |
 | hello 页插画 | 自带人物插画美术资源 | 自绘图标 + 主色圆底占位 | 合规：不复制原版美术 |
-| 底部状态条内容 | 数据库计数 / 连接状态 | 库根路径 + 产品名 | 本仓无服务端与本地数据库 |
+| 底部状态条的「取消」 | `Database: N │ 正在扫描 1686/4055 │ [取消]` | `Database: N │ 正在扫描 x/y`（无取消） | 索引同步走 `syncPackageLibrary` 的 `signal`，UI 尚未接取消按钮 |
 | 内容区滚动 | 整体滚动（工具栏会滚出视野） | 工具栏/底部条常驻，仅主体滚动 | O-1 效率改进 |
 | 清理页布局 | 三步同屏需滚动确认 | 左栏选项 + 右区结果 + 常驻汇总 | O-2 降低误删风险 |
 | 统计图表 | ECharts 多图 | KPI/环图/占比条，数据来自本地递归扫描 | 静态聚合不引入图表库；趋势与标注仍明确占位 |
@@ -567,7 +609,7 @@ E2E 见 `tests/e2e/security-persistence.spec.ts`（6 条）。
 
 ---
 
-## D-25 服饰索引首版按物品目录粒度，不读 .vam
+## D-25 服饰索引粒度演进（目录粒度 → `.vam` 粒度）
 
 **原版行为**：服饰索引解析包内 `.vam` JSON，以 uid 聚合含变体的索引项
 （见 capability-design §6），带 64 MB 分级缓存与 prepareIndex/getCacheMeta/
@@ -579,6 +621,11 @@ getCachePage/updateCacheItem 分页接口。
   VAR 中央目录路径列表（复用清单缓存），**不读 `.vam` 文本**。实测真实库中不少
   服饰包只含贴图而无 `.vam` 定义文件，目录粒度可覆盖这类包；`.vam` 聚合与变体树
   留待后续轮次。
+  **量化（2026-11-30 复测 `F:/VAM`）**：4,140 个 VAR 中 **58 个整包不含服饰 `.vam`**，
+  另有 **316 处（193 个不同目录）**物品目录只有图片、无 `.vam`/`.vaj`，且在本包内
+  **找不到同名物品**——是给别包物品换贴图的覆盖包。这 58 个包是纯 uid 索引会丢掉
+  的部分，升级到 uid 粒度时必须保留目录回退路径，见
+  `clothing-and-usage-design.md` §1.6。
 - 未索引检测比对 VAR 的 size+mtime，包更新后索引过期重新进入待索引列表；
   进入服饰页弹「扫描到未索引的服饰 VAR」（跳过 / 开始索引），逐包 parse 写索引。
 - 索引落盘 `userData/clothing-index.json`（独立文件，不进 electron-store，
@@ -592,6 +639,41 @@ getCachePage/updateCacheItem 分页接口。
 对拍，边界规则不臆测（capability-design §5.3 / Q3）。
 
 **影响**：服饰页可按物品搜索/筛选/打标签；变体树与 `.vam` 级聚合暂缺。
+
+### 更正（2026-11-30，A7 实施时实测推翻粒度假设）
+
+上面「按目录粒度」的写法**已被实测推翻**，保留原文以记录判断变化：
+
+| 实测项 | 值 |
+| --- | --- |
+| 物品目录（恰好 5 段） | 3,890 |
+| 其中含 `.vam` 的目录 | 3,781 |
+| **含多份 `.vam` 的目录** | **749**（最多 **69** 份） |
+| 无 `.vam` 的目录（纯贴图） | 109 |
+| `.vam` 总数 | 7,317 |
+| `.vam` 文件名主干 ≠ 目录名 | 3,699 / 7,317 |
+
+**一个目录不等于一件服饰**。`VL_13.Shoe_KIT2.1.var` 的 `Custom/Clothing/Female/VL_13/Sh_KIT/`
+装了 69 个鞋部件（`Sh_KIT_Heel_block_25_100.vam` 等），每个都有自己的 `.vab/.vaj/.jpg`。
+按目录建索引会把 69 件压成 1 条。
+
+**现在的实现**：
+
+- 索引粒度 = **一份 `.vam` 一条**（`extractVamItems`）；无 `.vam` 的 109 个目录
+  回落到目录粒度，整包因此不会消失。
+- 显示名优先级：`displayName` → 单件目录用目录名 → 多件目录用 `.vam` 主干。
+  （`女祭司/发簪.vam` 单件时显示「女祭司」；`Sh_KIT/` 多件时显示各自文件名。）
+- 缩略图按**同名主干**配对（54/54 命中 `Shoe_KIT`），退路是目录内 `thumb`/`preview`，
+  再退到第一张。这避免 54 件鞋部件共用一张图。
+- `.vap` 变体按 `<vam 主干>_<变体名>` 归属（实测 `Amine 80s Sporty Shorts.vam`
+  → `..._Black.vap`），不再按目录归属——按目录会把整包 452 个变体挂到每一件上。
+- 性别以 `.vam` 的 `itemType` 为准（实测 105/7,317 个条目路径与 `itemType` 矛盾）。
+- 用户标签键改为 `.vam` 路径，同目录多件各存各的。
+- 「原文」抽屉经新增通道 `var.readText` 读包内条目，上限 1 MB，超出标 `truncated`。
+
+**仍与原版不同**：原版按 uid 做**跨包聚合**（同一 uid 在多个包时合并为一项，
+变体合在一起）。本仓仍按「包 + `.vam`」列条目，重复 uid 在列表里会出现多次
+——去重与跨包聚合是 C-3/C-4 的内容，本轮只交付 C-1（读得到 uid）。
 
 ---
 
@@ -638,7 +720,8 @@ getCachePage/updateCacheItem 分页接口。
 **仍属刻意差异**：
 
 - 开始页轮播美术为自制渐变（不复制原版图片，D-20）；公告正文为自撰内容。
-- 底部状态条显示库根而非原版「Database: N」计数（D-12）。
+- 底部状态条的 `Database: N` 已对齐原版（同一 `packagePathTable` 口径），
+  扫描时同样显示「正在扫描 x/y」；仅缺原版的「取消」按钮（D-12）。
 - 服饰「原文」、下载四标签的解析/导入管线、统计「评分标注 / 趋势洞察」
   仍是明确未实现的占位（不伪造数据）。
 
@@ -651,6 +734,53 @@ Var 卡片有真实缩略图；方案管理与引用文件管理成为可用功�
 ---
 
 ## 差异汇总（按影响面排序）
+---
+
+## D-27 删除 5 条死通道与 1 条空转推送（C1 / C6）
+
+对照 `app.asar` 的 182 条 handler，本仓有 5 条注册了但**永远返回空值**的通道
+（`app.getCacheSize` / `app.getDatabaseSize` / `app.getToken` / `app.getUserInfo` /
+`app.getVipStatus` 一类），以及 1 条从未被订阅的推送 `push.session.expired`。
+它们既无实现也无消费方，保留只会让「182 → 179」这条契约数字虚高。
+
+处理：**删除**（不是留空实现）。`CHANNEL_COUNT` 182 → 178（删 5 条 +
+新增 `fs.readTextFile`），再新增 `var.readText` 后为 **179**；
+`PUSH_COUNT` 17 → **16**。
+
+---
+
+## D-28 运行时白名单登记（B4 自建 LLM 端点）
+
+原版 LLM 用 `openai` / `anthropic` / `deepseek` 三个 SDK，实测主机名
+**0 命中**——端点是用户自填的。本仓沿用「用户自填」，但出站仍受
+`main/net/whitelist.ts` 约束，于是用户填的任何主机都会被拒。
+
+处理：`registerRuntimeHost(host)` 在**用户显式点击「测试连接」或发起调用时**
+把该主机加入本次运行期的允许集合，`clearRuntimeHosts()` 在配置变更时清空，
+`runtimeHostList()` 供设置页显示。白名单**静态表不变**（`ALLOWED_HOSTS` 仍是
+`hub.virtamate.com` / `api.github.com`），运行期集合与它分开判定，进程重启即失效。
+
+**风险**：这是本仓唯一一处「运行时改变出站允许集合」的路径。收紧措施：
+只接受 `http(s)`、只接受用户输入的原样主机名（不接受通配/正则）、
+不持久化、不随配置迁移。协议上**不强制 https**（用户已明确要求，内网自建端点
+常见 http）。
+
+## D-29 趋势快照放独立库（不升 CollectionDatabase 版本）
+
+1.2.2 的 5 个 IndexedDB 库（库名/版本/表/索引串）在本仓逐字复刻，由
+`db-schema.test.ts` 守护——目的是两仓的 `IndexedDB` 数据可以互相打开。
+
+趋势快照（B5）是**本仓独有的能力**，1.2.2 没有对应表。起初加在
+`CollectionDatabase` 里并升到 v5，测试立刻抓到版本不一致；更严重的是
+**Dexie 不支持降级**：一旦本仓把库升到 v5，1.2.2 打开同一个库会直接抛
+`VersionError`，用户回退版本就丢数据。
+
+处理：快照表放**独立库** `StatisticsDatabase`（v1，单表
+`librarySnapshotTable: 'id,gameRoot,takenAt,[gameRoot+takenAt]'`）。
+5 个同构库一个字节都不动，版本守卫保持绿。
+
+**代价**：多一个 IndexedDB 库。可以接受——它是纯附加数据，
+清空/重建不影响任何既有功能。
 
 | 编号 | 差异 | 用户可感知 | 合规相关 |
 | --- | --- | --- | --- |
@@ -665,7 +795,7 @@ Var 卡片有真实缩略图；方案管理与引用文件管理成为可用功�
 | D-07 | 写操作路径守卫 | 轻微（越界被拒） | 否 |
 | D-06 | 配置键自主命名 | 否 | 否 |
 | D-10 | 路由全量安装 | 否 | 否 |
-| D-11 | 存储用 electron-store | 否 | 否 |
+| D-11 | 持久化同构：Dexie 4.2.1 + 5 个 IndexedDB 库（同库名/表/版本）；服饰缓存与中央目录缓存另存文件 | 否 | 否 |
 | D-12 | 视觉重做保留 5 处刻意差异 | 是（观感差异） | 否 |
 | D-13 | 外壳改两级菜单（对齐原版结构） | 是（版面结构变化） | 否 |
 | D-14 | 无障碍与减少动画偏好 | 是（颜色、焦点与动效） | 否 |
@@ -678,7 +808,10 @@ Var 卡片有真实缩略图；方案管理与引用文件管理成为可用功�
 | D-22 | 差异入口为组行按钮 + 弹窗换选 | 是（入口与交互） | 否 |
 | D-23 | 外壳/设置页剩余差异（反馈入口、设置分区） | 是（入口与分区） | 部分（反馈/网络受白名单与合规约束） |
 | D-24 | 逐页布局对齐取舍（头部/四页卡片/清理标签/分页/Var 目录树/合集分组；富筛选/方案待功能） | 是（版面结构） | 否 |
-| D-25 | 服饰索引首版目录粒度、不读 .vam、标签只写本地索引 | 是（无变体树） | 否 |
+| D-25 | 服饰索引按 `.vam` 粒度（非 uid 跨包聚合）、无变体树、标签只写本地索引 | 是（重复 uid 不合并） | 否 |
+| D-27 | 删除 5 条死通道 + 1 条空转推送（179 通道 / 16 推送） | 否 | 否 |
+| D-28 | LLM 端点运行时登记进白名单（不持久化、进程级） | 是（首次调用需点测试连接） | 是（出站范围） |
+| D-29 | 趋势快照放独立库 StatisticsDatabase（不升同构库版本） | 否 | 否 |
 | D-26 | 逐页像素级复核（固定操作条/卡片密度/缩略图/方案与来源树改为真实实现） | 是（版面与信息密度） | 否 |
 
 

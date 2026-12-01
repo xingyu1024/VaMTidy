@@ -8,6 +8,7 @@ import AppIcon from '../../components/common/AppIcon.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import type { DirDetailEntry } from '@vamtidy/contracts'
+import { joinRoot } from '../../utils/path'
 
 /**
  * 库目录管理（原版 libraryDir）。
@@ -40,7 +41,7 @@ async function loadInfo(root: string): Promise<void> {
     const valid = (await api.fs.exists(root)) as boolean
     let count: number | null = null
     if (valid) {
-      const addonDir = (await api.path.join(root, 'AddonPackages')) as string
+      const addonDir = joinRoot(root, 'AddonPackages')
       try {
         const entries = (await api.fs.readDir(addonDir)) as DirDetailEntry[]
         count = entries.filter((e) => !e.isDirectory && e.name.toLowerCase().endsWith('.var')).length

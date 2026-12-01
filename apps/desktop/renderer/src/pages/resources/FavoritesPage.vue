@@ -9,6 +9,8 @@ import Skeleton from '../../components/common/Skeleton.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
+import { formatBytes } from '../../utils/format'
+import { joinRoot } from '../../utils/path'
 
 /**
  * 收藏和隐藏（读取 AddonPackagesFilePrefs 下的 .fav / .hide / .prefs）。
@@ -43,7 +45,7 @@ const page = ref(1)
 const pageSize = ref(60)
 
 const prefsDir = computed(() =>
-  appStore.activeGameRoot ? `${appStore.activeGameRoot}\\AddonPackagesFilePrefs` : ''
+  appStore.activeGameRoot ? joinRoot(appStore.activeGameRoot, 'AddonPackagesFilePrefs') : ''
 )
 
 const hasRoot = computed(() => Boolean(appStore.activeGameRoot))
@@ -77,13 +79,6 @@ const paged = computed(() => {
   const start = (page.value - 1) * pageSize.value
   return filtered.value.slice(start, start + pageSize.value)
 })
-
-function formatBytes(bytes: number): string {
-  if (!bytes) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB']
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
-  return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`
-}
 
 async function load(): Promise<void> {
   if (!prefsDir.value) return

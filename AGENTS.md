@@ -15,8 +15,8 @@
 | --- | --- |
 | 运行时 | **Electron 35.7.5**（Chromium 134） |
 | 渲染框架 | Vue 3.5.25 · **Naive UI** · Pinia 2.3.1 · vue-router 4.6.3 · vue-i18n 10.0.8 |
-| 图表 | ECharts 6.0.0 · vue-echarts 8.0.1 · @echarts-x/custom-word-cloud 1.0.1 |
-| 数据 | **electron-store 11.0.2**（主进程配置）· localStorage（少量 UI 状态） |
+| 图表 | **不引入**。原版 1.2.2 用 ECharts 6.0.0 + vue-echarts 8.0.1 + @echarts-x/custom-word-cloud 1.0.1，本仓统计页是 KPI 卡 + 环形进度 + 占比条自绘，源码里对这三者 **0 引用**（性能计划 P6，实测省 62.1 MB 安装体积）；要做原版那种图表时再装 |
+| 数据 | **Dexie 4.2.1 + IndexedDB**（5 个库，结构与 1.2.2 同构，说明 4）· **electron-store 11.0.2**（主进程配置）· localStorage（剩余少量 UI 状态）· 主进程文件缓存（`cache/manifests`、`clothing-index.json`） |
 | 文件 / 网络 | chokidar 4.0.3 · node-stream-zip 1.15.0 · axios 1.13.2 · electron-log 5.4.3 |
 | 工具 | mitt 3.0.1 · nanoid 5.1.6 |
 | 桥接 | @electron-toolkit/preload 3.0.2 · @electron-toolkit/utils 3.0.0 |
@@ -27,7 +27,14 @@
 1. **不引入** SQLite / better-sqlite3、其它 UI 库或状态管理库。旧仓自研后端已归档，不沿用。
 2. **Naive UI** 未列在 asar 生产依赖表，但 renderer bundle 内确认存在（`n-config-provider` 等），故按 bundle 事实锁定。
 3. **锁 Electron 35.7.5 是为了对齐 vambox 的 Chromium 134 渲染结果与 Electron API 行为**，让界面/行为对拍不产生系统性偏差，**不是兼容性限制**。本仓无原生模块，构建工具链与 Electron 版本解耦；若要改用最新 Electron，需接受 Chromium 与 Electron API 差异带来的像素/行为偏移。
-4. **不引入 Dexie**：对 1.2.2 的 73 个 renderer chunk 实测，应用层 Dexie 实例化次数为 **0**（仅库代码随依赖打入），实际持久化走 electron-store。详见 `docs/parity/deviations.md` D-11。
+4. **Dexie 4.2.1 + IndexedDB，结构与 1.2.2 同构**：5 个库
+   （`CommonDatabase` v1 / `PackageDatabase` v5 / `DemandDatabase` v4 /
+   `PresetDatabase` v3 / `CollectionDatabase` v4）按 asar 内的 schema 字面量
+   1:1 建在 `renderer/src/db/schema.ts`，库名/表名/索引串**不得改动**，
+   `db-schema.test.ts` 逐字守护。VAR 列表、预设、合集、方案一律从库里查——
+   不要再写 `files.slice(0, 500)` 这类现场解析（曾导致大库少列）。
+   服饰索引与 VAR 中央目录缓存仍走主进程文件（`clothing-index.json`、
+   `cache/manifests`），见 `docs/parity/deviations.md` D-11。
 
 ## 目录
 
@@ -77,7 +84,13 @@ docs/parity/deviations.md     与 1.2.2 的 22 条刻意差异及理由
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
 docs/parity/capability-design.md   付费能力自研设计（P0–P4 已实现，P5–P8 待做）
 docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单）
-build/                        图标资源（自绘占位，待替换正式美术）
+docs/parity/alignment-plan.md      与 1.2.2 未对齐项的清单与执行计划（含工作量/依赖）
+docs/parity/performance-plan.md    架构与性能优化清单（含实测数据与验收方式）
+docs/parity/clothing-and-usage-design.md  服饰资源设计 + VaM 使用痛点与功能建议（含真实库实测数据）
+docs/parity/addonpackages-auto-classify.md  AddonPackages 按类型自动分类的可行性与设计（含 VaM 侧取证）
+build/                        图标资源：icon.png（256）+ icon.ico（16–256）
+                              由 `node scripts/generate-icon.mjs` 生成，改坐标即可重出
+scripts/generate-icon.mjs     自绘图标生成器（零依赖：手写 PNG/ICO 编码 + 4× 超采样）
 _archive/                     历史资料（只读，已 gitignore）
 ```
 
@@ -192,7 +205,7 @@ pnpm dist:portable   # 便携版
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  207 条单测/契约测试绿、43 条 E2E 绿、三段构建成功。
+  **348 条单测/契约测试绿、53 条 E2E 绿**、三段构建成功。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、
@@ -205,23 +218,33 @@ pnpm dist:portable   # 便携版
 健康分仅衡量重复占用，D-19）、**VAR 差异对比**（P4：中央目录 size+CRC32
 集合 diff，单组 + 批量 ≤500 组、单组失败占位、进度推送；清理页组行「对比」
 弹窗支持 A/B 换选/交换/状态筛选/打包差异提示，D-21/D-22）、
-**服饰索引**（P7 首版：目录粒度 `Custom/Clothing/<性别>/<作者>/<物品>/`，
-未索引检测弹窗「跳过/开始索引」、逐包写索引落盘 clothing-index.json、
-分页查询/搜索/性别筛选/标签三态筛选/来源树过滤/按 VAR 分组、缩略图按需读包内
-图片、用户标签回写保留；不读 `.vam`、无变体树，D-25）、
-**按需启动方案管理**（方案/分组落 localStorage、已选清单、生成
+**服饰索引**（A7：**`.vam` 粒度**，一份 `.vam` 一条 —— 实测 749 个目录含多份
+`.vam`（最多 69 份），按目录合并会丢条目；`displayName` 空则回退目录名/文件名；
+性别以 `itemType` 为准；缩略图按同名主干配对；变体按 `<vam 主干>_<变体名>` 归属；
+「原文」抽屉经 `var.readText` 读包内文本，1 MB 上限；场景引用按 `internalId`
+匹配；散装 `Custom/Clothing` 单独解析。D-25）、
+**按需启动方案管理**（方案/分组落 IndexedDB、已选清单、生成
 `VaM.exe -onDemand="…"` 文本、环境检查走 `system.checkAdmin` 真实探测）、
 **收藏和隐藏引用管理**（`.fav/.hide/.prefs` 列举、类型筛选、分页、
-删除只动引用文件不动 VAR 本体）。
+删除只动引用文件不动 VAR 本体）、
+**清理页四标签**（重复 / 不被需要的包 / 旧版本 / 整理变形）、
+**自动选择**（保存目录 → 剔除待删目录 → 体积偏好 → 路径序兜底，纯函数 + 可解释）、
+**变形分析**（只读中央目录：只认 `Custom/Atom/Person/Morphs/`，性别含 genitalia，
+`preloadMorphs` 因实测 0 命中而恒为 null）、
+**统计评分标注与趋势洞察**（星级落 `varAnnotationTable`；扫描完成记快照，
+内容不变不重复记；快照放独立库 `StatisticsDatabase`，D-29）、
+**LLM 调用 / 流式**（端点用户自填，运行时登记进白名单，D-28）。
 
 **待实现**（通道已注册，返回明确 `notImplemented` 或占位）：
-服饰 `.vam` 解析与变体树（`c:c*` 的解析部分，含服饰「原文」查看）、依赖完整性扫描、
-完整自动选择（P5 的保存/删除目录与体积偏好信号）、变形分析、
-下载管线（8 条通道 + 16 条推送）、完整备份导入导出
-（开始页常用文件夹备份已实现）、
-统计评分标注与趋势洞察、LLM 调用、缩略图压缩、
-差异批量结果的 UI 消费（「按差异筛选分组」，通道已实现）。
+下载管线（8 条 invoke + 14 条推送）、
+完整备份导入导出（开始页常用文件夹 + 合集 + 按需方案已实现）、
+缩略图压缩（用户已选 pick-and-compress 方案）、
+依赖完整性扫描的进一步覆盖、
+差异批量结果的「按差异筛选分组」UI。
 
-下一步：按域补齐上述实现，每域先写 parity 测试再实现。
+逐项的「原版做法 / 本仓现状 / 差在哪 / 验收方式 / 工作量」见
+`docs/parity/alignment-plan.md`（含批次顺序与需先决策项）。
+
+下一步：按该计划的批次推进，每域先写 parity 测试再实现。
 界面侧的数据接入状态已在 `docs/parity/ui-ux-design.md` §13.5 列出；
 U16 的实测基线与逐页改动见同文件 §16。

@@ -22,6 +22,7 @@ export default [
       'test-results/**',
       'playwright-report/**',
       '_archive/**',
+      '.probe/**',
       '**/*.d.ts',
       'pnpm-lock.yaml'
     ]
@@ -114,6 +115,12 @@ export default [
       'vue/singleline-html-element-content-newline': 'off',
       'vue/html-self-closing': 'off'
     }
+  },
+
+  // 构建脚本：面向终端的输出是其主要职责
+  {
+    files: ['scripts/**/*.{mjs,ts}'],
+    rules: { 'no-console': 'off' }
   },
 
   // 测试：放宽 no-console 与 any

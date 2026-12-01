@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { NAlert, NButton, NDataTable, NModal, NSelect, NTag } from 'naive-ui'
 import type { LibraryVarFile, VarDiffEntry, VarDiffResult } from '@vamtidy/contracts'
 import { api } from '../../api'
+import { formatBytes } from '../../utils/format'
 
 /**
  * VAR 内容差异对比弹窗（P4，capability-design.md §3）。
@@ -92,13 +93,6 @@ const filterOptions = computed(() => {
     }
   ]
 })
-
-function formatBytes(bytes: number): string {
-  if (!bytes) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB']
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
-  return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`
-}
 
 function statusLabel(status: VarDiffEntry['status']): string {
   if (status === 'added') return t('pages.sweep.diff.statusAdded')

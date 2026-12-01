@@ -8,11 +8,9 @@ import {
   type LaunchPreferences
 } from '@vamtidy/contracts'
 import { api } from '../api'
+import { loadCommonFolders, saveCommonFolders } from '../db/repositories'
 import { useAppStore } from './app'
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+import { isRecord } from '@vamtidy/contracts'
 
 function readCommonFolders(value: unknown): CommonFoldersByRoot {
   if (!isRecord(value)) return {}
@@ -65,16 +63,33 @@ export const useStartStore = defineStore('start', () => {
       : { mode: 'auto', customPath: '' }
   )
 
+  /**
+   * 常用文件夹的正本是 IndexedDB（`CommonDatabase.commonFolderTable`）。
+   *
+   * 旧的 `electron-store` 那份只用于**一次性迁移**：IDB 里该库根还没有行时导入，
+   * 之后写路径只更新 IDB + 镜像。这样刷新/重启后读到的是同一份数据，
+   * 而不是「界面写 IDB、重启读 electron-store」这种两处各说各话。
+   */
   async function hydrate(force = false): Promise<void> {
     if (ready.value && !force) return
     if (hydration) return hydration
     hydration = (async () => {
-      const [folders, preferences, readMap] = await Promise.all([
+      const [legacyFolders, preferences, readMap] = await Promise.all([
         api.store.get(STORE_KEY.commonFolders),
         api.store.get(STORE_KEY.launchPreferences),
         api.store.get(STORE_KEY.announcementReadMap)
       ])
-      commonFoldersByRoot.value = readCommonFolders(folders)
+      const legacy = readCommonFolders(legacyFolders)
+      const migrated: CommonFoldersByRoot = {}
+      for (const root of appStore.gameRoots) {
+        let folders = await loadCommonFolders(root).catch(() => [] as CommonFolder[])
+        if (folders.length === 0 && (legacy[root]?.length ?? 0) > 0) {
+          folders = legacy[root]
+          await saveCommonFolders(root, folders).catch(() => undefined)
+        }
+        migrated[root] = folders
+      }
+      commonFoldersByRoot.value = migrated
       launchPreferences.value = readLaunchPreferences(preferences)
       if (isRecord(readMap)) {
         announcementReadMap.value = Object.fromEntries(
@@ -91,23 +106,36 @@ export const useStartStore = defineStore('start', () => {
   }
 
   async function reloadCommonFolders(): Promise<void> {
-    commonFoldersByRoot.value = readCommonFolders(await api.store.get(STORE_KEY.commonFolders))
+    const root = appStore.activeGameRoot
+    if (!root) {
+      commonFoldersByRoot.value = {}
+      return
+    }
+    const folders = await loadCommonFolders(root)
+    commonFoldersByRoot.value = { ...commonFoldersByRoot.value, [root]: folders }
   }
 
+  /**
+   * 常用文件夹的新家是 `CommonDatabase.commonFolderTable`（与 1.2.2 同表）。
+   *
+   * `electron-store` 的那份是**镜像**，不是副本的另一半：主进程的导入/导出与
+   * 启动逻辑都在主进程侧，读不到 IndexedDB，所以每次写入都同步回写一次。
+   * 镜像失败不回滚 IDB（界面已生效），但会抛给调用方提示。
+   */
   async function setCurrentFolders(folders: CommonFolder[]): Promise<void> {
     const root = appStore.activeGameRoot
     if (!root) return
     const previous = commonFoldersByRoot.value
     commonFoldersByRoot.value = { ...previous, [root]: folders }
     try {
-      await api.store.set(
-        STORE_KEY.commonFolders,
-        JSON.parse(JSON.stringify(commonFoldersByRoot.value))
-      )
+      await saveCommonFolders(root, folders)
     } catch (error) {
       commonFoldersByRoot.value = previous
       throw error
     }
+    await api.store
+      .set(STORE_KEY.commonFolders, JSON.parse(JSON.stringify(commonFoldersByRoot.value)))
+      .catch(() => undefined)
   }
 
   async function setLaunchPreference(preference: LaunchPreference): Promise<void> {

@@ -10,6 +10,7 @@ import {
 import { api } from '../api'
 import { useAppStore } from '../stores/app'
 import { useStartStore } from '../stores/start'
+import { joinRoot } from '../utils/path'
 
 export function useGameLaunch() {
   const { t } = useI18n()
@@ -54,7 +55,7 @@ export function useGameLaunch() {
         list.filter((entry) => !entry.isDirectory).map((entry) => entry.name)
       )
       if (fileName) {
-        const target = ((await api.path.join(root, fileName)) as string)
+        const target = joinRoot(root, fileName)
         if (version === refreshVersion) autoTargetPath.value = target
       }
     } catch {

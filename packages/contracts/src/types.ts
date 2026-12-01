@@ -176,6 +176,54 @@ export interface ClothingItem {
   userTags: string[]
   /** 缩略图在包内的路径 */
   thumbnailPath?: string
+  /**
+   * `.vam` 里声明的全局身份（`作者:物品名`）。**读不到 `.vam` 时为 undefined**
+   * —— 这条目录就不是一个真正的物品定义（如纯贴图覆盖包）。
+   */
+  uid?: string
+  /** `uid.toLowerCase()`，去重主键（实测 7 例仅大小写不同的身份分歧） */
+  uidKey?: string
+  /** `.vam` 的 `itemType`（`ClothingFemale` / `ClothingMale`） */
+  itemType?: string
+  /** `.vam` 在包内的路径，供「原文」抽屉按条目读取 */
+  vamPath?: string
+  /** `.vam` 的原始 `tags` 字符串（74% 为空，**不可作筛选主依据**） */
+  rawTags?: string
+  /** 该物品目录下的 `.vap` 变体（C-2），最多列 200 个避免列表卡死 */
+  variants?: { internalPath: string; name: string }[]
+}
+
+/**
+ * 场景 / 服饰预设里的一条服饰引用。
+ *
+ * `packagePath`（场景 JSON 的 `id`）是**引用时的包路径**，包升级后就会失配；
+ * `internalId`（`作者:物品名`）才是身份，匹配一律用它。
+ */
+export interface SceneClothingRef {
+  packagePath: string
+  internalId: string
+  enabled: boolean
+}
+
+/**
+ * 变形分类结果（alignment-plan A6）。
+ *
+ * 形状与 `@vamtidy/vam-formats` 的 `MorphSummary` / `MorphItem` 一致；
+ * 这里重声明是因为 contracts 不依赖 vam-formats（依赖方向单向）。
+ * `preloadMorphs` 恒为 null —— 实测 1,206 个 `meta.json` 无一带该字段。
+ */
+export interface MorphSummary {
+  morphCount: number
+  preloadMorphs: boolean | null
+  isMorphOnly: boolean
+  byGender: { female: number; male: number; other: number }
+}
+
+export interface MorphItem {
+  name: string
+  relPath: string
+  gender: 'female' | 'male' | 'other'
+  size: number
 }
 
 export interface ClothingCacheMeta {
@@ -396,4 +444,64 @@ export interface CarouselItem {
   actionLabelKey: string
   route: string
   tone: 'rose' | 'violet' | 'teal'
+}
+
+/**
+ * VaM 引用文件类型（`AddonPackagesFilePrefs/` 下）。
+ *
+ * 语义以 VaM 实测为准（反编译 `FileEntry.SetFavorite` / `SetHidden`）：
+ * - `fav` / `hide` 是**空标记文件**，存在即状态；
+ * - `pref` 是 JSON（插件启用状态等），命名为 `<uid>.prefs`。
+ *
+ * 放在 contracts 而不是 main：preload 与渲染层都要按这个字面量调用。
+ */
+export type PrefKind = 'fav' | 'hide' | 'pref'
+
+/**
+ * LLM 端点配置（alignment-plan B4）。
+ *
+ * **本仓不内置任何厂商**——原版实测 `openai`/`anthropic`/`deepseek` 在其 main
+ * 进程里 0 命中，只有 `baseUrl`/`apiKey`/`chat/completions`，说明也是用户自填。
+ *
+ * `baseUrl` 允许 `http`（本地 Ollama / LM Studio 常见），但 host 必须先在
+ * 设置里登记进运行时白名单，见 `main/net/whitelist.ts`。
+ */
+export interface LlmConfig {
+  baseUrl?: string
+  apiKey?: string
+  model?: string
+}
+
+/** 单条对话消息（OpenAI 兼容格式，绝大多数自建端点都支持）。 */
+export interface LlmMessage {
+  role: 'system' | 'user' | 'assistant'
+  content: string
+}
+
+export interface LlmCallRequest {
+  config: LlmConfig
+  messages: LlmMessage[]
+  /** 默认 0.7 */
+  temperature?: number
+  /** 默认 1024 */
+  maxTokens?: number
+  /** 超时毫秒，默认 60000 */
+  timeoutMs?: number
+}
+
+export interface LlmCallResult {
+  /** 助手回复文本 */
+  content: string
+  /** 端点上报告的模型名（有些自建端点不回） */
+  model?: string
+  /** 消耗的 token 数（有些端点不回） */
+  usage?: { prompt: number; completion: number }
+}
+
+/** 流式回调的单块。 */
+export interface LlmStreamChunk {
+  /** 本次增量文本（可能为空） */
+  delta: string
+  /** 是否结束 */
+  done: boolean
 }

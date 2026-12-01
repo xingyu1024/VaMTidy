@@ -16,7 +16,11 @@ function manifest(filePath: string, paths: string[], mtime = 1000): VarManifest 
   }
 }
 
-function setup(manifests: Record<string, VarManifest>, thumbBytes = 4): {
+function setup(
+  manifests: Record<string, VarManifest>,
+  thumbBytes = 4,
+  texts: Record<string, string> = {}
+): {
   service: ClothingIndexService
   indexPath: string
 } {
@@ -32,6 +36,11 @@ function setup(manifests: Record<string, VarManifest>, thumbBytes = 4): {
   const pool = {
     acquire: async () => ({
       read: async () => Buffer.alloc(thumbBytes, 1),
+      readText: async (name: string) => {
+        const text = texts[name]
+        if (text === undefined) throw new Error(`missing entry: ${name}`)
+        return text
+      },
       release: () => undefined
     }),
     release: () => undefined
@@ -64,6 +73,72 @@ describe('ClothingIndexService', () => {
     expect(meta.scannedVars).toBe(1)
   })
 
+  it('读 .vam 后 uid/uidKey/gender 就绪，gender 以 itemType 为准（A7 / C-1）', async () => {
+    const paths = [
+      'Custom/Clothing/Male/Acme/DressA/item.vam',
+      'Custom/Clothing/Male/Acme/DressA/tex.png',
+      // 变体按「<vam 主干>_<变体名>」归属（实测命名约定）
+      'Custom/Clothing/Male/Acme/DressA/item_Red.vap',
+      'Custom/Clothing/Male/Acme/DressA/item_Blue.vap'
+    ]
+    const { service } = setup(
+      { [CLOTH_VAR]: manifest(CLOTH_VAR, paths) },
+      4,
+      {
+        // 路径写的是 Male，itemType 说 Female —— 与实测的 105 个矛盾条目同形
+        'Custom/Clothing/Male/Acme/DressA/item.vam': JSON.stringify({
+          itemType: 'ClothingFemale',
+          uid: 'Acme:DressA',
+          displayName: '夏日连衣裙',
+          creatorName: 'AcmeStudio',
+          tags: ''
+        })
+      }
+    )
+    const [item] = await service.buildIndex(CLOTH_VAR)
+    expect(item.uid).toBe('Acme:DressA')
+    expect(item.uidKey).toBe('acme:dressa')
+    expect(item.itemType).toBe('ClothingFemale')
+    expect(item.gender).toBe('Female')
+    expect(item.name).toBe('夏日连衣裙')
+    expect(item.creator).toBe('AcmeStudio')
+    expect(item.variants?.map((row) => row.name)).toEqual(['Blue', 'Red'])
+  })
+
+  it('.vam 缺失或畸形时退回目录粒度，不丢条目（A7 / C-1）', async () => {
+    const paths = [
+      'Custom/Clothing/Female/Acme/DressA/broken.vam',
+      'Custom/Clothing/Female/Acme/DressA/tex.png'
+    ]
+    const { service } = setup(
+      { [CLOTH_VAR]: manifest(CLOTH_VAR, paths) },
+      4,
+      { 'Custom/Clothing/Female/Acme/DressA/broken.vam': '{ not json' }
+    )
+    const [item] = await service.buildIndex(CLOTH_VAR)
+    expect(item.uid).toBeUndefined()
+    expect(item.name).toBe('DressA')
+    expect(item.gender).toBe('Female')
+  })
+
+  it('displayName 为空串时用目录名（实测大量 .vam 如此）', async () => {
+    const paths = [
+      'Custom/Clothing/Female/Acme/DressA/item.vam',
+      'Custom/Clothing/Female/Acme/DressA/tex.png'
+    ]
+    const { service } = setup({ [CLOTH_VAR]: manifest(CLOTH_VAR, paths) }, 4, {
+      'Custom/Clothing/Female/Acme/DressA/item.vam': JSON.stringify({
+        uid: 'Acme:DressA',
+        itemType: 'ClothingFemale',
+        displayName: '',
+        creatorName: ''
+      })
+    })
+    const [item] = await service.buildIndex(CLOTH_VAR)
+    expect(item.name).toBe('DressA')
+    expect(item.creator).toBe('Acme')
+  })
+
   it('索引持久化到磁盘且重读保留用户标签', async () => {
     const { service, indexPath } = setup({ [CLOTH_VAR]: manifest(CLOTH_VAR, clothingPaths) })
     await service.buildIndex(CLOTH_VAR)
@@ -94,6 +169,28 @@ describe('ClothingIndexService', () => {
     const paged = await service.getPage({ page: 1, pageSize: 1 })
     expect(paged.items).toHaveLength(1)
     expect(paged.total).toBe(2)
+  })
+
+  /**
+   * 回归（性能计划 P8）：批量建索引只在末尾写盘一次。
+   * 早期每个包都 `JSON.stringify` 全量索引再写，N 个包就是 N × 索引大小。
+   */
+  it('批量 buildIndex 只写盘一次，且包含全部包', async () => {
+    const second = '/lib/AddonPackages/Acme.HairPack.1.var'
+    const third = '/lib/AddonPackages/Acme.MiscPack.1.var'
+    const { service, indexPath } = setup({
+      [CLOTH_VAR]: manifest(CLOTH_VAR, clothingPaths),
+      [second]: manifest(second, ['Custom/Clothing/Male/Acme/HatC/item.jpg']),
+      [third]: manifest(third, ['Custom/Clothing/Female/Acme/SkirtD/thumb.png'])
+    })
+
+    await service.buildIndex([CLOTH_VAR, second, third])
+
+    const meta = await service.getMeta()
+    expect(meta.scannedVars).toBe(3)
+    expect(meta.total).toBe(4)
+    const raw = JSON.parse(readFileSync(indexPath, 'utf8'))
+    expect(Object.keys(raw.vars)).toHaveLength(3)
   })
 
   it('clear 清空索引；thumbnail 返回 base64 与 mime', async () => {

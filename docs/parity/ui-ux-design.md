@@ -112,7 +112,7 @@ mix(a, b, t) = 按 RGB 通道 floor(a*t + b*(1-t))，输出大写大写十六进
 | 令牌 | `theme/tokens.css` 有完整语义分组（bg/text/primary/border/space/radius） | 骨架好，值要改 |
 | Naive 映射 | `theme/naive.ts` 分 dark/light 两套 `common` | 思路对，但手写了四份主色，未用派生 |
 | 页面壳 | `PageContainer` + `PageTitle` | 可复用，需补「底部操作条」变体 |
-| 图标 | 自绘 SVG（合规） | 保留 |
+| 图标 | 自绘 SVG（合规）；应用图标为等轴测立方体 + 顶面勾，由 `scripts/generate-icon.mjs` 生成 `build/icon.{png,ico}`（16–256 多尺寸），顶栏 logo 内联同一几何 | 保留 |
 
 ### 2.2 必须纠正的偏差
 
@@ -680,9 +680,9 @@ U0/U1 是全局前置，先做；U2 影响面最大，需一页一页迁。
 默认值一致；对拍时把本仓主色设为 `#00D4AA` 以排除配置差、只看结构差。
 
 剩余差异见 D-23：设置页分区（通用/下载/高级 vs 原版基础设置/网络设置/数据管理）、
-顶栏「建议」反馈入口（github.com 不在白名单）、状态条左侧内容（本仓库根路径 vs
-原版 Database 计数）。侧栏展开宽度本仓为 160px，与原版观感一致（Q7 的 208/272
-为早期推测，实测原版约 160，不再纠结）。
+顶栏「建议」反馈入口（github.com 不在白名单）。状态条已改为原版口径
+`Database: <packagePathTable 行数>`，仅缺原版的后台任务段（`backgroundTasks` 未实现）。
+侧栏展开宽度本仓为 160px，与原版观感一致（Q7 的 208/272 为早期推测，实测原版约 160）。
 
 ---
 

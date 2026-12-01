@@ -25,5 +25,6 @@ Thumbs.db
 
 # 归档区与工作区记忆（不纳入新仓版本管理）
 _archive/
+.probe/
 .workbuddy/
 .zcode/

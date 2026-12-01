@@ -7,6 +7,7 @@ import { api } from '../../api'
 import AppIcon from '../common/AppIcon.vue'
 import { useAppStore } from '../../stores/app'
 import { useStartStore } from '../../stores/start'
+import { joinRoot } from '../../utils/path'
 
 const { t } = useI18n()
 const appStore = useAppStore()
@@ -35,7 +36,7 @@ async function quickAdd(): Promise<void> {
     const existing = new Set(folders.value.map((folder) => folder.path.toLowerCase()))
     const additions: CommonFolder[] = []
     for (const candidate of COMMON_FOLDER_CANDIDATES) {
-      const path = ((await api.path.join(root, ...candidate.segments)) as string)
+      const path = joinRoot(root, ...candidate.segments)
       if (existing.has(path.toLowerCase())) continue
       additions.push({
         id: `${candidate.id}-${Date.now().toString(36)}`,

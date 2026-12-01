@@ -7,10 +7,13 @@ import {
   NButton,
   NCheckbox,
   NDataTable,
+  NDrawer,
+  NDrawerContent,
   NIcon,
   NInput,
   NModal,
   NPagination,
+  NSpin,
   NTag,
   useMessage,
   type DataTableColumns
@@ -64,6 +67,43 @@ const loading = ref(false)
 const meta = ref<ClothingCacheMeta | null>(null)
 const thumbs = reactive<Record<string, string>>({})
 const selectedKeys = ref<string[]>([])
+
+/**
+ * 「原文」抽屉：只读展示包内 `.vam` 的原始 JSON。
+ *
+ * 数据走 `var.readText`（按条目读，不解整个包）。没有 `vamPath` 的条目
+ * ——纯贴图目录、`.vam` 解析失败——按钮禁用并给 tooltip，不伪造内容。
+ */
+const showRaw = ref(false)
+const rawLoading = ref(false)
+const rawText = ref('')
+const rawTruncated = ref(false)
+const rawByteLength = ref(0)
+const rawItem = ref<ClothingItem | null>(null)
+
+async function openRaw(item: ClothingItem): Promise<void> {
+  if (!item.vamPath) return
+  rawItem.value = item
+  showRaw.value = true
+  rawLoading.value = true
+  rawText.value = ''
+  rawTruncated.value = false
+  try {
+    const result = (await api.var.readText(item.varPath, item.vamPath)) as {
+      text: string
+      truncated: boolean
+      byteLength: number
+    }
+    rawText.value = result.text
+    rawTruncated.value = result.truncated
+    rawByteLength.value = result.byteLength
+  } catch (error) {
+    rawText.value = ''
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    rawLoading.value = false
+  }
+}
 
 const showIndexModal = ref(false)
 const unindexed = ref<UnindexedClothingVar[]>([])
@@ -194,6 +234,22 @@ const columns = computed<DataTableColumns<ClothingItem>>(() => [
     key: 'varPath',
     ellipsis: { tooltip: true },
     render: (row) => row.varPath.replace(/\\/g, '/').split('/').pop() ?? row.varPath
+  },
+  {
+    title: t('pages.clothing.colRaw'),
+    key: 'raw',
+    width: 78,
+    render: (row) =>
+      h(
+        NButton,
+        {
+          size: 'tiny',
+          text: true,
+          disabled: !row.vamPath,
+          onClick: () => void openRaw(row)
+        },
+        { default: () => t('pages.clothing.colRaw') }
+      )
   },
   {
     title: t('pages.clothing.colTags'),
@@ -484,6 +540,15 @@ onMounted(async () => {
                       <span class="clothing__info">
                         <span class="clothing__name">{{ item.name }}</span>
                       </span>
+                      <button
+                        v-if="item.vamPath"
+                        type="button"
+                        class="clothing__raw"
+                        :title="t('pages.clothing.colRaw')"
+                        @click.stop="void openRaw(item)"
+                      >
+                        {{ t('pages.clothing.colRaw') }}
+                      </button>
                     </div>
                   </article>
                 </div>
@@ -509,6 +574,15 @@ onMounted(async () => {
                   <span class="clothing__info">
                     <span class="clothing__name">{{ item.name }}</span>
                   </span>
+                  <button
+                    v-if="item.vamPath"
+                    type="button"
+                    class="clothing__raw"
+                    :title="t('pages.clothing.colRaw')"
+                    @click.stop="void openRaw(item)"
+                  >
+                    {{ t('pages.clothing.colRaw') }}
+                  </button>
                 </div>
               </article>
             </div>
@@ -604,6 +678,47 @@ onMounted(async () => {
         </div>
       </template>
     </NModal>
+
+    <!-- 原文抽屉：只读，等宽字体，过长只显示前 1 MB -->
+    <NDrawer v-model:show="showRaw" :width="560" placement="right">
+      <NDrawerContent :title="t('pages.clothing.rawTitle')" closable>
+        <template #header>
+          <div class="clothing__raw-head">
+            <span>{{ t('pages.clothing.rawTitle') }}</span>
+            <span v-if="rawItem" class="clothing__raw-sub">
+              {{ rawItem.uid ?? rawItem.name }} · {{ rawItem.gender }}
+            </span>
+          </div>
+        </template>
+        <div v-if="rawItem" class="clothing__raw-meta">
+          <div>{{ t('pages.clothing.rawVam') }}：{{ rawItem.vamPath }}</div>
+          <div>{{ t('pages.clothing.rawBytes', { n: rawByteLength }) }}</div>
+          <!-- 变体（C-2）：<vam 主干>_<变体名>.vap，实测命名约定 -->
+          <div v-if="rawItem.variants?.length" class="clothing__raw-variants">
+            <span>{{ t('pages.clothing.rawVariants', { n: rawItem.variants.length }) }}</span>
+            <span class="clothing__raw-variant-list">
+              <NTag
+                v-for="variant in rawItem.variants.slice(0, 24)"
+                :key="variant.internalPath"
+                size="small"
+                :bordered="false"
+              >
+                {{ variant.name }}
+              </NTag>
+              <span v-if="rawItem.variants.length > 24" class="clothing__raw-more">
+                +{{ rawItem.variants.length - 24 }}
+              </span>
+            </span>
+          </div>
+          <div v-if="rawTruncated" class="clothing__raw-warn">
+            {{ t('pages.clothing.rawTruncated') }}
+          </div>
+        </div>
+        <NSpin :show="rawLoading">
+          <pre class="clothing__raw-pre">{{ rawText }}</pre>
+        </NSpin>
+      </NDrawerContent>
+    </NDrawer>
   </div>
 </template>
 
@@ -617,6 +732,80 @@ onMounted(async () => {
   /* 原版 clothing 页内容高于视口（1165 > 720）时整页滚动；
      这里让页面自身滚动，而不是把 explorer 压扁。 */
   overflow-y: auto;
+}
+
+.clothing__raw {
+  position: absolute;
+  right: 6px;
+  bottom: 30px;
+  z-index: 3;
+  padding: 1px 6px;
+  border: 1px solid var(--vt-border-1);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--vt-bg-1) 82%, transparent);
+  color: var(--vt-text-secondary);
+  font-size: var(--vt-font-size-xs);
+  cursor: pointer;
+}
+
+.clothing__raw:hover {
+  color: var(--vt-text-primary);
+  border-color: var(--vt-border-2);
+}
+
+.clothing__raw-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.clothing__raw-sub {
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+}
+
+.clothing__raw-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: var(--vt-space-3);
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+  word-break: break-all;
+}
+
+.clothing__raw-variants {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.clothing__raw-variant-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.clothing__raw-more {
+  font-size: var(--vt-font-size-sm);
+}
+
+.clothing__raw-warn {
+  color: var(--vt-warning, #d48806);
+}
+
+.clothing__raw-pre {
+  margin: 0;
+  padding: var(--vt-space-3);
+  border: 1px solid var(--vt-border-1);
+  border-radius: 6px;
+  background: var(--vt-bg-2);
+  color: var(--vt-text-primary);
+  font-family: var(--vt-font-mono, ui-monospace, monospace);
+  font-size: var(--vt-font-size-sm);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 
 .clothing__meta,

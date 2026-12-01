@@ -126,4 +126,51 @@ describe('VAR 清单缓存', () => {
     await cache.get(first)
     expect(pool.listCalls).toBe(3)
   })
+
+  /**
+   * 回归（性能计划 P1）：早期 `evictFor()` 每次写盘都 `readdir` + 逐文件 `stat`，
+   * N 次写入累计约 N²/2 次目录读取。改成增量账本后，目录**最多只扫一次**。
+   */
+  it('多次写盘不再重复扫描缓存目录', async () => {
+    const dir = await tempDir()
+    const cacheDir = join(dir, 'cache')
+    const reader = new MemoryEntryReader({ 'meta.json': '{}' })
+    const pool = new FakePool(reader)
+    const cache = new VarManifestCache({ cacheDir, pool })
+
+    for (let index = 0; index < 25; index += 1) {
+      const file = join(dir, `Creator.Pkg${index}.1.var`)
+      await writeFile(file, 'zip')
+      await cache.get(file)
+    }
+
+    expect(await readdir(cacheDir)).toHaveLength(25)
+    expect(cache.directoryScans).toBe(1)
+  })
+
+  /**
+   * 增量账本必须与磁盘一致：同一个 key 重写（包被更新）后总容量不能重复计入，
+   * 否则会在没超限时误删别人的清单。
+   */
+  it('同一清单重写后仍能按总容量正确淘汰', async () => {
+    const dir = await tempDir()
+    const cacheDir = join(dir, 'cache')
+    const first = join(dir, 'Creator.First.1.var')
+    const second = join(dir, 'Creator.Second.1.var')
+    await writeFile(first, 'zip')
+    await writeFile(second, 'zip')
+    const reader = new MemoryEntryReader({ 'meta.json': '{}' })
+    const pool = new FakePool(reader)
+    const cache = new VarManifestCache({ cacheDir, pool, maxTotalBytes: 600 })
+
+    await cache.get(first)
+    // 改 mtime 触发重新解析与重写（同一 key 覆盖）
+    const next = new Date(Date.now() + 5000)
+    await utimes(first, next, next)
+    await cache.get(first)
+    await cache.get(second)
+
+    // 两条清单各约 150 B，600 B 上限下不该被淘汰
+    expect(await readdir(cacheDir)).toHaveLength(2)
+  })
 })

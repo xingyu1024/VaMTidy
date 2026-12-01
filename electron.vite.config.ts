@@ -60,7 +60,31 @@ export default defineConfig({
     build: {
       outDir: root('out/renderer'),
       emptyOutDir: true,
-      rollupOptions: { input: root('apps/desktop/renderer/index.html') }
+      rollupOptions: {
+        input: root('apps/desktop/renderer/index.html'),
+        output: {
+          /**
+           * 手动分包（性能计划 P5）。
+           *
+           * 实测入口 chunk 曾达 1,094 KB：naive-ui 运行时、Dexie、pinia、
+           * vue-router、vue-i18n 全被塞进入口，首屏必须解析完这 1 MB 才能出页面。
+           * 这里按库拆成独立的 vendor 块——它们体量大、变动少，拆开后
+           * 入口只剩路由表 + 根组件，且 vendor 块能长期命中 HTTP 缓存
+           * （Electron 下是磁盘缓存）。
+           *
+           * 注意不要把 `vue` 单拆：naive-ui 与 vue-router 都依赖它，
+           * 单独拆会造出一个几乎所有块都要引用的「枢纽块」，反而更慢。
+           */
+          manualChunks(id: string): string | undefined {
+            if (!id.includes('node_modules')) return undefined
+            if (id.includes('/dexie/') || id.includes('\\dexie\\')) return 'vendor-dexie'
+            if (id.includes('vue-i18n') || id.includes('@intlify')) return 'vendor-i18n'
+            if (id.includes('vue-router')) return 'vendor-router'
+            if (id.includes('/pinia/')) return 'vendor-pinia'
+            return undefined
+          }
+        }
+      }
     }
   }
 })

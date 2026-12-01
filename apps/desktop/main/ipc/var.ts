@@ -5,11 +5,15 @@ import { CHANNEL } from '@vamtidy/contracts'
 import { parseVarFileName } from '@vamtidy/vam-formats'
 import { handle } from './router'
 import { createLogger } from '../log'
-import { getVamManifestCache, readZipEntries, zipPool } from '../services/vam-index'
+import { getVamManifestCache, readZipEntriesCached, zipPool } from '../services/vam-index'
+import { listMorphPackages } from '../services/morph/scan'
 
 export { readZipEntries } from '../services/vam-index'
 
 const log = createLogger('PresetHandler')
+
+/** 单条目文本返回上限：`.vam` 实测 150–200 字节，1 MB 已覆盖所有正常元数据。 */
+const MAX_TEXT_BYTES = 1024 * 1024
 
 /**
  * VAR 包读取。
@@ -72,7 +76,7 @@ export async function describeVar(filePath: string): Promise<VarPackageInfo | nu
 
 /** 读取包内第一张缩略图，返回 base64。 */
 export async function readVarThumbnail(filePath: string): Promise<ThumbnailResult | null> {
-  const entries = await readZipEntries(filePath)
+  const entries = await readZipEntriesCached(filePath)
   const candidate = entries.find(
     (e) => /(^|\/)(screenshot|thumbnail)\.(png|jpe?g)$/i.test(e.name) || /\.(png|jpe?g)$/i.test(e.name)
   )
@@ -87,9 +91,30 @@ export function registerVarHandlers(): void {
   handle(CHANNEL.varParse, async (_e, filePath: string) => describeVar(filePath))
 
   handle(CHANNEL.varGetContent, async (_e, filePath: string) => {
-    const entries = await readZipEntries(filePath)
+    const entries = await readZipEntriesCached(filePath)
     return entries.map((e) => ({ path: e.name, size: e.size }))
   })
+
+  /**
+   * 读包内单个文本条目。
+   *
+   * 用途：服饰页「原文」抽屉展示 `.vam` 原始 JSON。**限制返回体积**
+   * ——包内可能有几十 MB 的 JSON（场景包），全塞给渲染层会卡死页面。
+   * 超限返回 `{ truncated: true, text }`，由 UI 提示只显示前 N 字节。
+   */
+  handle(
+    CHANNEL.varReadText,
+    async (_e, filePath: string, entryName: string, maxBytes?: number) => {
+      const limit = Math.min(Math.max(maxBytes ?? MAX_TEXT_BYTES, 1), MAX_TEXT_BYTES)
+      const buffer = await readZipEntry(filePath, entryName)
+      const slice = buffer.subarray(0, limit)
+      return {
+        text: slice.toString('utf8'),
+        truncated: buffer.length > limit,
+        byteLength: buffer.length
+      }
+    }
+  )
 
   handle(CHANNEL.varGetThumbnail, async (_e, filePath: string) => readVarThumbnail(filePath))
 
@@ -99,7 +124,7 @@ export function registerVarHandlers(): void {
   })
 
   handle(CHANNEL.varGetThumbnailPathOnly, async (_e, filePath: string) => {
-    const entries = await readZipEntries(filePath)
+    const entries = await readZipEntriesCached(filePath)
     const candidate = entries.find((e) => /\.(png|jpe?g)$/i.test(e.name))
     return candidate ? join(filePath, candidate.name) : null
   })
@@ -110,11 +135,17 @@ export function registerVarHandlers(): void {
   })
 
   handle(CHANNEL.varGetAllImages, async (_e, filePath: string) => {
-    const entries = await readZipEntries(filePath)
+    const entries = await readZipEntriesCached(filePath)
     return entries.filter((e) => /\.(png|jpe?g)$/i.test(e.name)).map((e) => e.name)
   })
 
-  handle(CHANNEL.varScanMorphFingerprints, () => [])
+  /**
+   * 列出库根下含人物变形的 VAR（A6）。
+   *
+   * 只读中央目录条目名判断前缀，不解包、不读 `.vmi`/`.vmb` 内容。
+   * 全库实测 1,204/4,137 个包含变形。
+   */
+  handle(CHANNEL.varScanMorphFingerprints, (_e, root: string) => listMorphPackages(root))
   handle(CHANNEL.varHashMorphVmb, () => null)
 
   log.info('var 通道已注册')

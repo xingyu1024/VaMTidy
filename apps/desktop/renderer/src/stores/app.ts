@@ -9,6 +9,12 @@ import {
   type ThemeMode
 } from '@vamtidy/contracts'
 import { api } from '../api'
+import { countPackages } from '../db/repositories'
+import {
+  cancelLibrarySync,
+  syncDependenciesInBackground,
+  syncLibraryOnce
+} from '../db/library-sync'
 import { setLocale } from '../i18n'
 import { DEFAULT_PRIMARY } from '../theme/color'
 
@@ -35,6 +41,40 @@ export const useAppStore = defineStore('app', () => {
   const statusBarGray = ref(false)
   const gameRoots = ref<string[]>([])
   const activeGameRoot = ref('')
+  /**
+   * 底部状态条 `Database: N` 的数字（1.2.2 的 `databasePackageCount`）。
+   * 取值来自 `PackageDatabase.packagePathTable` 的行数，不是磁盘文件数：
+   * 首次同步完成前保持 0，与原版一致。
+   */
+  const databasePackageCount = ref(0)
+  /**
+   * 索引同步的**唯一状态源**（性能计划 P10）。
+   *
+   * 早期状态条读 `librarySync`、VAR 页自己维护 `syncing: boolean`，两边互不感知：
+   * 页面转圈时状态条可能已经停了。现在两处都读这里。
+   *
+   * - `phase: 'idle'` 空闲
+   * - `phase: 'scanning'` 第一阶段（写包行）
+   * - `phase: 'dependencies'` 第二阶段（补依赖计数）
+   */
+  const syncState = ref<{
+    phase: 'idle' | 'scanning' | 'dependencies'
+    done: number
+    total: number
+  }>({ phase: 'idle', done: 0, total: 0 })
+
+  /** 兼容旧字段：状态条模板读 `librarySync` 判断是否显示「正在扫描 x/y」。 */
+  const librarySync = computed<{ done: number; total: number } | null>(() =>
+    syncState.value.phase === 'idle'
+      ? null
+      : { done: syncState.value.done, total: syncState.value.total }
+  )
+
+  /** 是否有同步在跑（页面按钮的 loading 与状态条共用）。 */
+  const isSyncing = computed(() => syncState.value.phase !== 'idle')
+
+  /** 用户已点过取消：用于让状态条立刻反馈，并避免把取消误报成失败。 */
+  const syncCanceled = ref(false)
   const ready = ref(false)
 
   /** 实际生效的深浅色：`auto` 跟随系统，其余取自身。 */
@@ -91,6 +131,75 @@ export const useAppStore = defineStore('app', () => {
       })
     }
     ready.value = true
+    // 与 1.2.2 的 startInitialPackageSync 一致：启动即同步库索引，
+    // 完成前后状态条的 Database: N 分别为旧值/新值，不阻塞首屏。
+    void refreshDatabaseCount()
+    void startLibrarySync()
+  }
+
+  /**
+   * 启动期库索引同步（1.2.2 的 `startInitialPackageSync`）。
+   *
+   * 只同步当前库根：多库根下逐个同步会让启动变慢，而用户看到的列表本来
+   * 也只针对活动库根。切库时由库根 watcher 再触发一次。
+   */
+  async function startLibrarySync(force = false): Promise<void> {
+    const root = activeGameRoot.value
+    if (!root) return
+    syncCanceled.value = false
+    try {
+      syncState.value = { phase: 'scanning', done: 0, total: 0 }
+      // 分片同步：每批提交后刷新计数，状态条的 Database: N 边扫边涨（与 1.2.2 一致）
+      await syncLibraryOnce(
+        root,
+        { force },
+        (progress) => {
+          syncState.value = { phase: 'scanning', done: progress.done, total: progress.total }
+          void refreshDatabaseCount()
+        }
+      )
+      await refreshDatabaseCount()
+    } catch (error) {
+      // 同步失败不阻断界面，但必须留痕：静默吞掉会让状态条永远停在 0
+      console.error('[library-sync] 索引同步失败', error)
+      syncState.value = { phase: 'idle', done: 0, total: 0 }
+      return
+    }
+
+    // 用户取消：已完成的部分保留在库里，不继续跑依赖阶段
+    if (syncCanceled.value) {
+      syncState.value = { phase: 'idle', done: 0, total: 0 }
+      await refreshDatabaseCount()
+      return
+    }
+
+    // 第二阶段：依赖后台补齐，不阻塞首屏可用（性能计划 P2）。
+    // 失败只影响 dependenciesCount，已由 syncDependenciesInBackground 吞掉。
+    syncState.value = { phase: 'dependencies', done: 0, total: 0 }
+    try {
+      await syncDependenciesInBackground(root, (progress) => {
+        syncState.value = {
+          phase: 'dependencies',
+          done: progress.done,
+          total: progress.total
+        }
+      })
+    } finally {
+      syncState.value = { phase: 'idle', done: 0, total: 0 }
+    }
+  }
+
+  /**
+   * 取消正在跑的同步（状态条「取消」按钮，alignment-plan B1）。
+   *
+   * 只中断扫描；已写入库的包保留 —— 这与 1.2.2 的行为一致，
+   * 也避免用户误以为「取消 = 白扫」。
+   */
+  function cancelSync(): void {
+    const root = activeGameRoot.value
+    if (!root) return
+    syncCanceled.value = true
+    cancelLibrarySync(root)
   }
 
   async function setTheme(next: ThemeMode): Promise<void> {
@@ -154,8 +263,23 @@ export const useAppStore = defineStore('app', () => {
   }
 
   async function setActiveRoot(path: string): Promise<void> {
+    const previous = activeGameRoot.value
     activeGameRoot.value = path
     await api.store.set(STORE_KEY.activeGameRoot, path)
+    if (previous === path) return
+    // 切库后状态条的 Database: N 必须跟着换库重算，不能沿用上一个库的数量
+    databasePackageCount.value = 0
+    await refreshDatabaseCount()
+    void startLibrarySync()
+  }
+
+  /** 重新统计已入库的 VAR 路径数（同步/清理之后调用）。 */
+  async function refreshDatabaseCount(): Promise<void> {
+    try {
+      databasePackageCount.value = await countPackages()
+    } catch {
+      // 索引不可用（例如首次启动库还没打开）时保持旧值，不打断界面
+    }
   }
 
   /** 侧栏分区默认跳转目标。 */
@@ -171,6 +295,12 @@ export const useAppStore = defineStore('app', () => {
     statusBarGray,
     gameRoots,
     activeGameRoot,
+    databasePackageCount,
+    librarySync,
+    syncState,
+    isSyncing,
+    syncCanceled,
+    cancelSync,
     ready,
     effectiveTheme,
     isDark,
@@ -183,6 +313,8 @@ export const useAppStore = defineStore('app', () => {
     addGameRoot,
     removeGameRoot,
     setActiveRoot,
+    startLibrarySync,
+    refreshDatabaseCount,
     defaultPathFor,
     applyThemeAttr
   }

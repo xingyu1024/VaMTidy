@@ -129,3 +129,85 @@ test('服饰索引：跳过不写索引，下次进入仍提示', async () => {
     await cleanup()
   }
 })
+test('服饰索引：一份 .vam 一条 + 原文抽屉 + 显示名回退（A7）', async () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'vamtidy-cloth-vam-'))
+  const root = mkdtempSync(join(tmpdir(), 'vamtidy-cloth-vam-root-'))
+  mkdirSync(join(root, 'AddonPackages'), { recursive: true })
+  writeFileSync(
+    join(userDataDir, 'config.json'),
+    JSON.stringify({
+      'app.gameRoots': [root],
+      'app.activeGameRoot': root,
+      'ui.theme': 'dark',
+      'ui.locale': 'zh-CN'
+    })
+  )
+  // 同一个物品目录里两份 .vam（实测 Shoe_KIT 有 69 份）+ 一个 displayName 为空的
+  writeFileSync(
+    join(root, 'AddonPackages', 'Acme.Kit.1.var'),
+    makeZip([
+      { name: 'meta.json', content: '{}' },
+      {
+        name: 'Custom/Clothing/Female/Acme/Sh_KIT/Shoe_Heel.vam',
+        content: JSON.stringify({
+          itemType: 'ClothingFemale',
+          uid: 'Acme:Shoe Heel',
+          displayName: '鞋跟',
+          creatorName: 'Acme',
+          tags: 'shoes,feet'
+        })
+      },
+      { name: 'Custom/Clothing/Female/Acme/Sh_KIT/Shoe_Heel.jpg', content: 'jpg' },
+      {
+        name: 'Custom/Clothing/Female/Acme/Sh_KIT/Shoe_Sole.vam',
+        content: JSON.stringify({
+          itemType: 'ClothingFemale',
+          uid: 'Acme:Shoe Sole',
+          displayName: '',
+          creatorName: '',
+          tags: ''
+        })
+      },
+      { name: 'Custom/Clothing/Female/Acme/Sh_KIT/Shoe_Sole.jpg', content: 'jpg' },
+      { name: 'Custom/Clothing/Female/Acme/Sh_KIT/Shoe_Sole_Red.vap', content: '{}' }
+    ])
+  )
+
+  const app = await electron.launch({
+    args: ['.', `--user-data-dir=${userDataDir}`],
+    env: { ...process.env, NODE_ENV: 'test' }
+  })
+  const page = await app.firstWindow()
+  await page.waitForLoadState('domcontentloaded')
+  await page.waitForTimeout(700)
+  try {
+    await openRoute(page, 'resources/clothing')
+    const modal = page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })
+    await expect(modal).toBeVisible()
+    await modal.getByRole('button', { name: '开始索引' }).click()
+    await expect(modal).toBeHidden()
+
+    // 同一目录的两份 .vam 各自成条（按目录合并会只剩 1 条）
+    const cards = page.locator('.clothing__card')
+    await expect(cards).toHaveCount(2)
+    // displayName 有值时用它；为空时回落到 .vam 文件名（多件目录）
+    await expect(cards.filter({ hasText: '鞋跟' })).toHaveCount(1)
+    await expect(cards.filter({ hasText: 'Shoe_Sole' })).toHaveCount(1)
+
+    // 原文抽屉展示包内 .vam 文本
+    await cards.filter({ hasText: '鞋跟' }).locator('.clothing__raw').click()
+    const drawer = page.locator('.n-drawer')
+    await expect(drawer).toBeVisible()
+    await expect(drawer.locator('.clothing__raw-pre')).toContainText('Acme:Shoe Heel')
+    await expect(drawer.locator('.clothing__raw-pre')).toContainText('ClothingFemale')
+    // 变体（C-2）：Shoe_Sole 有一条 `Shoe_Sole_Red.vap`，归属到 Shoe_Sole 而不是鞋跟
+    await page.keyboard.press('Escape')
+    await expect(drawer).toBeHidden()
+    await cards.filter({ hasText: 'Shoe_Sole' }).locator('.clothing__raw').click()
+    await expect(drawer.locator('.clothing__raw-variants')).toBeVisible()
+    await expect(drawer.locator('.clothing__raw-variants')).toContainText('1 个变体')
+    await expect(drawer.locator('.clothing__raw-variants')).toContainText('Red')
+  } finally {
+    await shutdownAndCleanup(app, [userDataDir, root])
+  }
+})

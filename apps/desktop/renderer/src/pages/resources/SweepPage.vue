@@ -2,8 +2,19 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { NButton, NCheckbox, NTabPane, NTabs, NTag, useDialog, useMessage } from 'naive-ui'
-import type { DuplicateGroup, LibraryVarFile } from '@vamtidy/contracts'
+import {
+  NButton,
+  NCheckbox,
+  NInput,
+  NRadioButton,
+  NRadioGroup,
+  NTabPane,
+  NTabs,
+  NTag,
+  useDialog,
+  useMessage
+} from 'naive-ui'
+import type { DuplicateGroup, LibraryVarFile, MorphItem, MorphSummary } from '@vamtidy/contracts'
 import {
   collectDuplicateDeletionPaths,
   setDuplicateKeeper
@@ -14,9 +25,17 @@ import Panel from '../../components/common/Panel.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import TaskProgress from '../../components/common/TaskProgress.vue'
 import VarDiffModal from '../../components/sweep/VarDiffModal.vue'
+import BatchDiffPanel from '../../components/sweep/BatchDiffPanel.vue'
 import { useAppStore } from '../../stores/app'
 import { useLibraryStore } from '../../stores/library'
 import { api } from '../../api'
+import {
+  findStaleVersions,
+  findUnusedPackages,
+  type StaleVersionEntry,
+  type UnusedPackageEntry
+} from '../../db/repositories'
+import { formatBytes } from '../../utils/format'
 
 /**
  * 清理工具（原版 sweep）。
@@ -47,6 +66,118 @@ const activeTab = ref<'duplicate' | 'unused' | 'old' | 'morph'>('duplicate')
 const scanned = ref(false)
 const deleting = ref(false)
 
+/** 旧版本 / 不被需要两个标签的数据（A4）：纯查询，不触发磁盘扫描。 */
+const stale = ref<StaleVersionEntry[]>([])
+const unused = ref<UnusedPackageEntry[]>([])
+const staleLoading = ref(false)
+const unusedLoading = ref(false)
+
+const staleFileCount = computed(() => stale.value.reduce((sum, entry) => sum + entry.stale.length, 0))
+const unusedBytes = computed(() => unused.value.reduce((sum, row) => sum + row.size, 0))
+
+async function loadStale(): Promise<void> {
+  staleLoading.value = true
+  try {
+    stale.value = await findStaleVersions(appStore.activeGameRoot || undefined)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    staleLoading.value = false
+  }
+}
+
+async function loadUnused(): Promise<void> {
+  unusedLoading.value = true
+  try {
+    unused.value = await findUnusedPackages(appStore.activeGameRoot || undefined)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    unusedLoading.value = false
+  }
+}
+
+// ── 变形分析（A6） ────────────────────────────────────────────────
+//
+// 只读中央目录条目名，不解包。扫描先找出「含 Custom/Atom/Person/Morphs/」的包，
+// 再逐包建会话分析。因为主进程按会话限制路径，这里复用同一个会话做完一批。
+
+interface MorphRow {
+  varPath: string
+  fileName: string
+  summary: MorphSummary
+  items: MorphItem[]
+}
+
+const morphRows = ref<MorphRow[]>([])
+const morphRunning = ref(false)
+const expandedMorph = ref<string[]>([])
+
+const morphTotal = computed(() =>
+  morphRows.value.reduce((sum, row) => sum + row.summary.morphCount, 0)
+)
+
+function toggleMorph(varPath: string): void {
+  expandedMorph.value = expandedMorph.value.includes(varPath)
+    ? expandedMorph.value.filter((path) => path !== varPath)
+    : [...expandedMorph.value, varPath]
+}
+
+async function runMorphScan(): Promise<void> {
+  const root = appStore.activeGameRoot
+  if (!root) return
+  morphRunning.value = true
+  try {
+    // 复用清单缓存列出候选包（与服饰索引同一条 walk）
+    const candidates = (await api.var.listMorphPackages(root)) as {
+      varPath: string
+      fileName: string
+    }[]
+    if (candidates.length === 0) {
+      morphRows.value = []
+      return
+    }
+    const { sessionId } = (await api.capsule.morphBegin(
+      candidates.map((row) => row.varPath)
+    )) as { sessionId: string }
+    const rows: MorphRow[] = []
+    for (const candidate of candidates) {
+      try {
+        const summary = (await api.capsule.morphAnalyze(
+          sessionId,
+          candidate.varPath
+        )) as MorphSummary
+        if (summary.morphCount === 0) continue
+        const items = (await api.capsule.morphList(
+          sessionId,
+          candidate.varPath
+        )) as MorphItem[]
+        rows.push({
+          varPath: candidate.varPath,
+          fileName: candidate.fileName,
+          summary,
+          items
+        })
+      } catch {
+        // 单个包失败不中断整批（坏包/权限不足都可能）
+      }
+    }
+    await api.capsule.morphEnd(sessionId)
+    morphRows.value = rows.sort((a, b) => b.summary.morphCount - a.summary.morphCount)
+    expandedMorph.value = []
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    morphRunning.value = false
+  }
+}
+
+/** 切到这两个标签时自动加载一次（数据现成，无需用户再点）。 */
+watch(activeTab, (tab) => {
+  if (tab === 'old' && stale.value.length === 0 && !staleLoading.value) void loadStale()
+  if (tab === 'unused' && unused.value.length === 0 && !unusedLoading.value) void loadUnused()
+})
+
 const groups = computed<DuplicateGroup[]>(() =>
   libraryStore.result?.root === appStore.activeGameRoot ? libraryStore.result.groups : []
 )
@@ -70,6 +201,140 @@ function openDiff(group: DuplicateGroup): void {
 }
 
 const hasRoot = computed(() => Boolean(appStore.activeGameRoot))
+
+// ── 自动选择（A5 / capability-design §4.2） ──────────────────────
+//
+// 保存/删除目录由用户自己列（原版同语义：这些是他自己的目录组织习惯）。
+// 体积偏好与「是否处理冲突组」同理。全部落 localStorage，不塞 electron-store
+// ——只是清理页的临时偏好，跨设备同步没有意义。
+
+interface AutoSelectSettings {
+  saveDirs: string[]
+  deleteDirs: string[]
+  sizePreference: 'none' | 'largest' | 'smallest'
+  includeConflict: boolean
+}
+
+const AUTO_SELECT_KEY = 'vamtidy.sweep.autoSelect'
+
+function loadAutoSelectSettings(): AutoSelectSettings {
+  const fallback: AutoSelectSettings = {
+    saveDirs: [],
+    deleteDirs: [],
+    sizePreference: 'none',
+    includeConflict: false
+  }
+  try {
+    const raw = localStorage.getItem(AUTO_SELECT_KEY)
+    if (!raw) return fallback
+    const parsed = JSON.parse(raw) as Partial<AutoSelectSettings>
+    return {
+      saveDirs: Array.isArray(parsed.saveDirs)
+        ? parsed.saveDirs.filter((value): value is string => typeof value === 'string')
+        : [],
+      deleteDirs: Array.isArray(parsed.deleteDirs)
+        ? parsed.deleteDirs.filter((value): value is string => typeof value === 'string')
+        : [],
+      sizePreference:
+        parsed.sizePreference === 'largest' || parsed.sizePreference === 'smallest'
+          ? parsed.sizePreference
+          : 'none',
+      includeConflict: parsed.includeConflict === true
+    }
+  } catch {
+    return fallback
+  }
+}
+
+const autoSettings = ref<AutoSelectSettings>(loadAutoSelectSettings())
+const autoRunning = ref(false)
+const deleteDirInput = ref('')
+const saveDirInput = ref('')
+
+watch(
+  autoSettings,
+  (value) => {
+    try {
+      localStorage.setItem(AUTO_SELECT_KEY, JSON.stringify(value))
+    } catch {
+      // 配额满 / 隐私模式：偏好丢失不影响清理本身
+    }
+  },
+  { deep: true }
+)
+
+/** 路径是否落在某个目录下（大小写不敏感，容忍 `\` 与 `/`）。 */
+function underDir(filePath: string, dirs: readonly string[]): number {
+  const target = filePath.replace(/\\/g, '/').toLowerCase()
+  for (const [index, dir] of dirs.entries()) {
+    const prefix = dir.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+    if (prefix && (target === prefix || target.startsWith(`${prefix}/`))) return index
+  }
+  return -1
+}
+
+function addDir(kind: 'save' | 'delete'): void {
+  // 用当前库根作为默认起点，用户可改；不做目录选择器（无对应通道）
+  const raw = (kind === 'save' ? saveDirInput : deleteDirInput).value.trim()
+  if (!raw) return
+  const list = kind === 'save' ? autoSettings.value.saveDirs : autoSettings.value.deleteDirs
+  if (!list.includes(raw)) list.push(raw)
+  if (kind === 'save') saveDirInput.value = ''
+  else deleteDirInput.value = ''
+}
+
+function removeDir(kind: 'save' | 'delete', index: number): void {
+  const list = kind === 'save' ? autoSettings.value.saveDirs : autoSettings.value.deleteDirs
+  list.splice(index, 1)
+}
+
+/**
+ * 跑一次自动选择：把当前组与信号送给主进程，拿回「每组保留哪一个」，
+ * 然后就地改各组 keeperPath，并勾选所有组（用户再确认删除）。
+ */
+async function runAutoSelect(): Promise<void> {
+  if (groups.value.length === 0) return
+  autoRunning.value = true
+  try {
+    const payload = {
+      groups: groups.value.map((group) => ({
+        type: group.type,
+        candidates: group.files.map((file) => {
+          const saveIndex = underDir(file.filePath, autoSettings.value.saveDirs)
+          const deleteIndex = underDir(file.filePath, autoSettings.value.deleteDirs)
+          return {
+            path: file.filePath,
+            size: file.size,
+            saveMatched: saveIndex >= 0,
+            // 不在删除列表 = 65535（不删），与主进程约定一致
+            deletePriority: deleteIndex >= 0 ? deleteIndex : 65535
+          }
+        })
+      })),
+      sizePreference: autoSettings.value.sizePreference,
+      includeConflict: autoSettings.value.includeConflict
+    }
+    const kept = (await api.capsule.autoSelect(payload)) as string[]
+    const keepSet = new Set(kept)
+    let applied = 0
+    const next = groups.value.map((group) => {
+      const hit = group.files.find((file) => keepSet.has(file.filePath))
+      if (!hit) return group
+      applied += 1
+      return setDuplicateKeeper(group, hit.filePath)
+    })
+    libraryStore.setGroups(next)
+    // 勾选被自动选择覆盖的组：用户看得到「接下来要删什么」
+    selectedIds.value = next
+      .filter((group) => group.files.some((file) => keepSet.has(file.filePath)))
+      .map((group) => group.id)
+    message.success(t('pages.sweep.autoSelectDone', { n: applied }))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    autoRunning.value = false
+  }
+}
 const fileByPath = computed(() => new Map(libraryStore.result?.files.map((file) => [file.filePath, file])))
 const deletionPaths = computed(() => {
   try {
@@ -87,13 +352,6 @@ const selectedFileCount = computed(() => deletionPaths.value.length)
 const selectedBytes = computed(() =>
   deletionPaths.value.reduce((sum, path) => sum + (fileByPath.value.get(path)?.size ?? 0), 0)
 )
-
-function formatBytes(bytes: number): string {
-  if (!bytes) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB']
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
-  return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`
-}
 
 function isSelected(id: string): boolean {
   return selectedIds.value.includes(id)
@@ -265,6 +523,83 @@ watch(
 
           <div class="sweep__divider"></div>
 
+          <!-- 自动选择（A5）：保存目录 → 剔除待删目录 → 体积偏好 → 路径序 -->
+          <h3 class="sweep__panel-title">{{ t('pages.sweep.autoSelectTitle') }}</h3>
+          <p class="sweep__hint">{{ t('pages.sweep.autoSelectHint') }}</p>
+
+          <div class="sweep__option">
+            <span class="sweep__range-label">{{ t('pages.sweep.autoSize') }}</span>
+            <NRadioGroup v-model:value="autoSettings.sizePreference" size="small">
+              <NRadioButton value="none">{{ t('pages.sweep.autoSizeNone') }}</NRadioButton>
+              <NRadioButton value="largest">{{ t('pages.sweep.autoSizeLargest') }}</NRadioButton>
+              <NRadioButton value="smallest">{{ t('pages.sweep.autoSizeSmallest') }}</NRadioButton>
+            </NRadioGroup>
+          </div>
+
+          <div class="sweep__option">
+            <NCheckbox v-model:checked="autoSettings.includeConflict">
+              {{ t('pages.sweep.autoIncludeConflict') }}
+            </NCheckbox>
+          </div>
+
+          <div class="sweep__option">
+            <span class="sweep__range-label">{{ t('pages.sweep.autoSaveDirs') }}</span>
+            <div class="sweep__dir-row">
+              <NInput
+                v-model:value="saveDirInput"
+                size="small"
+                :placeholder="t('pages.sweep.autoDirPlaceholder')"
+                @keyup.enter="addDir('save')"
+              />
+              <NButton size="small" secondary @click="addDir('save')">
+                {{ t('pages.sweep.autoAddDir') }}
+              </NButton>
+            </div>
+            <div v-for="(dir, index) in autoSettings.saveDirs" :key="dir" class="sweep__dir-item">
+              <span class="sweep__dir-path" :title="dir">{{ dir }}</span>
+              <button type="button" class="sweep__dir-remove" @click="removeDir('save', index)">
+                ×
+              </button>
+            </div>
+          </div>
+
+          <div class="sweep__option">
+            <span class="sweep__range-label">{{ t('pages.sweep.autoDeleteDirs') }}</span>
+            <div class="sweep__dir-row">
+              <NInput
+                v-model:value="deleteDirInput"
+                size="small"
+                :placeholder="t('pages.sweep.autoDirPlaceholder')"
+                @keyup.enter="addDir('delete')"
+              />
+              <NButton size="small" secondary @click="addDir('delete')">
+                {{ t('pages.sweep.autoAddDir') }}
+              </NButton>
+            </div>
+            <div
+              v-for="(dir, index) in autoSettings.deleteDirs"
+              :key="dir"
+              class="sweep__dir-item"
+            >
+              <span class="sweep__dir-path" :title="dir">{{ dir }}</span>
+              <button type="button" class="sweep__dir-remove" @click="removeDir('delete', index)">
+                ×
+              </button>
+            </div>
+          </div>
+
+          <NButton
+            size="small"
+            block
+            :loading="autoRunning"
+            :disabled="groups.length === 0"
+            @click="runAutoSelect"
+          >
+            {{ t('pages.sweep.autoSelectRun') }}
+          </NButton>
+
+          <div class="sweep__divider"></div>
+
           <div class="sweep__range">
             <span class="sweep__range-label">{{ t('pages.sweep.rangeLabel') }}</span>
             <span class="sweep__range-value">{{ appStore.activeGameRoot || '—' }}</span>
@@ -413,7 +748,162 @@ watch(
       </template>
     </SplitPageLayout>
 
+    <!-- 旧版本包（A4）：纯查询，不需要扫描 —— basePackageTable 已有版本号 -->
+    <SplitPageLayout v-else-if="activeTab === 'old'" :aside-width="320" class="sweep__layout">
+      <template #toolbar>
+        <NButton type="primary" :loading="staleLoading" @click="loadStale">
+          {{ t('pages.sweep.oldRefresh') }}
+        </NButton>
+        <span v-if="stale.length" class="sweep__count vt-num">
+          {{ t('pages.sweep.oldCount', { groups: stale.length, files: staleFileCount }) }}
+        </span>
+      </template>
+
+      <div v-if="stale.length > 0" class="sweep__list">
+        <div v-for="entry in stale" :key="entry.stale[0].fileName" class="sweep__morph">
+          <div class="sweep__morph-row">
+            <span class="sweep__morph-main">
+              <span class="sweep__morph-title">
+                <NTag size="small" :bordered="false" type="warning">
+                  {{ t('pages.sweep.oldTag') }}
+                </NTag>
+                <span class="sweep__morph-filename">
+                  {{ entry.stale[0].creator }}.{{ entry.stale[0].packageName }}
+                </span>
+              </span>
+              <span class="sweep__morph-path">
+                {{ t('pages.sweep.oldVersions', { list: entry.versions.join(' / ') }) }}
+              </span>
+            </span>
+            <div class="sweep__morph-size vt-num">
+              {{ formatBytes(entry.stale.reduce((sum, row) => sum + row.size, 0)) }}
+            </div>
+          </div>
+          <div class="sweep__occurrences">
+            <div v-for="row in entry.stale" :key="row.filePath" class="sweep__occ">
+              <span class="sweep__occ-main">
+                <span class="sweep__occ-name">{{ row.fileName }}</span>
+                <span class="sweep__occ-path">{{ row.filePath }}</span>
+              </span>
+              <span class="sweep__occ-meta">
+                <span class="sweep__occ-size vt-num">{{ formatBytes(row.size) }}</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <EmptyState
+        v-else-if="!hasRoot"
+        :description="t('pages.sweep.needRoot')"
+        :hint="t('pages.sweep.needRootHint')"
+      />
+      <EmptyState
+        v-else
+        :description="t('pages.sweep.oldEmpty')"
+        :hint="t('pages.sweep.oldEmptyHint')"
+      />
+    </SplitPageLayout>
+
+    <!-- 不被需要的包（A4）：预设依赖表里从未出现的包 -->
+    <SplitPageLayout v-else-if="activeTab === 'unused'" :aside-width="320" class="sweep__layout">
+      <template #toolbar>
+        <NButton type="primary" :loading="unusedLoading" @click="loadUnused">
+          {{ t('pages.sweep.unusedRefresh') }}
+        </NButton>
+        <span v-if="unused.length" class="sweep__count vt-num">
+          {{ t('pages.sweep.unusedCount', { n: unused.length, size: formatBytes(unusedBytes) }) }}
+        </span>
+      </template>
+
+      <div v-if="unused.length > 0" class="sweep__list">
+        <div v-for="row in unused" :key="row.filePath" class="sweep__occ">
+          <span class="sweep__occ-main">
+            <span class="sweep__occ-name">{{ row.fileName }}</span>
+            <span class="sweep__occ-path">{{ row.filePath }}</span>
+          </span>
+          <span class="sweep__occ-meta">
+            <span class="sweep__occ-size vt-num">{{ formatBytes(row.size) }}</span>
+          </span>
+        </div>
+      </div>
+
+      <EmptyState
+        v-else-if="!hasRoot"
+        :description="t('pages.sweep.needRoot')"
+        :hint="t('pages.sweep.needRootHint')"
+      />
+      <EmptyState
+        v-else
+        :description="t('pages.sweep.unusedEmpty')"
+        :hint="t('pages.sweep.unusedEmptyHint')"
+      />
+    </SplitPageLayout>
+
+    <!-- 变形分析（A6）：列出含变形的包，按包汇总条数与性别构成 -->
+    <SplitPageLayout v-else-if="activeTab === 'morph'" :aside-width="320" class="sweep__layout">
+      <template #toolbar>
+        <NButton type="primary" :loading="morphRunning" :disabled="!hasRoot" @click="runMorphScan">
+          {{ t('pages.sweep.morphScan') }}
+        </NButton>
+        <span v-if="morphRows.length" class="sweep__count vt-num">
+          {{ t('pages.sweep.morphCount', { pkgs: morphRows.length, items: morphTotal }) }}
+        </span>
+      </template>
+
+      <div v-if="morphRows.length > 0" class="sweep__list">
+        <div v-for="row in morphRows" :key="row.varPath" class="sweep__morph">
+          <div class="sweep__morph-row">
+            <button type="button" class="sweep__morph-main" @click="toggleMorph(row.varPath)">
+              <span class="sweep__morph-title">
+                <NTag v-if="row.summary.isMorphOnly" size="small" :bordered="false" type="success">
+                  {{ t('pages.sweep.morphOnly') }}
+                </NTag>
+                <span class="sweep__morph-filename">{{ row.fileName }}</span>
+              </span>
+              <span class="sweep__morph-path">
+                {{ t('pages.sweep.morphBreakdown', {
+                  female: row.summary.byGender.female,
+                  male: row.summary.byGender.male,
+                  other: row.summary.byGender.other
+                }) }}
+              </span>
+            </button>
+            <div class="sweep__morph-count vt-num">{{ row.summary.morphCount }}</div>
+          </div>
+          <div v-if="expandedMorph.includes(row.varPath)" class="sweep__occurrences">
+            <div v-for="item in row.items" :key="item.relPath" class="sweep__occ">
+              <span class="sweep__occ-main">
+                <span class="sweep__occ-name">{{ item.name }}</span>
+                <span class="sweep__occ-path">{{ item.relPath }}</span>
+              </span>
+              <span class="sweep__occ-meta">
+                <NTag size="small" :bordered="false">{{ item.gender }}</NTag>
+                <span class="sweep__occ-size vt-num">{{ formatBytes(item.size) }}</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <EmptyState
+        v-else-if="!hasRoot"
+        :description="t('pages.sweep.needRoot')"
+        :hint="t('pages.sweep.needRootHint')"
+      />
+      <EmptyState
+        v-else
+        :description="t('pages.sweep.morphEmpty')"
+        :hint="t('pages.sweep.morphEmptyHint')"
+      />
+    </SplitPageLayout>
+
     <EmptyState v-else :description="t('pages.sweep.tabNotReady')" />
+
+    <!-- 批量差异筛选（alignment-plan B6）：一次对比所选组并按状态筛 -->
+    <Panel v-if="groups.length > 0" class="sweep__batch">
+      <BatchDiffPanel :groups="groups" />
+    </Panel>
 
     <VarDiffModal v-model:show="showDiff" :files="diffGroup?.files ?? []" />
   </div>
@@ -434,6 +924,10 @@ watch(
 }
 
 .sweep__tabs {
+  flex: none;
+}
+
+.sweep__batch {
   flex: none;
 }
 
@@ -474,6 +968,42 @@ watch(
 .sweep__divider {
   height: 1px;
   background: var(--vt-divider);
+}
+
+.sweep__dir-row {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+}
+
+.sweep__dir-item {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+}
+
+.sweep__dir-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sweep__dir-remove {
+  flex: none;
+  padding: 0 4px;
+  border: none;
+  background: none;
+  color: var(--vt-text-tertiary);
+  font-size: var(--vt-font-size-md);
+  cursor: pointer;
+}
+
+.sweep__dir-remove:hover {
+  color: var(--vt-error, #ff4d4f);
 }
 
 .sweep__range {

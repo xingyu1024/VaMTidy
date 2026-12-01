@@ -1,11 +1,27 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NIcon, NInputNumber, NRadio, NRadioGroup, NSelect, NSwitch, useMessage } from 'naive-ui'
+import {
+  NButton,
+  NIcon,
+  NInputNumber,
+  NRadio,
+  NRadioGroup,
+  NSelect,
+  NSwitch,
+  useDialog,
+  useMessage
+} from 'naive-ui'
 import PageTitle from '../../components/common/PageTitle.vue'
 import SettingsCard from '../../components/common/SettingsCard.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import { useAppStore } from '../../stores/app'
+import {
+  clearCollections,
+  clearDemandIndex,
+  clearPackageIndex,
+  clearPresetIndex
+} from '../../db/repositories'
 import { api } from '../../api'
 import {
   STORE_KEY,
@@ -23,7 +39,11 @@ import {
 
 const { t } = useI18n()
 const message = useMessage()
+const dialog = useDialog()
 const appStore = useAppStore()
+
+/** 正在清空哪一段（按钮 loading）；同时只允许一个。 */
+const clearing = ref<'packages' | 'presets' | 'collections' | null>(null)
 
 const checkUpdateOnStart = ref(true)
 const concurrency = ref(3)
@@ -40,6 +60,83 @@ const localeOptions = computed(() => [
   { label: '简体中文', value: 'zh-CN' },
   { label: 'English', value: 'en-US' }
 ])
+
+/**
+ * 清空包索引（1.2.2 的 `clearPackageDatabase`）。
+ *
+ * 回归（alignment-plan A8）：这块原先的按钮绑 `appStore.hydrate()`——
+ * **hydrate 只读配置，什么都没清**，配文案还写着「本仓无独立解析数据库」，
+ * 而实际已有 5 个 IndexedDB 库。现在真的清、并且清完自动重扫。
+ */
+function clearPackages(): void {
+  dialog.warning({
+    title: t('pages.setting.clearPackages'),
+    content: t('pages.setting.clearConfirm'),
+    positiveText: t('common.confirm'),
+    negativeText: t('common.cancel'),
+    autoFocus: false,
+    onPositiveClick: async () => {
+      clearing.value = 'packages'
+      try {
+        await clearPackageIndex()
+        await appStore.refreshDatabaseCount()
+        // 清空后立即重扫，与 1.2.2「清空并重扫」一致
+        await appStore.startLibrarySync(true)
+        message.success(t('pages.setting.clearDone'))
+      } catch (error) {
+        message.error(error instanceof Error ? error.message : String(error))
+      } finally {
+        clearing.value = null
+      }
+      return true
+    }
+  })
+}
+
+function clearPresets(): void {
+  dialog.warning({
+    title: t('pages.setting.clearPresets'),
+    content: t('pages.setting.clearConfirm'),
+    positiveText: t('common.confirm'),
+    negativeText: t('common.cancel'),
+    autoFocus: false,
+    onPositiveClick: async () => {
+      clearing.value = 'presets'
+      try {
+        await clearPresetIndex()
+        message.success(t('pages.setting.clearDone'))
+      } catch (error) {
+        message.error(error instanceof Error ? error.message : String(error))
+      } finally {
+        clearing.value = null
+      }
+      return true
+    }
+  })
+}
+
+function clearCollectionsData(): void {
+  dialog.warning({
+    title: t('pages.setting.clearCollections'),
+    content: t('pages.setting.clearConfirm'),
+    positiveText: t('common.confirm'),
+    negativeText: t('common.cancel'),
+    autoFocus: false,
+    onPositiveClick: async () => {
+      clearing.value = 'collections'
+      try {
+        await clearCollections()
+        await clearDemandIndex()
+        message.success(t('pages.setting.clearDone'))
+      } catch (error) {
+        message.error(error instanceof Error ? error.message : String(error))
+      } finally {
+        clearing.value = null
+      }
+      return true
+    }
+  })
+}
 
 onMounted(async () => {
   try {
@@ -154,6 +251,33 @@ async function openLogs(): Promise<void> {
 
       <SettingsCard :title="t('pages.setting.dataManagement')">
         <p class="field__hint setting-desc">{{ t('pages.setting.dataManagementHint') }}</p>
+        <div class="field">
+          <div class="field__text">
+            <div class="field__label">{{ t('pages.setting.clearPackages') }}</div>
+            <div class="field__hint">{{ t('pages.setting.clearPackagesHint') }}</div>
+          </div>
+          <NButton size="small" secondary :loading="clearing === 'packages'" @click="clearPackages">
+            {{ t('pages.setting.clearPackages') }}
+          </NButton>
+        </div>
+        <div class="field">
+          <div class="field__text">
+            <div class="field__label">{{ t('pages.setting.clearPresets') }}</div>
+            <div class="field__hint">{{ t('pages.setting.clearPresetsHint') }}</div>
+          </div>
+          <NButton size="small" secondary :loading="clearing === 'presets'" @click="clearPresets">
+            {{ t('pages.setting.clearPresets') }}
+          </NButton>
+        </div>
+        <div class="field">
+          <div class="field__text">
+            <div class="field__label">{{ t('pages.setting.clearCollections') }}</div>
+            <div class="field__hint">{{ t('pages.setting.clearCollectionsHint') }}</div>
+          </div>
+          <NButton size="small" secondary :loading="clearing === 'collections'" @click="clearCollectionsData">
+            {{ t('pages.setting.clearCollections') }}
+          </NButton>
+        </div>
         <div class="field">
           <div class="field__text">
             <div class="field__label">{{ t('pages.setting.resetDefaults') }}</div>

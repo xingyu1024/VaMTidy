@@ -6,14 +6,22 @@ import PageTitle from '../../components/common/PageTitle.vue'
 import Panel from '../../components/common/Panel.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
+import { loadCollections, saveCollections } from '../../db/repositories'
+import {
+  BackupFormatError,
+  parseCollectionBackup,
+  serializeCollectionBackup
+} from '../../utils/backup'
+import { api } from '../../api'
 
 /**
  * 合集分组管理器（对齐 1.2.2 collection 页布局：左分组栏 + 右合集卡片 +
  * 新建合集 / 批量修改分组 / 批量删除）。
  *
- * 合集与分组属用户 UI 状态，按技术栈约定用 localStorage 持久化（不新增 IPC/配置键）。
- * 原版「系统内置 S/A 级精选 / 最近发布」属会员策展分组，合规不复刻；
- * 自研内置分组为「收藏夹 / 未分组」，其余为用户自定义分组（D-24）。
+ * 落盘走 `CollectionDatabase`（`collectionTable` / `collectionGroupTable` /
+ * `collectionItemTable`），与 1.2.2 同库同表；此前用 localStorage 只存两坨 JSON，
+ * 既无法按 varFilename 建索引，也无法表达「合集包含哪些包」的关系。
+ * 原版「系统内置 S/A 级精选 / 最近发布」属会员策展分组，合规不复刻（D-24）。
  */
 
 const { t } = useI18n()
@@ -29,9 +37,8 @@ interface Collection {
   name: string
   groupId: string
   items: string[]
+  updatedAt: number
 }
-
-const STORAGE_KEY = 'vamtidy.collections.v1'
 
 const groups = ref<Group[]>([])
 const collections = ref<Collection[]>([])
@@ -48,34 +55,74 @@ const keyword = ref('')
 const view = ref<'grid' | 'table'>('grid')
 const sortMode = ref<'updated' | 'name'>('updated')
 
-function load(): void {
+async function load(): Promise<void> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) {
-      const data = JSON.parse(raw) as { groups?: Group[]; collections?: Collection[] }
-      groups.value = data.groups ?? []
-      collections.value = data.collections ?? []
-    }
-  } catch {
-    /* 损坏则重置 */
+    const data = await loadCollections()
+    groups.value = data.groups
+    collections.value = data.collections
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
   }
   if (groups.value.length === 0) {
     groups.value = [
       { id: 'g-fav', name: t('pages.collection.builtinFav'), builtin: true },
       { id: 'g-ungrouped', name: t('pages.collection.builtinUngrouped'), builtin: true }
     ]
+    await persist()
   }
   activeGroup.value = groups.value[0]?.id ?? ''
 }
 
-function persist(): void {
-  localStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify({ groups: groups.value, collections: collections.value })
-  )
+async function persist(): Promise<void> {
+  try {
+    await saveCollections(groups.value, collections.value)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
 }
 
-onMounted(load)
+/**
+ * 导出合集备份（alignment-plan C2）。
+ *
+ * 数据在 IndexedDB，只有渲染层能读，所以由这里序列化后交给
+ * `path.saveTextFile` 落盘——不需要新增 IPC 通道。
+ */
+async function exportBackup(): Promise<void> {
+  try {
+    const content = serializeCollectionBackup(groups.value, collections.value)
+    const saved = await api.path.saveTextFile('VaMTidy-合集备份.json', content)
+    if (saved) message.success(t('pages.collection.backup.exported', { path: saved }))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+/** 导入合集备份：按 id 合并，成员取并集（幂等，重复导入不产生重复条目）。 */
+async function importBackup(): Promise<void> {
+  try {
+    const picked = await api.path.selectFile([{ name: 'JSON', extensions: ['json'] }])
+    if (!picked) return
+    const text = (await api.fs.readTextFile(picked)) as string
+    const merged = parseCollectionBackup(text, {
+      groups: groups.value,
+      collections: collections.value
+    })
+    groups.value = merged.groups
+    collections.value = merged.collections
+    await persist()
+    message.success(
+      t('pages.collection.backup.imported', {
+        collections: merged.collections.length,
+        groups: merged.groups.length
+      })
+    )
+  } catch (error) {
+    const reason = error instanceof BackupFormatError ? error.message : String(error)
+    message.error(t('pages.collection.backup.failed', { reason }))
+  }
+}
+
+onMounted(() => void load())
 
 const visibleCollections = computed(() => {
   const q = keyword.value.trim().toLowerCase()
@@ -101,20 +148,21 @@ function groupCount(id: string): number {
   return collections.value.filter((c) => c.groupId === id).length
 }
 
-function createCollection(): void {
+async function createCollection(): Promise<void> {
   const name = newName.value.trim()
   if (!name) return
   collections.value.push({
     id: `c-${Date.now()}`,
     name,
     groupId: activeGroup.value || groups.value[0]?.id || 'g-ungrouped',
-    items: []
+    items: [],
+    updatedAt: Date.now()
   })
   newName.value = ''
-  persist()
+  await persist()
 }
 
-function createGroup(): void {
+async function createGroup(): Promise<void> {
   const name = newGroupName.value.trim()
   if (!name) return
   const g = { id: `g-${Date.now()}`, name, builtin: false }
@@ -122,10 +170,10 @@ function createGroup(): void {
   newGroupName.value = ''
   showNewGroup.value = false
   activeGroup.value = g.id
-  persist()
+  await persist()
 }
 
-function removeGroup(id: string): void {
+async function removeGroup(id: string): Promise<void> {
   const g = groups.value.find((x) => x.id === id)
   if (!g || g.builtin) return
   // 该组下的合集移入未分组
@@ -133,7 +181,7 @@ function removeGroup(id: string): void {
   for (const c of collections.value) if (c.groupId === id) c.groupId = fallback
   groups.value = groups.value.filter((x) => x.id !== id)
   if (activeGroup.value === id) activeGroup.value = groups.value[0]?.id ?? ''
-  persist()
+  await persist()
 }
 
 function toggleSelect(id: string): void {
@@ -154,11 +202,11 @@ function toggleAll(): void {
   else selected.value = new Set(visibleCollections.value.map((c) => c.id))
 }
 
-function batchDelete(): void {
+async function batchDelete(): Promise<void> {
   if (selected.value.size === 0) return
   collections.value = collections.value.filter((c) => !selected.value.has(c.id))
   selected.value = new Set()
-  persist()
+  await persist()
   message.success(t('pages.collection.deleted'))
 }
 
@@ -171,11 +219,11 @@ function openMove(): void {
   showMove.value = true
 }
 
-function applyMove(): void {
+async function applyMove(): Promise<void> {
   for (const c of collections.value) if (selected.value.has(c.id)) c.groupId = moveTarget.value
   selected.value = new Set()
   showMove.value = false
-  persist()
+  await persist()
   message.success(t('pages.collection.moved'))
 }
 
@@ -236,6 +284,14 @@ const moveOptions = computed(() => groups.value.map((g) => ({ label: g.name, val
             {{ t('pages.collection.create') }}
           </NButton>
           <div class="collection-page__spacer" />
+          <!-- 备份（alignment-plan C2）：数据在 IndexedDB，由渲染层序列化后
+               交给主进程落盘/读回，不需要新增专用 IPC 通道 -->
+          <NButton size="small" secondary @click="exportBackup">
+            {{ t('pages.collection.backup.export') }}
+          </NButton>
+          <NButton size="small" secondary @click="importBackup">
+            {{ t('pages.collection.backup.import') }}
+          </NButton>
           <NCheckbox :checked="allSelected" @update:checked="toggleAll">
             {{ t('common.selectAll') }}
           </NCheckbox>

@@ -11,6 +11,7 @@ import {
   NPagination,
   NSelect,
   NTag,
+  useDialog,
   useMessage,
   type DataTableColumns
 } from 'naive-ui'
@@ -21,15 +22,20 @@ import Skeleton from '../../components/common/Skeleton.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
+import { mapConcurrent } from '../../utils/concurrency'
+import { queryPresets, replacePresets } from '../../db/repositories'
 import {
   EXTRA_PRESET_DIRS,
   PRESET_CATEGORIES,
   PRESET_SCAN_DIRS,
   findMissingDependencies,
+  minimalScanRoots,
   presetCategoryFromPath,
   type PresetCategory
 } from '../../utils/preset-dependencies'
 import type { DepParseResult, DependencyScanMode, DependencySession } from '@vamtidy/contracts'
+import { formatBytes, formatDate } from '../../utils/format'
+import { joinRoot } from '../../utils/path'
 
 /**
  * 我的游戏预设（原版 preset）。
@@ -49,6 +55,7 @@ import type { DepParseResult, DependencyScanMode, DependencySession } from '@vam
 const { t } = useI18n()
 const router = useRouter()
 const message = useMessage()
+const dialog = useDialog()
 const appStore = useAppStore()
 
 interface PresetRow {
@@ -68,6 +75,8 @@ const keyword = ref('')
 const dirFilter = ref<'all' | PresetCategory>('all')
 const onlyMissing = ref(false)
 const scanning = ref(false)
+/** 导出/删除进行中（按钮 loading）；同时只允许一个。 */
+const busy = ref<'export' | 'delete' | null>(null)
 const scanned = ref(false)
 const view = ref<'card' | 'table'>('card')
 const sortDesc = ref(true)
@@ -122,23 +131,6 @@ watch([keyword, dirFilter, onlyMissing, rows, sortDesc], () => {
   page.value = 1
 })
 
-function formatBytes(bytes: number): string {
-  if (!bytes) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB']
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
-  return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`
-}
-
-/** 原版信息卡片里的日期：同年只写月日，跨年写全年月日。 */
-function formatDate(ms: number): string {
-  const date = new Date(ms)
-  const now = new Date()
-  const month = date.getMonth() + 1
-  const day = date.getDate()
-  if (date.getFullYear() === now.getFullYear()) return `${month}月${day}日`
-  return `${date.getFullYear()}年${month}月${day}日`
-}
-
 const columns = computed<DataTableColumns<PresetRow>>(() => [
   { type: 'selection' },
   { title: t('pages.preset.colName'), key: 'name', ellipsis: { tooltip: true } },
@@ -191,24 +183,6 @@ const columns = computed<DataTableColumns<PresetRow>>(() => [
   }
 ])
 
-async function mapConcurrent<T, R>(
-  items: readonly T[],
-  limit: number,
-  mapper: (item: T) => Promise<R>
-): Promise<R[]> {
-  const results = new Array<R>(items.length)
-  let cursor = 0
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (cursor < items.length) {
-        const index = cursor++
-        results[index] = await mapper(items[index])
-      }
-    })
-  )
-  return results
-}
-
 async function filesUnder(dir: string, extensions: string[]): Promise<string[]> {
   const exists = (await api.fs.exists(dir)) as boolean
   if (!exists) return []
@@ -221,10 +195,12 @@ async function collectPresetFiles(root: string): Promise<string[]> {
     ...PRESET_CATEGORIES.flatMap((category) => PRESET_SCAN_DIRS[category]),
     ...EXTRA_PRESET_DIRS
   ]
+  // 性能计划 S6：13 个扫描目录里有 8 个同在 Custom/Atom/Person 下，
+  // 逐个 getAllFiles 会把同一棵大树走 8 遍。收敛到共同祖先只走 1 遍，
+  // 分类仍由 presetCategoryFromPath 按完整路径判定，语义不变。
+  const roots = minimalScanRoots(dirs)
   const groups = await Promise.all(
-    dirs.map((relative) =>
-      filesUnder(`${root}/${relative.replace(/\//g, '\\')}`, ['.vap', '.json'])
-    )
+    roots.map((relative) => filesUnder(joinRoot(root, relative), ['.vap', '.json']))
   )
   return [...new Set(groups.flat())]
 }
@@ -242,7 +218,7 @@ async function rescan(): Promise<void> {
   try {
     const [presetFiles, installedVarFiles] = await Promise.all([
       collectPresetFiles(root),
-      filesUnder(`${root}\\AddonPackages`, ['.var'])
+      filesUnder(joinRoot(root, 'AddonPackages'), ['.var'])
     ])
     const details = await mapConcurrent(presetFiles, 3, async (file) => ({
       file,
@@ -283,6 +259,23 @@ async function rescan(): Promise<void> {
       }
     })
     scanned.value = true
+    // 落 PresetDatabase（与 1.2.2 同库同表）：下次进页面先读索引，
+    // 依赖清单已存则离线可算缺口，不必重新解析每个 .vap / .json。
+    await replacePresets(
+      root,
+      rows.value.map((row) => ({
+        filepath: row.id,
+        filename: row.name,
+        gameId: root,
+        type: row.category,
+        ext: row.id.toLowerCase().endsWith('.vap') ? 'vap' : 'json',
+        packages_count: 0,
+        created_at: row.mtime,
+        modified_at: row.mtime,
+        dependencies_loaded: !row.depError,
+        dependencies: parsed.get(row.id)?.dependencies ?? []
+      }))
+    ).catch(() => undefined)
     if (errors.size > 0) {
       message.warning(t('pages.preset.scanPartial', { n: errors.size }))
     }
@@ -294,8 +287,34 @@ async function rescan(): Promise<void> {
   }
 }
 
+/**
+ * 先用索引里已有的行渲染首屏（`PresetDatabase.basePresetTable`），再后台重扫。
+ * 大库有上千个预设时，避免每次进页面都是长时间空白。
+ */
+async function hydrateFromIndex(): Promise<void> {
+  const root = appStore.activeGameRoot
+  if (!root || rows.value.length > 0) return
+  try {
+    const indexed = await queryPresets(root)
+    if (indexed.length === 0 || rows.value.length > 0) return
+    rows.value = indexed.map((row) => ({
+      id: row.filepath,
+      name: row.filename,
+      category: row.type as PresetCategory,
+      mtime: row.modified_at,
+      size: 0,
+      missingDeps: 0,
+      depMode: undefined,
+      depError: row.dependencies_loaded ? undefined : t('pages.preset.depsError')
+    }))
+  } catch {
+    // 索引不可用就等重扫结果
+  }
+}
+
 onMounted(() => {
-  if (appStore.activeGameRoot) void rescan()
+  if (!appStore.activeGameRoot) return
+  void hydrateFromIndex().then(() => rescan())
 })
 
 watch(
@@ -304,7 +323,7 @@ watch(
     rows.value = []
     selectedIds.value = []
     scanned.value = false
-    if (next && next !== previous) void rescan()
+    if (next && next !== previous) void hydrateFromIndex().then(() => rescan())
   }
 )
 
@@ -315,6 +334,77 @@ function onSelectionChange(keys: (string | number)[]): void {
 function toggleAll(): void {
   selectedIds.value =
     selectedIds.value.length === paged.value.length ? [] : paged.value.map((row) => row.id)
+}
+
+/** 选中行的文件路径（`PresetRow.id` 就是 filepath）。 */
+function selectedPaths(): string[] {
+  const selected = new Set(selectedIds.value)
+  return rows.value.filter((row) => selected.has(row.id)).map((row) => row.id)
+}
+
+/**
+ * 导出所选预设（alignment-plan A2）。
+ *
+ * 回归：这两个按钮此前**连 `@click` 都没有**，是纯装饰。
+ * 现在：选目录 → `preset.copy`（保留同名缩略图）→ 结果提示。
+ */
+async function exportSelected(): Promise<void> {
+  const paths = selectedPaths()
+  if (paths.length === 0) return
+  busy.value = 'export'
+  try {
+    const targetDir = await api.preset.copyWithDialog()
+    if (!targetDir) return
+    const result = await api.preset.copy(paths, targetDir)
+    if (result.failed > 0) {
+      message.warning(t('pages.preset.exportPartial', { copied: result.copied, failed: result.failed }))
+    } else {
+      message.success(t('pages.preset.exportDone', { n: result.copied }))
+    }
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    busy.value = null
+  }
+}
+
+/** 删除所选预设：二次确认后调主进程（过库根守卫），成功则从列表移除。 */
+function deleteSelected(): void {
+  const paths = selectedPaths()
+  if (paths.length === 0) return
+  dialog.warning({
+    title: t('pages.preset.deletePreset'),
+    content: t('pages.preset.deleteConfirm', { n: paths.length }),
+    positiveText: t('common.delete'),
+    negativeText: t('common.cancel'),
+    autoFocus: false,
+    onPositiveClick: async () => {
+      busy.value = 'delete'
+      try {
+        const result = await api.preset.delete(paths)
+        if (!result) {
+          message.error(t('pages.preset.deleteFailed'))
+          return false
+        }
+        const removed = new Set(paths)
+        rows.value = rows.value.filter((row) => !removed.has(row.id))
+        selectedIds.value = []
+        if (result.deleted < result.total) {
+          message.warning(
+            t('pages.preset.deletePartial', { deleted: result.deleted, total: result.total })
+          )
+        } else {
+          message.success(t('pages.preset.deleteDone', { n: result.deleted }))
+        }
+        return true
+      } catch (error) {
+        message.error(error instanceof Error ? error.message : String(error))
+        return false
+      } finally {
+        busy.value = null
+      }
+    }
+  })
 }
 
 function invertSelection(): void {
@@ -403,10 +493,22 @@ async function openRoot(): Promise<void> {
           <NButton size="small" :disabled="paged.length === 0" @click="invertSelection">
             {{ t('pages.preset.invertSelection') }}
           </NButton>
-          <NButton size="small" :disabled="selectedIds.length === 0">
+          <NButton
+            size="small"
+            :loading="busy === 'export'"
+            :disabled="selectedIds.length === 0"
+            @click="exportSelected"
+          >
             {{ t('pages.preset.export') }}
           </NButton>
-          <NButton size="small" type="error" secondary :disabled="selectedIds.length === 0">
+          <NButton
+            size="small"
+            type="error"
+            secondary
+            :loading="busy === 'delete'"
+            :disabled="selectedIds.length === 0"
+            @click="deleteSelected"
+          >
             {{ t('pages.preset.deletePreset') }}
           </NButton>
           <div class="preset__spacer" />

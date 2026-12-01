@@ -4,6 +4,13 @@ import { handle } from './router'
 import { createLogger } from '../log'
 import { getDependencySessions } from '../services/deps'
 import { createVarDiffBatchService, getVarDiffService } from '../services/diff'
+import { getMorphSessionService } from '../services/morph/session'
+import {
+  assignPathSortRanks,
+  rankAutoSelect,
+  type AutoSelectGroup,
+  type SizePreference
+} from '@vamtidy/vam-formats'
 import {
   authorizedRouteIds,
   bootstrapPolicy,
@@ -54,7 +61,52 @@ export function registerAccessHandlers(): void {
   handle(CHANNEL.gateClothingClear, () => true)
 
   // ── 胶囊能力（原版按会员拆分，本仓直接可用） ──────────────────
-  handle(CHANNEL.capsuleAutoSelect, () => [])
+  /**
+   * 自动选择：每组重复文件里挑一个保留（A5）。
+   *
+   * 返回**只含「要保留的路径」**；删除由渲染层既有清理流程执行，
+   * 本通道不碰文件系统（capability-design §4.3）。
+   * `pathSortRank` 若调用方没给就现算一遍，保证同一批量两次结果一致。
+   */
+  handle(
+    CHANNEL.capsuleAutoSelect,
+    (
+      _e,
+      input: {
+        groups: AutoSelectGroup[]
+        sizePreference?: SizePreference
+        includeConflict?: boolean
+      }
+    ) => {
+      const groups = Array.isArray(input?.groups) ? input.groups : []
+      const known = new Set<string>()
+      for (const group of groups) {
+        for (const candidate of group?.candidates ?? []) {
+          if (typeof candidate?.path === 'string') known.add(candidate.path)
+        }
+      }
+      // 统一重算名次：调用方给的 rank 可能来自不同批次，跨批不可比
+      const ranks = assignPathSortRanks([...known])
+      const normalized: AutoSelectGroup[] = groups.map((group) => ({
+        type: typeof group?.type === 'string' ? group.type : 'duplicate',
+        candidates: (group?.candidates ?? [])
+          .filter((candidate) => typeof candidate?.path === 'string')
+          .map((candidate) => ({
+            path: candidate.path,
+            size: Number.isFinite(candidate.size) ? candidate.size : 0,
+            saveMatched: Boolean(candidate.saveMatched),
+            deletePriority: Number.isFinite(candidate.deletePriority)
+              ? candidate.deletePriority
+              : 65535,
+            pathSortRank: ranks.get(candidate.path) ?? 0
+          }))
+      }))
+      return rankAutoSelect(normalized, {
+        sizePreference: input?.sizePreference ?? 'none',
+        includeConflict: Boolean(input?.includeConflict)
+      })
+    }
+  )
   // VAR 差异：本地纯集合 diff（D-03）；批量进度复用 download.message（D-21）。
   handle(CHANNEL.capsuleVarDiffEntries, (_e, pathA: string, pathB: string) =>
     getVarDiffService().diff(pathA, pathB)
@@ -66,10 +118,25 @@ export function registerAccessHandlers(): void {
       }
     }).diffBatch(pairs)
   )
-  handle(CHANNEL.capsuleMorphBegin, () => ({ sessionId: '' }))
-  handle(CHANNEL.capsuleMorphEnd, () => true)
-  handle(CHANNEL.capsuleMorphAnalyze, () => [])
-  handle(CHANNEL.capsuleMorphList, () => [])
+  /**
+   * 变形分析（A6）：只读中央目录条目名，按 `Custom/Atom/Person/Morphs/` 分类。
+   *
+   * `analyze` 返回汇总（条数 / 性别构成 / 是否纯变形包），`list` 返回条目明细。
+   * `preloadMorphs` 恒为 `null` —— 实测 1,206 个 `meta.json` 无一带该字段，
+   * 不拿默认值冒充结论（见 `vam-formats/morph/classify.ts` 注释）。
+   */
+  handle(CHANNEL.capsuleMorphBegin, (_e, paths: string[]) =>
+    getMorphSessionService().begin(paths)
+  )
+  handle(CHANNEL.capsuleMorphEnd, (_e, sessionId: string) =>
+    getMorphSessionService().end(sessionId)
+  )
+  handle(CHANNEL.capsuleMorphAnalyze, (_e, sessionId: string, varPath: string) =>
+    getMorphSessionService().analyze(sessionId, varPath)
+  )
+  handle(CHANNEL.capsuleMorphList, (_e, sessionId: string, varPath: string) =>
+    getMorphSessionService().list(sessionId, varPath)
+  )
   // 预设依赖解析复用胶囊通道组；本仓按本地三态规则解析，不做授权或配额判定。
   handle(CHANNEL.capsulePresetDepsBegin, (_e, paths: string[]) => getDependencySessions().begin(paths))
   handle(CHANNEL.capsulePresetDepsGet, (_e, sessionId: string, filePath: string) =>

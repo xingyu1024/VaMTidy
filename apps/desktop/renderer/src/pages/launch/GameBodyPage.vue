@@ -7,6 +7,7 @@ import EmptyState from '../../components/common/EmptyState.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
+import { joinRoot } from '../../utils/path'
 
 /**
  * 我的游戏本体（原版 gameBody）。
@@ -33,7 +34,7 @@ function rootName(path: string): string {
 }
 
 async function loadBody(root: string): Promise<void> {
-  const exe = (await api.path.join(root, 'VaM.exe')) as string
+  const exe = joinRoot(root, 'VaM.exe')
   exePath[root] = exe
   try {
     valid[root] = (await api.fs.exists(exe)) as boolean

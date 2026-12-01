@@ -83,6 +83,13 @@
   --vt-sidebar-collapsed: 64px;
   --vt-header-height: 56px;
   --vt-status-bar-height: 20px;
+  /* 状态条配色，照 1.2.2 AppBottom 实测：
+   * 主色底 → 文字 rgba(255,255,255,.9)；
+   * 灰底（开关打开）→ 深色 #2c2c32 / 文字 #2c2c32 走 rgba(255,255,255,.9)，
+   * 浅色 #f0f0f0 / 文字 #333639。 */
+  --vt-status-text: rgb(255 255 255 / 90%);
+  --vt-status-bg-gray: #2c2c32;
+  --vt-status-text-gray: rgb(255 255 255 / 90%);
   --vt-toolbar-height: 48px;
   --vt-footer-bar-height: 56px;
   /* 页面内容内边距：原版各页 .inner-content 实测 padding: 24px */
@@ -140,6 +147,9 @@
   /* 主色填充不变，文字与焦点使用单独的可访问派生色 */
   --vt-primary-text: #b83255;
   --vt-on-primary: #000000;
+  /* 浅色下灰色状态条的实测对：底 #f0f0f0、字 #333639 */
+  --vt-status-bg-gray: #f0f0f0;
+  --vt-status-text-gray: #333639;
   --vt-primary-soft: rgb(255 118 146 / 10%);
 
   --vt-border: rgb(0 0 0 / 12%);

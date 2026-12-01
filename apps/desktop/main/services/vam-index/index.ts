@@ -1,4 +1,5 @@
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
+import type { ZipEntryInfo } from '@vamtidy/vam-formats'
 import { VarManifestCache } from './manifest-cache'
 import { ZipPool } from './zip-pool'
 
@@ -24,3 +25,28 @@ export async function closeVamIndex(): Promise<void> {
 export { VarManifestCache } from './manifest-cache'
 export { ZipPool } from './zip-pool'
 export { readZipEntries } from './fs-reader'
+
+/**
+ * 带缓存的中央目录读取 —— 优先走清单缓存（性能计划 S5）。
+ *
+ * `readZipEntries` 每调一次就重新 `open` 文件、读 EOCD、读整个中央目录。
+ * `var.getThumbnail` / `var.getContent` / `var.getThumbnailPathOnly` /
+ * `var.getAllImages` 与服饰索引各调一次，同一个包**在一次页面加载里可能被
+ * 解析 3–4 遍**。清单缓存已经按 `size + mtime` 把「路径 → 条目」缓存在
+ * 内存和磁盘，正是这里要的东西。
+ *
+ * 两处差异：清单只保留文件条目（目录对上述消费方无用）；清单没有
+ * `compressedSize` / `offset`，这里补 0。需要真实偏移的调用方仍走
+ * `readZipEntries`。
+ */
+export async function readZipEntriesCached(filePath: string): Promise<ZipEntryInfo[]> {
+  const manifest = await getVamManifestCache().get(resolve(filePath))
+  return manifest.entries.map((entry) => ({
+    name: entry.path,
+    size: entry.size,
+    crc: entry.crc,
+    compressedSize: 0,
+    offset: 0,
+    isDir: false
+  }))
+}

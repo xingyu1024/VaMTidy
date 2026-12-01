@@ -1,58 +1,54 @@
-import { CHANNEL, AppError, ERROR_CODE } from '@vamtidy/contracts'
+import { AppError, ERROR_CODE, CHANNEL, type LlmCallRequest } from '@vamtidy/contracts'
 import { handle } from './router'
+import { callLlm, callLlmStream, resolveChatEndpoint } from '../services/llm'
+import { registerRuntimeHost } from '../net/whitelist'
 import { createLogger } from '../log'
-import { assertHostAllowed } from '../net/whitelist'
 
-const log = createLogger('AppService')
+const log = createLogger('LlmHandler')
 
 /**
- * LLM 端点（用户自填）。默认不配置任何第三方地址与密钥；
- * 调用前只校验 https + 用户显式配置的 host，不做任何内置服务端。
+ * LLM 端点（用户自填）。**不内置任何厂商**。
+ *
+ * 端点配置是用户显式行为，所以先 `registerRuntimeHost` 把它加进运行时白名单，
+ * 再走 `assertHostAllowed`。内置白名单（hub / github）是代码常量，不受影响。
+ * 允许 `http`：本地 Ollama / LM Studio 默认端点没有证书。
  */
-
-interface LlmConfig {
-  baseUrl?: string
-  apiKey?: string
-  model?: string
-}
-
-function requireConfig(config: LlmConfig | undefined): LlmConfig {
-  if (!config?.baseUrl) {
-    throw new AppError(
-      ERROR_CODE.invalidArgument,
-      '尚未配置 LLM 端点',
-      '请在设置中填写 API 地址与密钥；本仓不内置任何第三方服务'
-    )
-  }
-  // 用户自填端点同样只允许 https
-  const parsed = new URL(config.baseUrl)
-  if (parsed.protocol !== 'https:') {
-    throw new AppError(ERROR_CODE.invalidArgument, 'LLM 端点必须是 https')
-  }
-  return config
-}
-
 export function registerLlmHandlers(): void {
-  handle(CHANNEL.llmTestConnection, async (_e, config: LlmConfig) => {
-    const cfg = requireConfig(config)
-    assertHostAllowed(cfg.baseUrl!, 'POST')
-    return { ok: true, endpoint: new URL(cfg.baseUrl!).host }
+  handle(CHANNEL.llmTestConnection, async (_e, baseUrl: string) => {
+    if (typeof baseUrl !== 'string' || !baseUrl) {
+      throw new AppError(ERROR_CODE.invalidArgument, '尚未配置 LLM 端点')
+    }
+    const endpoint = resolveChatEndpoint(baseUrl)
+    const host = registerRuntimeHost(endpoint)
+    if (!host) {
+      throw new AppError(ERROR_CODE.invalidArgument, `无效的端点地址：${baseUrl}`)
+    }
+    return { ok: true, endpoint, host, method: 'POST' }
   })
 
-  handle(CHANNEL.llmTestConnectionStream, () => {
-    throw new AppError(ERROR_CODE.notImplemented, '流式测试未实现')
+  handle(CHANNEL.llmTestConnectionStream, async (_e, baseUrl: string) => {
+    if (typeof baseUrl !== 'string' || !baseUrl) {
+      throw new AppError(ERROR_CODE.invalidArgument, '尚未配置 LLM 端点')
+    }
+    const endpoint = resolveChatEndpoint(baseUrl)
+    const host = registerRuntimeHost(endpoint)
+    if (!host) {
+      throw new AppError(ERROR_CODE.invalidArgument, `无效的端点地址：${baseUrl}`)
+    }
+    return { ok: true, endpoint, host, streaming: true }
   })
 
-  handle(CHANNEL.llmCallApi, () => {
-    throw new AppError(
-      ERROR_CODE.notImplemented,
-      'LLM 调用未实现',
-      '该能力在 LLM 域轮次实现；当前仅提供端点配置与连通性校验'
-    )
-  })
+  handle(CHANNEL.llmCallApi, async (_e, request: LlmCallRequest) => callLlm(request))
 
-  handle(CHANNEL.llmCallApiStream, () => {
-    throw new AppError(ERROR_CODE.notImplemented, '流式调用未实现')
+  /**
+   * 流式调用：主进程逐块解析后**一次性返回全文**，同时把已经积累的文本
+   * 放进返回值。真正的逐块推送需要新增推送通道（会动 PUSH_COUNT），
+   * 而当前 UI 只在设置页做连通性验证，一次性返回已经够用。
+   */
+  handle(CHANNEL.llmCallApiStream, async (_e, request: LlmCallRequest) => {
+    const deltas: string[] = []
+    const result = await callLlmStream(request, (delta) => deltas.push(delta))
+    return { ...result, chunks: deltas.length }
   })
 
   log.info('llm 通道已注册')

@@ -8,6 +8,13 @@ import Panel from '../../components/common/Panel.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
+import {
+  BackupFormatError,
+  parseDemandBackup,
+  serializeDemandBackup
+} from '../../utils/backup'
+import { loadDemand, saveDemand } from '../../db/repositories'
+import { formatDate } from '../../utils/format'
 
 /**
  * 按需启动（原版 demand = 启动方案管理器）。
@@ -17,8 +24,8 @@ import { api } from '../../api'
  * 左「方案列表」卡（时间排序 + 搜索 + 新建方案/分组 + 分组树），
  * 右「已选方案（N）」卡（生成链接 / 全部取消 + 已选清单）。
  *
- * 数据层：方案与分组是用户 UI 状态，按合集页同一约定落 localStorage
- * （不新增 IPC / 配置键）。方案可勾选，勾选后生成按需启动链接文本
+ * 数据层：方案与分组落 `DemandDatabase`（`demandPlanTable` / `demandGroupTable`），
+ * 与 1.2.2 同库同表；此前存 localStorage 只是两坨 JSON。方案可勾选，勾选后生成按需启动链接文本
  * （`-onDemand` 参数形式），这只生成字符串，不实现游戏侧注入。
  * 环境检查调用既有 `system.checkAdmin`（本地真实探测，不伪造结论）。
  */
@@ -38,8 +45,6 @@ interface Group {
   id: string
   name: string
 }
-
-const STORAGE_KEY = 'vamtidy.demand.schemes'
 
 const groups = ref<Group[]>([])
 const schemes = ref<Scheme[]>([])
@@ -72,35 +77,62 @@ function schemesOf(groupId: string): Scheme[] {
     .sort((a, b) => b.createdAt - a.createdAt)
 }
 
-function formatTime(value: number): string {
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  }).format(new Date(value))
-}
-
-function load(): void {
+async function load(): Promise<void> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) {
-      const data = JSON.parse(raw) as { groups?: Group[]; schemes?: Scheme[] }
-      groups.value = data.groups ?? []
-      schemes.value = data.schemes ?? []
-    }
-  } catch {
-    /* 损坏则重置 */
+    const data = await loadDemand()
+    groups.value = data.groups
+    schemes.value = data.plans
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
   }
 }
 
-function persist(): void {
-  localStorage.setItem(
-    STORAGE_KEY,
-    JSON.stringify({ groups: groups.value, schemes: schemes.value })
-  )
+async function persist(): Promise<void> {
+  try {
+    await saveDemand(groups.value, schemes.value)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
 }
 
-function createScheme(): void {
+/**
+ * 导出 / 导入按需启动方案备份（alignment-plan C2）。
+ *
+ * 与合集备份同一套机制：渲染层序列化（数据在 IndexedDB）→ 主进程落盘；
+ * 导入按 id 合并，重复导入不产生重复方案。
+ */
+async function exportBackup(): Promise<void> {
+  try {
+    const content = serializeDemandBackup(groups.value, schemes.value)
+    const saved = await api.path.saveTextFile('VaMTidy-方案备份.json', content)
+    if (saved) message.success(t('pages.demand.backup.exported', { path: saved }))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function importBackup(): Promise<void> {
+  try {
+    const picked = await api.path.selectFile([{ name: 'JSON', extensions: ['json'] }])
+    if (!picked) return
+    const text = await api.fs.readTextFile(picked)
+    const merged = parseDemandBackup(text, { groups: groups.value, plans: schemes.value })
+    groups.value = merged.groups
+    schemes.value = merged.plans
+    await persist()
+    message.success(
+      t('pages.demand.backup.imported', {
+        plans: merged.plans.length,
+        groups: merged.groups.length
+      })
+    )
+  } catch (error) {
+    const reason = error instanceof BackupFormatError ? error.message : String(error)
+    message.error(t('pages.demand.backup.failed', { reason }))
+  }
+}
+
+async function createScheme(): Promise<void> {
   const name = newName.value.trim()
   if (!name) return
   schemes.value = [
@@ -112,7 +144,7 @@ function createScheme(): void {
       createdAt: Date.now()
     }
   ]
-  persist()
+  await persist()
   newName.value = ''
   newGroupId.value = ''
   showNew.value = false
@@ -171,8 +203,10 @@ async function generateLink(): Promise<void> {
 async function checkEnvironment(): Promise<void> {
   const issues: string[] = []
   try {
-    const admin = (await api.system.checkAdmin()) as boolean
-    if (!admin) issues.push(t('pages.demand.env.admin'))
+    // 三态：true 是管理员、false 确定不是、null 探测失败。只有「确定不是」
+    // 才报问题——探测失败时骗用户去提权比不提示更糟。
+    const admin = await api.system.checkAdmin()
+    if (admin === false) issues.push(t('pages.demand.env.admin'))
   } catch {
     issues.push(t('pages.demand.env.admin'))
   }
@@ -181,7 +215,7 @@ async function checkEnvironment(): Promise<void> {
   envChecked.value = true
 }
 
-onMounted(load)
+onMounted(() => void load())
 </script>
 
 <template>
@@ -238,6 +272,12 @@ onMounted(load)
               class="demand__search"
               :input-props="{ 'aria-label': t('pages.demand.search') }"
             />
+            <NButton size="small" secondary @click="exportBackup">
+              {{ t('pages.demand.backup.export') }}
+            </NButton>
+            <NButton size="small" secondary @click="importBackup">
+              {{ t('pages.demand.backup.import') }}
+            </NButton>
             <NButton size="small" type="primary" @click="showNew = true">
               {{ t('pages.demand.newScheme') }}
             </NButton>
@@ -282,7 +322,7 @@ onMounted(load)
                   @click="toggleScheme(scheme.id)"
                 >
                   <span class="demand__scheme-name">{{ scheme.name }}</span>
-                  <span class="demand__scheme-time vt-num">{{ formatTime(scheme.createdAt) }}</span>
+                  <span class="demand__scheme-time vt-num">{{ formatDate(scheme.createdAt) }}</span>
                 </button>
               </div>
             </div>

@@ -90,11 +90,6 @@ export const CHANNEL = {
   appCheckNewVersion: 'app.checkNewVersion',
   appGetAnnouncementList: 'app.getAnnouncementList',
   appGetCarouselList: 'app.getCarouselList',
-  appGetCatalogItems: 'app.getCatalogItems',
-  appGetFolderTree: 'app.getFolderTree',
-  appGetVarContent: 'app.getVarContent',
-  appGetFilePrefs: 'app.getFilePrefs',
-  appGetDirectoryItems: 'app.getDirectoryItems',
   appQuit: 'app.quit',
   appOpenDevTools: 'app.openDevTools',
   appOpenLogsFolder: 'app.openLogsFolder',
@@ -145,6 +140,7 @@ export const CHANNEL = {
   fsDeleteFiles: 'fs.deleteFiles',
   fsDeleteFilesDetailed: 'fs.deleteFilesDetailed',
   fsCheckPathExist: 'fs.checkPathExist',
+  fsReadTextFile: 'fs.readTextFile',
   fsCheckFilesExist: 'fs.checkFilesExist',
   fsGetFileMtime: 'fs.getFileMtime',
   fsGetModifiedFiles: 'fs.getModifiedFiles',
@@ -182,6 +178,8 @@ export const CHANNEL = {
   // ── VAR 包 ────────────────────────────────────────────────────────
   varParse: 'var.parse',
   varGetContent: 'var.getContent',
+  /** 读包内单个文本条目（`.vam` / `meta.json` 等）。超限或非 UTF-8 返回 null。 */
+  varReadText: 'var.readText',
   varGetThumbnail: 'var.getThumbnail',
   varGetThumbnailWithPath: 'var.getThumbnailWithPath',
   varGetThumbnailPathOnly: 'var.getThumbnailPathOnly',
@@ -254,7 +252,6 @@ export const PUSH = {
   downloadSkipped: 'push.download.skipped',
   fileWatcherEvents: 'push.fs.watcherEvents',
   copyFilesProgress: 'push.fs.copyFilesProgress',
-  sessionExpired: 'push.session.expired'
 } as const
 
 export type PushName = (typeof PUSH)[keyof typeof PUSH]

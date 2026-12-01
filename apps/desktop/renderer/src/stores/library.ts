@@ -10,6 +10,7 @@ import type {
 import { buildDuplicateGroups, summarizeVarLibrary } from '@vamtidy/vam-formats'
 import { api } from '../api'
 import { scanLibrary, type LibraryScanProgress } from '../utils/library-scan'
+import { recordLibrarySnapshot } from '../db/repositories'
 
 export const useLibraryStore = defineStore('library', () => {
   const result = ref<LibraryScanResult | null>(null)
@@ -65,6 +66,17 @@ export const useLibraryStore = defineStore('library', () => {
       .then((next) => {
         if (current.signal.aborted) return null
         result.value = next
+        // 趋势快照（B5）：扫描成功就记一条。`recordLibrarySnapshot` 自己会跳过
+        // 「与上一条完全相同」的情况，所以重复点扫描不会刷出一串相同的点。
+        // 写库失败不能影响扫描结果——趋势是附加信息，不是扫描的一部分。
+        const snapshotStats = summarizeVarLibrary(next.files)
+        void recordLibrarySnapshot({
+          gameRoot: root,
+          total: snapshotStats.totalVars,
+          bytes: snapshotStats.totalSize,
+          duplicateBytes: snapshotStats.duplicateBytes,
+          creators: snapshotStats.creatorCount
+        }).catch(() => undefined)
         return next
       })
       .catch((error: unknown) => {

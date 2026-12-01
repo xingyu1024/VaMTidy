@@ -54,7 +54,53 @@ export const PRESET_CATEGORIES: readonly PresetCategory[] = [
   'scene'
 ]
 
-/** 各分类的扫描目录（相对库根），顺序与原版 presetScanList 一致。 */
+/**
+ * 把扫描目录收敛成最少的根集合。
+ *
+ * 背景（性能计划 S6）：13 个扫描目录里有 8 个同在 `Custom/Atom/Person` 下
+ * （Appearance / Clothing / Hair / Pose / Morphs / Skin / General / Plugins）。
+ * 逐个 `getAllFiles` 等于把同一棵大树递归走 8 遍。
+ *
+ * 做法：先找**祖先候选**——深度 ≥3 且覆盖 ≥2 个扫描目录的路径
+ * （`Custom/Atom/Person` 命中，`Custom`、`Saves` 因深度不足被排除，
+ * 避免把整个 `Custom` 树扫进来）；再把被祖先覆盖的子目录与互为子目录的项去掉。
+ *
+ * 语义不变的两条保证：
+ * 1. 扩展名过滤仍只取 `.vap` / `.json`，祖先目录里这些文件的归属仍由
+ *    `presetCategoryFromPath` 按**完整路径**判定，分类结果与逐目录扫描一致；
+ * 2. 判断子目录用 `startsWith(root + '/')` 而不是裸前缀——否则
+ *    `Saves/PresetsX` 会被误判成 `Saves/Presets` 的子目录。
+ */
+export function minimalScanRoots(dirs: readonly string[]): string[] {
+  const normalized = [...new Set(dirs.map((d) => d.replace(/\\/g, '/').replace(/\/+$/, '')))]
+
+  // 祖先候选：深度 ≥2（`Custom`、`Saves` 这类一级目录天然被排除，
+  // 否则会把整棵 `Custom` 树扫进来），且至少覆盖 2 个扫描目录。
+  const candidates = new Set<string>()
+  for (const dir of normalized) {
+    const segments = dir.split('/')
+    for (let depth = 2; depth < segments.length; depth += 1) {
+      candidates.add(segments.slice(0, depth).join('/'))
+    }
+  }
+  const umbrellas = [...candidates]
+    .filter((ancestor) => normalized.filter((d) => d.startsWith(`${ancestor}/`)).length >= 2)
+    .sort((a, b) => b.split('/').length - a.split('/').length)
+
+  // 深度降序处理：已选中的更深祖先会吞掉更浅的候选（`Custom/Atom/Person`
+  // 优先于 `Custom/Atom`）。方向是「已选的根在我下面」，不是反过来。
+  const chosen: string[] = []
+  for (const umbrella of umbrellas) {
+    if (chosen.some((kept) => kept.startsWith(`${umbrella}/`))) continue
+    chosen.push(umbrella)
+  }
+
+  const covered = (dir: string): boolean =>
+    chosen.some((umbrella) => dir === umbrella || dir.startsWith(`${umbrella}/`))
+
+  return [...chosen, ...normalized.filter((dir) => !covered(dir))].sort()
+}
+
 export const PRESET_SCAN_DIRS: Readonly<Record<PresetCategory, readonly string[]>> = {
   appearance: ['Saves/Presets/appearance', 'Custom/Atom/Person/Appearance'],
   clothing: ['Custom/Atom/Person/Clothing'],

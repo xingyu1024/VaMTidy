@@ -1,5 +1,23 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { CHANNEL, PUSH, type ChannelName, type GameLaunchRequest } from '@vamtidy/contracts'
+import {
+  CHANNEL,
+  PUSH,
+  type ChannelName,
+  type DependencySession,
+  type DepParseResult,
+  type DirDetailEntry,
+  type GameLaunchRequest,
+  type LlmCallRequest,
+  type LlmCallResult,
+  type PrefKind,
+  type ClothingItem,
+  type MorphItem,
+  type MorphSummary,
+  type SceneClothingRef,
+  type VarDiffBatchItem,
+  type VarDiffResult,
+  type VarPackageInfo
+} from '@vamtidy/contracts'
 
 /**
  * preload — 唯一的桥。零业务逻辑，只做白名单转发。
@@ -43,7 +61,7 @@ const api = {
     openLogsFolder: () => invoke(CHANNEL.appOpenLogsFolder)
   },
   store: {
-    get: (key: string) => invoke(CHANNEL.storeGet, key),
+    get: (key: string) => invoke<unknown>(CHANNEL.storeGet, key),
     set: (key: string, value: unknown) => invoke(CHANNEL.storeSet, key, value),
     delete: (key: string) => invoke(CHANNEL.storeDelete, key),
     keys: () => invoke(CHANNEL.storeKeys)
@@ -56,10 +74,12 @@ const api = {
     launch: (request: GameLaunchRequest) => invoke(CHANNEL.gameLaunch, request)
   },
   fs: {
-    readDir: (dir: string) => invoke(CHANNEL.fsReadDirDetail, dir),
+    readDir: (dir: string) => invoke<DirDetailEntry[]>(CHANNEL.fsReadDirDetail, dir),
     getAllFiles: (dir: string, extensions: string[]) =>
-      invoke(CHANNEL.fsGetAllFiles, dir, extensions),
+      invoke<string[]>(CHANNEL.fsGetAllFiles, dir, extensions),
     exists: (path: string) => invoke(CHANNEL.fsCheckPathExist, path),
+    /** 读 UTF-8 文本（备份导入等）；主进程限 8 MB。 */
+    readTextFile: (path: string) => invoke<string>(CHANNEL.fsReadTextFile, path),
     filesize: (path: string) => invoke(CHANNEL.fsGetFilesize, path),
     fileHash: (path: string, algorithm?: string) => invoke(CHANNEL.fsGetFileHash, path, algorithm),
     folderSize: (dir: string) => invoke(CHANNEL.fsGetFolderSize, dir),
@@ -81,7 +101,10 @@ const api = {
     dirname: (p: string) => invoke(CHANNEL.pathGetDirname, p),
     basename: (p: string) => invoke(CHANNEL.pathGetBasename, p),
     join: (...parts: string[]) => invoke(CHANNEL.pathJoin, ...parts),
-    selectFile: (filters?: unknown) => invoke(CHANNEL.pathSelectFile, filters),
+    selectFile: (filters?: unknown) => invoke<string | null>(CHANNEL.pathSelectFile, filters),
+    /** 另存为文本；用户取消返回 `null`。 */
+    saveTextFile: (defaultName: string, content: string) =>
+      invoke<string | null>(CHANNEL.pathSaveTextFile, defaultName, content),
     selectFolder: () => invoke(CHANNEL.pathSelectFolder),
     selectFolders: () => invoke(CHANNEL.pathSelectFolders),
     openFolder: (p: string) => invoke(CHANNEL.pathOpenFolder, p),
@@ -89,20 +112,63 @@ const api = {
     openFileLocation: (p: string) => invoke(CHANNEL.pathOpenFileLocation, p)
   },
   var: {
-    parse: (filePath: string) => invoke(CHANNEL.varParse, filePath),
+    /** 坏包返回 null（不是抛错），调用方必须处理 null。 */
+    parse: (filePath: string) => invoke<VarPackageInfo | null>(CHANNEL.varParse, filePath),
     content: (filePath: string) => invoke(CHANNEL.varGetContent, filePath),
+    /** 读包内文本条目（上限 1 MB）。`truncated` 为真时只返回前 1 MB。 */
+    readText: (filePath: string, entryName: string, maxBytes?: number) =>
+      invoke<{ text: string; truncated: boolean; byteLength: number }>(
+        CHANNEL.varReadText,
+        filePath,
+        entryName,
+        maxBytes
+      ),
     thumbnail: (filePath: string) => invoke(CHANNEL.varGetThumbnail, filePath),
-    allImages: (filePath: string) => invoke(CHANNEL.varGetAllImages, filePath)
+    allImages: (filePath: string) => invoke(CHANNEL.varGetAllImages, filePath),
+    /** 列出库根下含人物变形的 VAR（A6）；只读中央目录条目名 */
+    listMorphPackages: (root: string) =>
+      invoke<{ varPath: string; fileName: string }[]>(
+        CHANNEL.varScanMorphFingerprints,
+        root
+      )
   },
   preset: {
     birthtime: (p: string) => invoke(CHANNEL.presetGetBirthtime, p),
     modifiedtime: (p: string) => invoke(CHANNEL.presetGetModifiedtime, p),
-    thumbnail: (p: string) => invoke(CHANNEL.presetGetThumbnail, p)
+    thumbnail: (p: string) => invoke(CHANNEL.presetGetThumbnail, p),
+    /** 删除预设文件（过库根守卫）；返回 `false` 表示一个都没删掉。 */
+    delete: (filePaths: string | string[]) =>
+      invoke<{ deleted: number; total: number } | false>(CHANNEL.presetDelete, filePaths),
+    /** 复制预设到目录，连同同名缩略图。 */
+    copy: (filePaths: string | string[], targetDir: string) =>
+      invoke<{ copied: number; failed: number }>(CHANNEL.presetCopy, filePaths, targetDir),
+    /** 连同引用包统计一起复制（不移动 VAR 本体）。 */
+    copyPackages: (filePaths: string | string[], targetDir: string) =>
+      invoke<{ copied: number; failed: number; packages: number }>(
+        CHANNEL.presetCopyPackages,
+        filePaths,
+        targetDir
+      ),
+    /** 弹出目录选择框，返回选中路径；取消返回 null。 */
+    copyWithDialog: () => invoke<string | null>(CHANNEL.presetCopyWithDialog)
   },
   pref: {
     allList: (prefsDir: string) => invoke(CHANNEL.prefGetAllList, prefsDir),
     varPrefs: (prefsDir: string, varFileName: string) =>
       invoke(CHANNEL.prefGetVarPrefs, prefsDir, varFileName),
+    /** 设置单个引用（`.fav`/`.hide` 为标记文件；`.prefs` 保留已有 JSON）。 */
+    set: (prefsDir: string, varFileName: string, kind: PrefKind, on: boolean) =>
+      invoke<boolean>(CHANNEL.prefSet, prefsDir, varFileName, kind, on),
+    setList: (prefsDir: string, varFileNames: string[], kind: PrefKind, on: boolean) =>
+      invoke<number>(CHANNEL.prefSetList, prefsDir, varFileNames, kind, on),
+    remove: (prefsDir: string, varFileName: string, kind: PrefKind) =>
+      invoke<boolean>(CHANNEL.prefRemove, prefsDir, varFileName, kind),
+    removeList: (prefsDir: string, varFileNames: string[], kind: PrefKind) =>
+      invoke<number>(CHANNEL.prefRemoveList, prefsDir, varFileNames, kind),
+    clearEmpty: (prefsDir: string) => invoke<number>(CHANNEL.prefClearEmpty, prefsDir),
+    clearEmptyAll: (prefsDirs: string[]) => invoke<number>(CHANNEL.prefClearEmptyAll, prefsDirs),
+    removeVarPrefAll: (prefsDir: string, varFileName: string) =>
+      invoke<boolean>(CHANNEL.prefRemoveVarPrefAll, prefsDir, varFileName),
     openDir: (prefsDir: string) => invoke(CHANNEL.prefOpenDir, prefsDir)
   },
   clothing: {
@@ -121,18 +187,76 @@ const api = {
     getThumbnail: (varPath: string, entryPath: string) =>
       invoke(CHANNEL.clothingGetThumbnail, varPath, entryPath),
     getThumbnailBatch: (requests: { varPath: string; entryPath: string }[]) =>
-      invoke(CHANNEL.clothingGetThumbnailBatch, requests)
+      invoke(CHANNEL.clothingGetThumbnailBatch, requests),
+    /** 游戏目录下散装 `.vam`（不在 VAR 里），与 VAR 索引分开返回 */
+    parseCustom: (gameRoot: string) =>
+      invoke<{ items: ClothingItem[]; invalid: number }>(CHANNEL.clothingParseCustom, gameRoot),
+    /** 扫场景 / 服饰预设 JSON，抽出全部服饰引用（去重，按 internalId） */
+    scanForeignScene: (files: string | string[]) =>
+      invoke<SceneClothingRef[]>(CHANNEL.clothingScanForeignScene, files),
+    /** 与库内身份对撞，分 存在 / 缺失 / 场景内已关闭 三组 */
+    matchForeignScene: (refs: SceneClothingRef[]) =>
+      invoke<{
+        matched: SceneClothingRef[]
+        missing: SceneClothingRef[]
+        disabled: SceneClothingRef[]
+      }>(CHANNEL.clothingMatchForeignScene, refs)
   },
   // 胶囊通道组中的预设依赖解析：保留既有 IPC 契约，仅由本地解析服务实现。
   capsule: {
-    presetDepsBegin: (paths: string[]) => invoke(CHANNEL.capsulePresetDepsBegin, paths),
+    presetDepsBegin: (paths: string[]) =>
+      invoke<DependencySession>(CHANNEL.capsulePresetDepsBegin, paths),
     presetDepsGet: (sessionId: string, filePath: string) =>
-      invoke(CHANNEL.capsulePresetDepsGet, sessionId, filePath),
-    presetDepsEnd: (sessionId: string) => invoke(CHANNEL.capsulePresetDepsEnd, sessionId),
+      invoke<DepParseResult>(CHANNEL.capsulePresetDepsGet, sessionId, filePath),
+    presetDepsEnd: (sessionId: string) =>
+      invoke<{ released: boolean }>(CHANNEL.capsulePresetDepsEnd, sessionId),
     varDiffEntries: (pathA: string, pathB: string) =>
-      invoke(CHANNEL.capsuleVarDiffEntries, pathA, pathB),
+      invoke<VarDiffResult>(CHANNEL.capsuleVarDiffEntries, pathA, pathB),
     varDiffEntriesBatch: (pairs: [string, string][]) =>
-      invoke(CHANNEL.capsuleVarDiffEntriesBatch, pairs)
+      invoke<VarDiffBatchItem[]>(CHANNEL.capsuleVarDiffEntriesBatch, pairs),
+    /**
+     * 自动选择：返回每组**要保留**的那一份（不返回待删列表）。
+     * `pathSortRank` 由主进程统一重算，调用方不必给。
+     */
+    /** 变形分析会话（A6）：只接受本次 `begin` 声明过的路径 */
+    morphBegin: (paths: string[]) =>
+      invoke<{ sessionId: string }>(CHANNEL.capsuleMorphBegin, paths),
+    morphAnalyze: (sessionId: string, varPath: string) =>
+      invoke<MorphSummary>(CHANNEL.capsuleMorphAnalyze, sessionId, varPath),
+    morphList: (sessionId: string, varPath: string) =>
+      invoke<MorphItem[]>(CHANNEL.capsuleMorphList, sessionId, varPath),
+    morphEnd: (sessionId: string) =>
+      invoke<boolean>(CHANNEL.capsuleMorphEnd, sessionId),
+    autoSelect: (input: {
+      groups: {
+        type: string
+        candidates: {
+          path: string
+          size: number
+          saveMatched: boolean
+          deletePriority: number
+          pathSortRank?: number
+        }[]
+      }[]
+      sizePreference?: 'none' | 'largest' | 'smallest'
+      includeConflict?: boolean
+    }) => invoke<string[]>(CHANNEL.capsuleAutoSelect, input)
+  },
+  /** LLM：端点由用户自填，本仓不内置任何厂商（alignment-plan B4）。 */
+  llm: {
+    testConnection: (baseUrl: string) =>
+      invoke<{ ok: boolean; endpoint: string; host: string; method: string }>(
+        CHANNEL.llmTestConnection,
+        baseUrl
+      ),
+    testConnectionStream: (baseUrl: string) =>
+      invoke<{ ok: boolean; endpoint: string; host: string; streaming: boolean }>(
+        CHANNEL.llmTestConnectionStream,
+        baseUrl
+      ),
+    callApi: (request: LlmCallRequest) => invoke<LlmCallResult>(CHANNEL.llmCallApi, request),
+    callApiStream: (request: LlmCallRequest) =>
+      invoke<LlmCallResult & { chunks: number }>(CHANNEL.llmCallApiStream, request)
   },
   settings: {
     setPreciseDependenciesMode: (mode: 'off' | 'full' | 'fallback') =>
@@ -151,8 +275,11 @@ const api = {
   },
   system: {
     openUrl: (url: string) => invoke(CHANNEL.systemOpenUrl, url),
-    checkAdmin: () => invoke(CHANNEL.systemCheckAdmin),
-    isDarkMode: () => invoke(CHANNEL.systemIsDarkMode)
+    /** `null` = 探测失败（无法判断），UI 应显示「未知」而非「未启用」。 */
+    checkAdmin: () => invoke<boolean | null>(CHANNEL.systemCheckAdmin),
+    /** 驱动是否 NTFS（软链/硬链可行性）；非 NTFS 或探测失败返回 false */
+    checkNtfs: (path: string) => invoke(CHANNEL.systemCheckNtfs, path),
+    isDarkMode: () => invoke<boolean>(CHANNEL.systemIsDarkMode)
   },
   send: {
     /** 极少数需要 renderer → main 单向通知的场景（如日志） */

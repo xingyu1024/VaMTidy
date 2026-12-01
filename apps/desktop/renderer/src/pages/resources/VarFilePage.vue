@@ -20,10 +20,20 @@ import Skeleton from '../../components/common/Skeleton.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
+import { LruCache } from '../../utils/lru-cache'
+import { mapConcurrent } from '../../utils/concurrency'
+import { joinRoot } from '../../utils/path'
 import type { VarPackageInfo } from '@vamtidy/contracts'
+import { queryPackages, type LibrarySyncSummary, type PackageRecord } from '../../db/repositories'
+import { syncLibraryOnce } from '../../db/library-sync'
+import { formatBytes } from '../../utils/format'
 
 /**
  * VAR 文件浏览。
+ *
+ * 数据来自 `PackageDatabase.basePackageTable`（与 1.2.2 同库同表）——进页面先
+ * 读索引、再按 mtime 增量同步，**不再现场解析固定 500 个包**（旧实现超过 500
+ * 个 VAR 的库会少列，且每次进页都重读 meta.json）。
  *
  * 视觉按 1.2.2 实测 grid-card 重做：卡片网格、圆角 4px、悬停 3D 缩放 +
  * 光泽扫过（原版 shine-sweep 0.6s）、90% 比例缩略图、名称两行截断。
@@ -39,6 +49,24 @@ const loading = ref(false)
 const keyword = ref('')
 const packages = ref<VarPackageInfo[]>([])
 const view = ref<'card' | 'table'>('card')
+/** 上次同步摘要：失败包数、删除数等，显示在工具条里（不静默） */
+const lastSync = ref<LibrarySyncSummary | null>(null)
+
+function toPackageInfo(record: PackageRecord): VarPackageInfo {
+  return {
+    filePath: record.filePath,
+    fileName: record.fileName,
+    creator: record.creator,
+    packageName: record.packageName,
+    version: record.version,
+    isLatest: record.isLatest,
+    size: record.size,
+    mtime: record.mtime,
+    contentTypes: record.contentTypes,
+    isSymlink: false,
+    isAddon: record.filePath.toLowerCase().includes('addonpackages')
+  }
+}
 
 const filtered = computed(() => {
   let list = packages.value
@@ -114,35 +142,99 @@ const dirTree = computed<DirNode[]>(() => {
  * 缩略图：按需读包内首张图片（`var.getThumbnail`，主进程只读中央目录 +
  * 单个条目，不解包整包）。原版 grid-thumb 每张卡片都有图，这里同样逐张补齐，
  * 缺失时保留占位图标。
+ *
+ * 缓存是**定长 LRU**（性能计划 P3）。
+ *
+ * 早期是个只 `set` 从不 `delete` 的裸 `Map`，切库也不清——base64 data URI
+ * 比原始字节大约 33%，一个 200 KB 的缩略图在 JS 字符串里约 270 KB，
+ * 翻 50 页（1000 个包）就是约 270 MB 常驻。
+ *
+ * 容量取 6 页（120）：`pageSize` 是 20，往前翻几页回来时还能命中，再多就淘汰。
+ * `thumbsVersion` 只是为了让模板依赖变化重渲染（LRU 本身不是响应式对象）。
  */
-const thumbs = ref<Map<string, string>>(new Map())
+const THUMB_CAPACITY = 120
+const thumbs = new LruCache<string, string>(THUMB_CAPACITY)
+const thumbsVersion = ref(0)
 const thumbPending = new Set<string>()
 
+function thumbOf(filePath: string): string | undefined {
+  // 读一次即可，`thumbsVersion` 变化会触发模板重新求值
+  void thumbsVersion.value
+  return thumbs.get(filePath)
+}
+
 async function loadThumbs(list: VarPackageInfo[]): Promise<void> {
-  const pending = list.filter(
-    (pkg) => !thumbs.value.has(pkg.filePath) && !thumbPending.has(pkg.filePath)
-  )
+  const pending = list.filter((pkg) => !thumbs.has(pkg.filePath) && !thumbPending.has(pkg.filePath))
   if (pending.length === 0) return
   for (const pkg of pending) thumbPending.add(pkg.filePath)
   // 限并发 4：每张都是一次 zip 条目读取，避免同时打开过多句柄
-  const queue = [...pending]
-  const worker = async (): Promise<void> => {
-    for (let item = queue.shift(); item; item = queue.shift()) {
-      try {
-        const res = (await api.var.thumbnail(item.filePath)) as { base64: string; mime: string } | null
-        if (res) {
-          const next = new Map(thumbs.value)
-          next.set(item.filePath, `data:${res.mime};base64,${res.base64}`)
-          thumbs.value = next
-        }
-      } catch {
-        // 单张失败保留占位
-      } finally {
-        thumbPending.delete(item.filePath)
+  await mapConcurrent(pending, 4, async (pkg) => {
+    try {
+      const res = (await api.var.thumbnail(pkg.filePath)) as { base64: string; mime: string } | null
+      if (res) {
+        thumbs.set(pkg.filePath, `data:${res.mime};base64,${res.base64}`)
+        thumbsVersion.value += 1
       }
+    } catch {
+      // 单张失败保留占位
+    } finally {
+      thumbPending.delete(pkg.filePath)
     }
+  })
+}
+
+/**
+ * 收藏状态（alignment-plan A3）。
+ *
+ * VaM 的 `.fav` 是**空标记文件**（`AddonPackagesFilePrefs/<文件名>.fav`），
+ * 存在即已收藏。所以这里只需要一个「文件名集合」，不必读文件内容。
+ * 进页面时列一次目录，之后点击即时改集合 + 写盘。
+ */
+const prefsDir = computed(() =>
+  appStore.activeGameRoot ? joinRoot(appStore.activeGameRoot, 'AddonPackagesFilePrefs') : ''
+)
+const favoriteNames = ref<Set<string>>(new Set())
+
+async function loadFavorites(): Promise<void> {
+  if (!prefsDir.value) {
+    favoriteNames.value = new Set()
+    return
   }
-  await Promise.all([worker(), worker(), worker(), worker()])
+  try {
+    const list = (await api.pref.allList(prefsDir.value)) as { fileName: string }[]
+    favoriteNames.value = new Set(
+      list
+        .map((entry) => entry.fileName)
+        .filter((name) => name.toLowerCase().endsWith('.fav'))
+        .map((name) => name.slice(0, -4))
+    )
+  } catch {
+    favoriteNames.value = new Set()
+  }
+}
+
+function isFavorite(pkg: VarPackageInfo): boolean {
+  return favoriteNames.value.has(pkg.fileName)
+}
+
+async function toggleFavorite(pkg: VarPackageInfo): Promise<void> {
+  if (!prefsDir.value) return
+  const next = new Set(favoriteNames.value)
+  const on = !next.has(pkg.fileName)
+  // 先改本地再落盘：星标要立刻响应，写失败时回滚
+  if (on) next.add(pkg.fileName)
+  else next.delete(pkg.fileName)
+  favoriteNames.value = next
+  try {
+    if (on) await api.pref.set(prefsDir.value, pkg.fileName, 'fav', true)
+    else await api.pref.remove(prefsDir.value, pkg.fileName, 'fav')
+  } catch (error) {
+    const rollback = new Set(favoriteNames.value)
+    if (on) rollback.delete(pkg.fileName)
+    else rollback.add(pkg.fileName)
+    favoriteNames.value = rollback
+    message.error(error instanceof Error ? error.message : String(error))
+  }
 }
 
 /** 选中集：仅当前页的卡片/表格选择（原版勾选后右侧出现批量操作条）。 */
@@ -181,13 +273,6 @@ watch(paged, (list) => void loadThumbs(list), { immediate: true })
 
 // 表格视图不需要缩略图；卡片视图首屏即补齐当前页
 
-function formatBytes(bytes: number): string {
-  if (!bytes) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB']
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
-  return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`
-}
-
 const columns = computed<DataTableColumns<VarPackageInfo>>(() => [
   { title: t('pages.varfile.fileName'), key: 'fileName', ellipsis: { tooltip: true } },
   { title: t('pages.varfile.creator'), key: 'creator', width: 140, ellipsis: { tooltip: true } },
@@ -215,35 +300,54 @@ const columns = computed<DataTableColumns<VarPackageInfo>>(() => [
             { style: 'display:flex;gap:4px;flex-wrap:wrap' },
             row.contentTypes.slice(0, 2).map((c) => h(NTag, { size: 'tiny' }, { default: () => c }))
           )
+  },
+  {
+    // 表格视图也要能收藏，否则切到表格就找不到入口（A3）
+    title: t('pages.varfile.favorite'),
+    key: 'favorite',
+    width: 72,
+    render: (row) =>
+      h(
+        NButton,
+        {
+          quaternary: true,
+          circle: true,
+          size: 'tiny',
+          type: isFavorite(row) ? 'primary' : 'default',
+          'aria-pressed': isFavorite(row),
+          onClick: (event: MouseEvent) => {
+            event.stopPropagation()
+            void toggleFavorite(row)
+          }
+        },
+        { icon: () => h(NIcon, { size: 15 }, () => h(AppIcon, { name: 'star' })) }
+      )
   }
 ])
 
-async function scan(): Promise<void> {
-  if (!appStore.activeGameRoot) {
+async function scan(force = false): Promise<void> {
+  const root = appStore.activeGameRoot
+  if (!root) {
     message.warning(t('pages.start.noRoot'))
     return
   }
   loading.value = true
   try {
-    const addonDir = `${appStore.activeGameRoot}\\AddonPackages`
-    const exists = await api.fs.exists(addonDir)
-    if (!exists) {
-      message.warning('未找到 AddonPackages 目录')
-      packages.value = []
-      return
+    // 先渲染已有索引，让首屏不空等（增量同步可能持续数秒）
+    packages.value = (await queryPackages(root)).map(toPackageInfo)
+    void loadFavorites()
+    await appStore.refreshDatabaseCount()
+    // 与启动同步共享同一个 Promise：重复进页不会重复解析
+    const summary = await syncLibraryOnce(root, { force })
+    packages.value = (await queryPackages(root)).map(toPackageInfo)
+    lastSync.value = summary
+    // 状态条的 Database: N 跟随索引行数刷新
+    await appStore.refreshDatabaseCount()
+    if (summary.failed > 0) {
+      message.warning(
+        t('pages.varfile.syncPartial', { failed: summary.failed, total: summary.total })
+      )
     }
-    const files = (await api.fs.getAllFiles(addonDir, ['.var'])) as string[]
-    // 逐包容错：单个坏包（Bad archive）不应让整页列表清空
-    const described = await Promise.all(
-      files.slice(0, 500).map(async (file) => {
-        try {
-          return (await api.var.parse(file)) as VarPackageInfo | null
-        } catch {
-          return null
-        }
-      })
-    )
-    packages.value = described.filter((p): p is VarPackageInfo => p !== null)
   } catch (err) {
     message.error(err instanceof Error ? err.message : String(err))
   } finally {
@@ -262,6 +366,10 @@ watch(
   (next, prev) => {
     if (next && next !== prev) {
       packages.value = []
+      // 换库必须清缓存：文件名可能重名，留着会串图（性能计划 P3）
+      thumbs.clear()
+      thumbsVersion.value += 1
+      selected.value = new Set()
       void scan()
     }
   }
@@ -317,12 +425,15 @@ watch(
           </NInput>
           <NButton
             size="medium"
-            :loading="loading"
+            :loading="appStore.isSyncing"
             :disabled="!appStore.activeGameRoot"
-            @click="scan"
+            @click="scan()"
           >
             {{ t('common.refresh') }}
           </NButton>
+          <span v-if="lastSync" class="var-page__sync vt-num" :title="t('pages.varfile.syncSummary', lastSync)">
+            {{ t('pages.varfile.syncSummary', lastSync) }}
+          </span>
           <div class="var-page__toolbar-spacer" />
           <NButton size="small" :disabled="paged.length === 0" @click="toggleAll">{{ t('common.selectAll') }}</NButton>
           <NButton size="small" :disabled="paged.length === 0" @click="invertSelection">
@@ -376,8 +487,8 @@ watch(
             </span>
             <div class="var-card__thumb">
               <img
-                v-if="thumbs.get(pkg.filePath)"
-                :src="thumbs.get(pkg.filePath)"
+                v-if="thumbOf(pkg.filePath)"
+                :src="thumbOf(pkg.filePath)"
                 :alt="pkg.packageName"
                 loading="lazy"
                 class="var-card__thumb-img"
@@ -386,6 +497,16 @@ watch(
                 <NIcon size="22"><AppIcon name="cube" /></NIcon>
               </span>
               <span v-if="pkg.isLatest" class="var-card__latest">latest</span>
+              <button
+                type="button"
+                class="var-card__star"
+                :class="{ 'var-card__star--on': isFavorite(pkg) }"
+                :aria-label="isFavorite(pkg) ? t('pages.varfile.unfavorite') : t('pages.varfile.favorite')"
+                :aria-pressed="isFavorite(pkg)"
+                @click.stop="toggleFavorite(pkg)"
+              >
+                <NIcon size="15"><AppIcon name="star" /></NIcon>
+              </button>
             </div>
             <!-- 原版 grid-name-container(8px) + grid-name（2 行截断、行高 1.4、min-height 2.8em） -->
             <div class="var-card__name">
@@ -413,7 +534,7 @@ watch(
         :hint="loading ? undefined : t('pages.varfile.emptyHint')"
       >
         <template v-if="!loading" #action>
-          <NButton secondary @click="scan">{{ t('common.refresh') }}</NButton>
+          <NButton secondary @click="scan()">{{ t('common.refresh') }}</NButton>
         </template>
       </EmptyState>
     </Panel>
@@ -560,6 +681,15 @@ watch(
   flex: 1;
 }
 
+/* 索引同步摘要：低调的次要信息，不抢按钮视觉 */
+.var-page__sync {
+  overflow: hidden;
+  font-size: var(--vt-font-size-2xs);
+  color: var(--vt-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 内容面板：吃满剩余高度，内部滚动 */
 .var-page__body {
   flex: 1;
@@ -667,6 +797,40 @@ watch(
   color: var(--vt-primary-text);
   background: rgb(0 0 0 / 60%);
   border-radius: var(--vt-radius-sm);
+}
+
+/* 收藏星标（alignment-plan A3）：右下角，未收藏时半透明，已收藏主色实心 */
+.var-card__star {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--vt-bg-elevated) 82%, transparent);
+  color: var(--vt-text-tertiary);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s;
+}
+
+.var-card:hover .var-card__star,
+.var-card:focus-within .var-card__star,
+.var-card__star--on {
+  opacity: 1;
+}
+
+.var-card__star--on {
+  color: var(--vt-primary);
+}
+
+.var-card__star:focus-visible {
+  outline: 2px solid var(--vt-primary);
+  outline-offset: 2px;
 }
 
 /* 名称：原版 grid-name-container padding 8px + grid-name 两行截断

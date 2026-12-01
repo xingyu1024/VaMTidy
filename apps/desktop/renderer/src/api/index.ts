@@ -10,14 +10,29 @@ import type { RendererApi } from '../../../preload'
  * 这里统一按调用方给的泛型收窄；调用点用 `as` 或显式泛型指定期望形状。
  */
 
-/** 窄化后的 API：所有方法返回 Promise<unknown>，由调用处断言具体类型。 */
+/**
+ * 进程边界客户端的类型：**保留 preload 声明的返回类型**。
+ *
+ * 背景（性能计划 S7）：早前这里把所有方法一律降到 `Promise<unknown>`，
+ * 于是 `db/repositories.ts` 只能写 4 个 `read*` helper 逐字段手工校验。
+ * 现在 preload 对高频通道声明了具体返回类型（`VarPackageInfo | null`、
+ * `DepParseResult` 等），这里原样透传即可；只有确实未知的（如 `store.get`）
+ * 继续保持 `unknown`。
+ *
+ * 注意：`unknown` 的通道**仍在**运行期可能是任何形状——类型只是省掉样板，
+ * 不构成校验。真正需要防御的地方（比如把外部数据写进索引）继续显式判断。
+ */
 type AsyncMethods<T> = {
-  [K in keyof T]: T[K] extends (...args: infer A) => unknown ? (...args: A) => Promise<unknown> : T[K]
+  [K in keyof T]: T[K] extends (...args: infer A) => Promise<infer R>
+    ? (...args: A) => Promise<R>
+    : T[K] extends (...args: infer A) => unknown
+      ? (...args: A) => Promise<unknown>
+      : T[K]
 }
 
 export type ApiClient = {
   [K in keyof RendererApi]: RendererApi[K] extends (...args: never[]) => unknown
-    ? (...args: Parameters<RendererApi[K]>) => Promise<unknown>
+    ? (...args: Parameters<RendererApi[K]>) => ReturnType<RendererApi[K]>
     : AsyncMethods<RendererApi[K]>
 }
 

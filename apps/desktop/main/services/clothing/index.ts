@@ -7,14 +7,26 @@ import type {
   ClothingPageResult,
   UnindexedClothingVar
 } from '@vamtidy/contracts'
-import { extractClothingItems, hasClothing } from '@vamtidy/vam-formats'
-import { getVamManifestCache, readZipEntries, zipPool } from '../vam-index'
+import {
+  extractClothingItems,
+  extractVamItems,
+  hasClothing,
+  listVamEntries,
+  listVariantEntries,
+  parseVamMetadata
+} from '@vamtidy/vam-formats'
+import { getVamManifestCache, readZipEntriesCached, zipPool } from '../vam-index'
 import type { ManifestReaderPool, VarManifestCache } from '../vam-index/manifest-cache'
 
 /**
  * 服饰索引服务。
  *
- * 索引以「VAR 内服饰物品目录」为条目，持久化到 userData/clothing-index.json。
+ * 索引**以 `.vam` 为条目粒度**，持久化到 userData/clothing-index.json。
+ *
+ * 粒度这一点被实测改过一次：最初按「物品目录」建索引，扫全库发现
+ * **749 个目录含多份 `.vam`**（最多 69 份），按目录会把一整套鞋部件压成 1 条。
+ * 现在每份 `.vam` 一条；只有连 `.vam` 都没有的纯贴图目录（109 个）回落到目录粒度。
+ *
  * 未索引检测比对 VAR 的 size+mtime：包更新后索引视为过期，重新进入待索引列表。
  * 取数复用 VAR 清单缓存（中央目录），缩略图复用 ZIP 句柄池，不解包整包。
  */
@@ -33,6 +45,10 @@ interface IndexFile {
 
 const SCHEMA_VERSION = 1 as const
 const MAX_THUMB_BYTES = 4 * 1024 * 1024
+/** `.vam` 元数据实测 150–200 字节；给 64 KB 余量防止畸形文件拖库。 */
+const MAX_VAM_BYTES = 64 * 1024
+/** 每物品最多带多少变体进索引（实测最多 452 个，避免索引膨胀）。 */
+const MAX_VARIANTS = 200
 
 function emptyIndex(): IndexFile {
   return { schemaVersion: SCHEMA_VERSION, vars: {} }
@@ -105,8 +121,8 @@ export class ClothingIndexService {
   /**
    * 列出含服饰但尚未索引（或索引过期）的 VAR。
    *
-   * 只用 stat 判过期 + 只读中央目录判服饰（readZipEntries 不写清单缓存），
-   * 避免首检为数千包触发清单缓存写盘 eviction 的 O(n²) 开销；限并发 8。
+   * 只用 stat 判过期 + 读**缓存的**中央目录判服饰（`readZipEntriesCached`
+   * 复用清单缓存，命中时不重新打开 zip）；限并发 8。
    */
   async prepareIndex(root: string): Promise<UnindexedClothingVar[]> {
     const data = await this.load()
@@ -133,7 +149,7 @@ export class ClothingIndexService {
           }
           let entries
           try {
-            entries = await readZipEntries(filePath)
+            entries = await readZipEntriesCached(filePath)
           } catch {
             return // 坏包跳过，不阻塞索引流程
           }
@@ -145,34 +161,135 @@ export class ClothingIndexService {
     return unindexed.sort((a, b) => a.fileName.localeCompare(b.fileName))
   }
 
-  /** 解析单个 VAR 的服饰条目并写入索引。 */
-  async buildIndex(varPath: string): Promise<ClothingItem[]> {
+  /**
+   * 解析服饰条目并写入索引。
+   *
+   * `varPath` 可以是单个路径或一批——批量时**只在最后 persist 一次**
+   * （性能计划 P8）：原实现每处理完一个 VAR 就 `JSON.stringify` 全量索引再写盘，
+   * 索引规模与服饰包数量线性相关，N 个包就是 N × 索引大小 的写盘量。
+   */
+  async buildIndex(varPath: string): Promise<ClothingItem[]>
+  async buildIndex(varPaths: readonly string[]): Promise<ClothingItem[]>
+  async buildIndex(input: string | readonly string[]): Promise<ClothingItem[]> {
+    const paths = typeof input === 'string' ? [input] : input
+    if (paths.length === 0) return []
     const data = await this.load()
-    const manifest = await this.options.manifestCache.get(varPath)
-    const previous = data.vars[varPath]
-    const prevTags = new Map<string, string[]>()
-    for (const item of previous?.items ?? []) prevTags.set(item.internalPath, item.userTags)
+    const out: ClothingItem[] = []
 
-    const items: ClothingItem[] = extractClothingItems(manifest.entries).map((extracted) => ({
-      varPath,
-      internalPath: extracted.internalPath,
-      category: extracted.category,
-      name: extracted.name,
-      creator: extracted.creator,
-      gender: extracted.gender,
-      builtinTags: [extracted.gender],
-      userTags: prevTags.get(extracted.internalPath) ?? [],
-      thumbnailPath: extracted.thumbnailPath
-    }))
+    for (const varPath of paths) {
+      const manifest = await this.options.manifestCache.get(varPath)
+      const previous = data.vars[varPath]
+      const prevTags = new Map<string, string[]>()
+      for (const item of previous?.items ?? []) prevTags.set(item.internalPath, item.userTags)
 
-    data.vars[varPath] = {
-      fileSize: manifest.fileSize,
-      fileMtimeMs: manifest.fileMtimeMs,
-      scannedAt: Date.now(),
-      items
+      // A7 / C-1：读包内 `.vam` 拿 uid + itemType。索引粒度就是 `.vam`，
+      // 只有整包没有 `.vam` 时才回落目录粒度（实测 109 个纯贴图目录）。
+      const vamByPath = await this.readVamMetadata(varPath, manifest.entries)
+      const vamItems = extractVamItems(manifest.entries)
+
+      const items: ClothingItem[] = []
+      for (const extracted of vamItems) {
+        const meta = vamByPath.get((extracted.vamPath ?? '').toLowerCase())
+        // 性别以 `.vam` 的 itemType 为准（实测 105/7,341 个条目路径与 itemType 矛盾）
+        const gender = meta?.gender ?? extracted.gender
+        // 用户标签的键用 `.vam` 路径：同目录多件服饰各存各的标签
+        const tagKey = extracted.vamPath ?? extracted.internalPath
+        const variants = listVariantEntries(manifest.entries, tagKey)
+        items.push({
+          varPath,
+          internalPath: extracted.internalPath,
+          category: extracted.category,
+          // 优先级：displayName → `.vam` 文件名 → 目录名
+          name: meta?.displayName?.trim() || extracted.name,
+          creator: meta?.creatorName?.trim() || extracted.creator,
+          gender,
+          builtinTags: [gender],
+          userTags: prevTags.get(tagKey) ?? prevTags.get(extracted.internalPath) ?? [],
+          ...(extracted.thumbnailPath ? { thumbnailPath: extracted.thumbnailPath } : {}),
+          ...(meta ? { uid: meta.uid, uidKey: meta.uidKey, rawTags: meta.tags } : {}),
+          ...(meta?.itemType ? { itemType: meta.itemType } : {}),
+          ...(extracted.vamPath ? { vamPath: extracted.vamPath } : {}),
+          ...(variants.length > 0 ? { variants: variants.slice(0, MAX_VARIANTS) } : {})
+        })
+      }
+
+      // 没有任何 `.vam` 的目录（纯贴图覆盖包）退回目录粒度，否则整包消失
+      if (vamItems.length === 0) {
+        for (const extracted of extractClothingItems(manifest.entries)) {
+          items.push({
+            varPath,
+            internalPath: extracted.internalPath,
+            category: extracted.category,
+            name: extracted.name,
+            creator: extracted.creator,
+            gender: extracted.gender,
+            builtinTags: [extracted.gender],
+            userTags: prevTags.get(extracted.internalPath) ?? [],
+            ...(extracted.thumbnailPath ? { thumbnailPath: extracted.thumbnailPath } : {})
+          })
+        }
+      }
+
+      data.vars[varPath] = {
+        fileSize: manifest.fileSize,
+        fileMtimeMs: manifest.fileMtimeMs,
+        scannedAt: Date.now(),
+        items
+      }
+      out.push(...items)
     }
+
     await this.persist()
-    return items
+    return out
+  }
+
+  /**
+   * 读包内所有 `.vam`，返回 `物品目录(小写) → 元数据`。
+   *
+   * 只读**元数据条目**（每个 `.vam` 实测 150–200 字节），不碰 `.vab` 网格。
+   * 单个条目解析失败只跳过它，不中断整包——真实库里存在畸形 `.vaj`/`.vam`。
+   */
+  private async readVamMetadata(
+    varPath: string,
+    entries: { path: string }[]
+  ): Promise<Map<string, NonNullable<ReturnType<typeof parseVamMetadata>>>> {
+    const targets = listVamEntries(entries)
+    // 键是 `.vam` 包内路径（小写）：同目录多份 `.vam` 各存各的
+    const out = new Map<string, NonNullable<ReturnType<typeof parseVamMetadata>>>()
+    if (targets.length === 0) return out
+
+    const reader = await this.options.pool.acquire(varPath)
+    try {
+      for (const target of targets) {
+        try {
+          const text = await reader.readText(target.internalPath, MAX_VAM_BYTES)
+          const meta = parseVamMetadata(text)
+          if (meta) out.set(target.internalPath.toLowerCase(), meta)
+        } catch {
+          // 单个条目读不出：该物品退回目录粒度
+        }
+      }
+    } finally {
+      this.options.pool.release(reader)
+    }
+    return out
+  }
+
+  /**
+   * 索引里出现过的所有身份（`uidKey`），供场景引用对撞。
+   *
+   * 只收 `.vam` 解析成功的条目：没有 uid 的目录（纯贴图覆盖包）无法被
+   * 场景引用，混进去只会让匹配结果失真。
+   */
+  async knownUidKeys(): Promise<Set<string>> {
+    const data = await this.load()
+    const keys = new Set<string>()
+    for (const entry of Object.values(data.vars)) {
+      for (const item of entry.items) {
+        if (item.uidKey) keys.add(item.uidKey)
+      }
+    }
+    return keys
   }
 
   async getMeta(): Promise<ClothingCacheMeta> {

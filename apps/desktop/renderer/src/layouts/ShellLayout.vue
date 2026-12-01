@@ -121,7 +121,28 @@ function cycleTheme(): void {
           </NButton>
 
           <div class="app-header__logo" @click="router.push('/launch/start')">
-            <span class="app-header__logo-mark">VT</span>
+            <!-- 应用图标：与 build/icon.png 同一几何（等轴测立方体 + 顶面勾），
+                 图标由 scripts/generate-icon.mjs 生成，这里内联同一形状当品牌标记。 -->
+            <svg class="app-header__logo-mark" viewBox="0 0 24 24" aria-hidden="true">
+              <defs>
+                <linearGradient id="vt-logo-grad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#ff7692" />
+                  <stop offset="1" stop-color="#d83f6d" />
+                </linearGradient>
+              </defs>
+              <rect width="24" height="24" rx="5.4" fill="url(#vt-logo-grad)" />
+              <path d="M12 5.64 18.6 9.19 12 12.74 5.4 9.19Z" fill="#fff" />
+              <path d="M5.4 9.19 12 12.74v5.62L5.4 14.81Z" fill="#fff" fill-opacity=".84" />
+              <path d="M18.6 9.19 12 12.74v5.62l6.6-3.55Z" fill="#fff" fill-opacity=".62" />
+              <path
+                d="m9.79 9.05 1.53 1.44 2.98-2.98"
+                fill="none"
+                stroke="#d63667"
+                stroke-width="1.25"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
             <span class="app-header__logo-text">VaMTidy</span>
           </div>
 
@@ -205,10 +226,36 @@ function cycleTheme(): void {
       </NLayout>
     </div>
 
-    <!-- 底部状态条：原版主色实底 + 白字；个性化页可切换灰色背景 -->
+    <!-- 底部状态条：原版主色实底 + 白字；个性化页可切换灰色背景。
+         内容与 1.2.2 的 AppBottom 一致：`Database: <已入库的包数>`，
+         数字取 PackageDatabase.packagePathTable 的行数（见 appStore.refreshDatabaseCount）。 -->
     <footer class="app-bottom" :class="{ 'app-bottom--gray': appStore.statusBarGray }">
       <div class="app-bottom__inner">
-        <span class="app-bottom__text">{{ appStore.activeGameRoot || t('pages.start.noRoot') }}</span>
+        <span class="app-bottom__text app-bottom__text--bold">
+          Database: <span class="app-bottom__count vt-num">{{ appStore.databasePackageCount }}</span>
+        </span>
+        <!-- 原版 backgroundTasks 段：`│ 正在扫描 x/y`（1.2.2 用 n-divider vertical 分隔）。
+             第二阶段（补依赖）用不同文案，避免用户以为列表还在扫（性能计划 P2/P10）。 -->
+        <template v-if="appStore.librarySync">
+          <span class="app-bottom__divider" aria-hidden="true"></span>
+          <span class="app-bottom__text">
+            {{
+              appStore.syncState.phase === 'dependencies'
+                ? t('shell.syncingDependencies', appStore.librarySync)
+                : t('shell.scanning', appStore.librarySync)
+            }}
+          </span>
+          <!-- 取消按钮（alignment-plan B1）：只有扫描阶段可取消；
+               依赖阶段是纯补数，中断它没有用户价值。 -->
+          <button
+            v-if="appStore.syncState.phase === 'scanning' && !appStore.syncCanceled"
+            type="button"
+            class="app-bottom__cancel"
+            @click="appStore.cancelSync()"
+          >
+            {{ t('shell.cancel') }}
+          </button>
+        </template>
       </div>
     </footer>
   </div>
@@ -272,15 +319,9 @@ function cycleTheme(): void {
 }
 
 .app-header__logo-mark {
-  display: grid;
-  place-items: center;
+  flex: none;
   width: 24px;
   height: 24px;
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--vt-on-primary);
-  background: var(--vt-primary);
-  border-radius: var(--vt-radius-sm);
 }
 
 .app-header__logo-text {
@@ -357,29 +398,74 @@ function cycleTheme(): void {
 
 /* 灰色背景态（原版个性化页「底部状态栏使用灰色背景」开关） */
 .app-bottom--gray {
-  background: var(--vt-bg-sunken);
+  background: var(--vt-status-bg-gray);
 }
 
 .app-bottom--gray .app-bottom__text {
-  color: var(--vt-text-secondary);
+  color: var(--vt-status-text-gray);
 }
 
 .app-bottom__inner {
   display: flex;
-  gap: var(--vt-space-4);
+  gap: var(--vt-space-3);
   align-items: center;
-  justify-content: space-between;
   width: 100%;
   padding: 0 var(--vt-space-5);
+}
+
+/* 原版 n-divider vertical：1px、半透明，随状态条前景色走 */
+.app-bottom__divider {
+  width: 1px;
+  height: 10px;
+  background: color-mix(in srgb, var(--vt-status-text) 30%, transparent);
+}
+
+.app-bottom--gray .app-bottom__divider {
+  background: color-mix(in srgb, var(--vt-status-text-gray) 24%, transparent);
 }
 
 .app-bottom__text {
   overflow: hidden;
   font-size: var(--vt-font-size-sm);
   font-weight: 500;
-  color: var(--vt-on-primary);
+  /* 原版实测 `status-text` 是 rgba(255,255,255,.9)，不是纯黑/纯白 */
+  color: var(--vt-status-text);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 状态条「取消」（alignment-plan B1）：与文字同色，用下划线表示可点，
+ * 不用按钮底，避免在 20px 高的条里显得臃肿。 */
+.app-bottom__cancel {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-status-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  opacity: 0.85;
+}
+
+.app-bottom__cancel:hover {
+  opacity: 1;
+}
+
+.app-bottom__cancel:focus-visible {
+  outline: 2px solid var(--vt-status-text);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+/* 原版 `status-text default-font-bold`：Database 标签比配对的次要文字更重 */
+.app-bottom__text--bold {
+  font-weight: 700;
+}
+
+.app-bottom__count {
+  font-weight: 700;
 }
 </style>
 

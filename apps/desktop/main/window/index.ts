@@ -41,10 +41,35 @@ function openExternalIfAllowed(url: string): void {
   void shell.openExternal(url)
 }
 
-/** 渲染层自身的入口 URL（dev 为 http://localhost:xxxx，打包为 file://）。 */
-function isAppUrl(url: string, appOrigin: string | null): boolean {
-  if (appOrigin && url.startsWith(appOrigin)) return true
-  return url.startsWith('file://')
+/**
+ * 渲染层自身的入口 URL（dev 为 `http://localhost:xxxx`，打包为 `file://`）。
+ *
+ * 回归（性能计划 S8 顺带修的真实缺陷）：原实现用 `url.startsWith(appOrigin)`。
+ * 前缀比较会把 `http://localhost:5173.evil.com` 判成自身页面——虽然
+ * `will-navigate` 之后再被外链白名单兜住，但这层判定本身不该是可绕过的。
+ * 现在解析出 `origin` 做**相等**比较（`URL.origin` 天然不含路径与端口歧义）。
+ *
+ * `file://` 同理：只接受本应用自己的入口文件，不接受任意本地 HTML
+ * （否则渲染层跳到一个被篡改的 `file://` 页面就脱离了 CSP 之外的约束）。
+ */
+function isAppUrl(url: string, appOrigin: string | null, entryFile: string | null): boolean {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return false
+  }
+  if (parsed.protocol === 'file:') {
+    if (!entryFile) return false
+    // 归一化路径后逐字比较，避免 `entry.html?x`、`entry.html/../evil` 之类
+    return decodeURIComponent(parsed.pathname).replace(/\\/g, '/') === entryFile.replace(/\\/g, '/')
+  }
+  if (!appOrigin) return false
+  try {
+    return parsed.origin === new URL(appOrigin).origin
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -57,12 +82,13 @@ function isAppUrl(url: string, appOrigin: string | null): boolean {
  */
 export function installNavigationGuards(
   contents: WebContents,
-  options: { appOrigin?: string | null } = {}
+  options: { appOrigin?: string | null; entryFile?: string | null } = {}
 ): void {
   const appOrigin = options.appOrigin ?? null
+  const entryFile = options.entryFile ?? null
 
   contents.on('will-navigate', (event, url) => {
-    if (isAppUrl(url, appOrigin)) return
+    if (isAppUrl(url, appOrigin, entryFile)) return
     event.preventDefault()
     openExternalIfAllowed(url)
   })
@@ -133,7 +159,9 @@ export function createMainWindow(options: {
 
   // 外链一律用系统浏览器打开，禁止应用内导航；仅白名单主机放行。
   const appOrigin = options.devUrl ? new URL(options.devUrl).origin : null
-  installNavigationGuards(mainWindow.webContents, { appOrigin })
+  // file:// 形态下只认这一个入口文件（见 isAppUrl 的注释）
+  const entryFile = options.rendererHtml.replace(/\\/g, '/')
+  installNavigationGuards(mainWindow.webContents, { appOrigin, entryFile })
 
   // webview 自身的 webContents 也要装守卫（它不经主窗口的 will-navigate）。
   mainWindow.webContents.on('did-attach-webview', (_event, guest) => {

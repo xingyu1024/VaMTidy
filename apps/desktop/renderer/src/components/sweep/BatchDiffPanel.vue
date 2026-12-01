@@ -1,0 +1,214 @@
+<script setup lang="ts">
+import { computed, h, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { NButton, NDataTable, NSelect, NTag, type DataTableColumns } from 'naive-ui'
+import type { DuplicateGroup, VarDiffBatchItem } from '@vamtidy/contracts'
+import { api } from '../../api'
+
+/**
+ * 批量差异对比（alignment-plan B6）。
+ *
+ * 回归：`capsule.varDiffEntriesBatch` 早已实现并有单测，但**没有任何页面
+ * 消费它**——清理页只能一组一组点「对比」。这里把所选组一次性批量对比，
+ * 并按状态筛选，正是原版的「按差异筛选分组」。
+ *
+ * 上限 500 组（与主进程 `varDiffEntriesBatch` 的守卫一致）；每组失败会以
+ * `{ error }` 返回，不打断其余组。
+ */
+
+const props = defineProps<{
+  groups: DuplicateGroup[]
+}>()
+
+const { t } = useI18n()
+
+const running = ref(false)
+const error = ref('')
+const results = ref<BatchRow[]>([])
+
+interface BatchRow {
+  id: string
+  packageName: string
+  status: 'identical' | 'packaging' | 'content-diff' | 'error'
+  added: number
+  removed: number
+  modified: number
+  fileCount: number
+  sizeBytes: number
+  message: string
+}
+
+const MAX_GROUPS = 500
+
+/** 只对比有 ≥2 个成员的组（单个文件无可对比）。 */
+const candidates = computed(() => props.groups.filter((group) => group.files.length >= 2))
+
+const statusOptions = computed(() => [
+  { label: t('pages.sweep.batch.all'), value: 'all' },
+  { label: t('pages.sweep.batch.contentDiff'), value: 'content-diff' },
+  { label: t('pages.sweep.batch.packaging'), value: 'packaging' },
+  { label: t('pages.sweep.batch.identical'), value: 'identical' },
+  { label: t('pages.sweep.batch.error'), value: 'error' }
+])
+const statusFilter = ref<string>('all')
+
+const filtered = computed(() =>
+  statusFilter.value === 'all'
+    ? results.value
+    : results.value.filter((row) => row.status === statusFilter.value)
+)
+
+function toRow(group: DuplicateGroup, item: VarDiffBatchItem): BatchRow {
+  const base = {
+    id: group.id,
+    packageName: group.packageName,
+    fileCount: group.files.length,
+    sizeBytes: group.files.reduce((sum, file) => sum + file.size, 0)
+  }
+  if ('error' in item) {
+    return { ...base, status: 'error', added: 0, removed: 0, modified: 0, message: item.error }
+  }
+  const diff = item.summary.addedCount + item.summary.removedCount + item.summary.modifiedCount
+  if (diff > 0) {
+    return {
+      ...base,
+      status: 'content-diff',
+      added: item.summary.addedCount,
+      removed: item.summary.removedCount,
+      modified: item.summary.modifiedCount,
+      message: ''
+    }
+  }
+  // 条目全等：体积相同才算完全一致，否则只是打包差异
+  const sameSize = item.fileSizeA === item.fileSizeB
+  return {
+    ...base,
+    status: sameSize ? 'identical' : 'packaging',
+    added: 0,
+    removed: 0,
+    modified: 0,
+    message: ''
+  }
+}
+
+function statusTag(row: BatchRow) {
+  const map = {
+    'content-diff': { type: 'warning' as const, label: t('pages.sweep.batch.contentDiff') },
+    packaging: { type: 'info' as const, label: t('pages.sweep.batch.packaging') },
+    identical: { type: 'success' as const, label: t('pages.sweep.batch.identical') },
+    error: { type: 'error' as const, label: t('pages.sweep.batch.error') }
+  }
+  const entry = map[row.status]
+  return h(NTag, { size: 'small', type: entry.type, bordered: false }, { default: () => entry.label })
+}
+
+const columns = computed<DataTableColumns<BatchRow>>(() => [
+  { title: t('pages.sweep.batch.package'), key: 'packageName', ellipsis: { tooltip: true } },
+  { title: t('pages.sweep.batch.status'), key: 'status', width: 130, render: statusTag },
+  {
+    title: t('pages.sweep.batch.counts'),
+    key: 'counts',
+    width: 170,
+    render: (row) =>
+      row.status === 'error'
+        ? row.message
+        : `+${row.added} / -${row.removed} / ~${row.modified}`
+  },
+  {
+    title: t('pages.sweep.batch.files'),
+    key: 'fileCount',
+    width: 90,
+    render: (row) => String(row.fileCount)
+  }
+])
+
+async function run(): Promise<void> {
+  const targets = candidates.value.slice(0, MAX_GROUPS)
+  if (targets.length === 0) return
+  running.value = true
+  error.value = ''
+  try {
+    // 每组取前两个文件对比（组内保留项由用户在列表里另选）
+    const pairs: [string, string][] = targets.map((group) => [
+      group.files[0].filePath,
+      group.files[1].filePath
+    ])
+    const batch = await api.capsule.varDiffEntriesBatch(pairs)
+    results.value = targets.map((group, index) => toRow(group, batch[index]))
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : String(caught)
+    results.value = []
+  } finally {
+    running.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="batch-diff">
+    <div class="batch-diff__bar">
+      <NButton size="small" :loading="running" :disabled="candidates.length === 0" @click="run">
+        {{ t('pages.sweep.batch.run') }}
+      </NButton>
+      <span class="batch-diff__hint vt-num">
+        {{ t('pages.sweep.batch.candidates', { n: candidates.length }) }}
+      </span>
+      <div class="batch-diff__spacer" />
+      <NSelect
+        v-model:value="statusFilter"
+        size="small"
+        class="batch-diff__filter"
+        :options="statusOptions"
+        :disabled="results.length === 0"
+      />
+    </div>
+
+    <p v-if="error" class="batch-diff__error">{{ error }}</p>
+    <NDataTable
+      v-else-if="filtered.length > 0"
+      :columns="columns"
+      :data="filtered"
+      :row-key="(row: BatchRow) => row.id"
+      size="small"
+      :bordered="false"
+      :max-height="360"
+      virtual-scroll
+    />
+    <p v-else class="batch-diff__hint">
+      {{ results.length === 0 ? t('pages.sweep.batch.idle') : t('pages.sweep.batch.none') }}
+    </p>
+  </div>
+</template>
+
+<style scoped>
+.batch-diff {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-2);
+}
+
+.batch-diff__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--vt-space-2);
+}
+
+.batch-diff__spacer {
+  flex: 1;
+}
+
+.batch-diff__filter {
+  width: 160px;
+}
+
+.batch-diff__hint {
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+}
+
+.batch-diff__error {
+  margin: 0;
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-error);
+}
+</style>

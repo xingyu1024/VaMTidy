@@ -9,6 +9,8 @@ import EmptyState from '../../components/common/EmptyState.vue'
 import TagTabs from '../../components/common/TagTabs.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import { api } from '../../api'
+import { queryPackages } from '../../db/repositories'
+import { useAppStore } from '../../stores/app'
 import type { DownloadInfo } from '@vamtidy/contracts'
 
 /**
@@ -27,6 +29,7 @@ import type { DownloadInfo } from '@vamtidy/contracts'
 const { t } = useI18n()
 const router = useRouter()
 const message = useMessage()
+const appStore = useAppStore()
 
 interface DownloadRow {
   id: string
@@ -43,6 +46,8 @@ const activeTab = ref<TabKey>('package')
 const info = ref<DownloadInfo | null>(null)
 const rows = ref<DownloadRow[]>([])
 const missingDeps = ref<string[]>([])
+/** 检索缺失依赖的进度（用户选中若干预设后逐个解析）。 */
+const scanningDeps = ref(false)
 
 const tabs = computed(() => [
   { key: 'package', label: t('pages.download.tabs.package') },
@@ -107,12 +112,99 @@ const counters = computed(() => [
   { key: 'failed', label: t('pages.download.failed'), value: info.value?.failed ?? 0 }
 ])
 
-async function pickVar(): Promise<void> {
-  message.info(t('pages.download.notReady'))
+/**
+ * 检索缺失依赖（alignment-plan B2）。
+ *
+ * 回归：这个标签有完整 UI，但 `missingDeps` 永远是空数组，`pickVar` 只弹
+ * 「未实现」。现在真的算：
+ *
+ * 1. 用户选一个或多个预设（`.vap` / 场景 `.json`）；
+ * 2. 走既有 `capsule.presetDepsBegin/Get` 解析出这些预设引用的包名；
+ * 3. 与 `PackageDatabase` 里已入库的 `creator.packageName` 求差；
+ * 4. 差集即是缺失依赖。
+ *
+ * **不需要新增通道**，全部是既有能力接线。
+ */
+async function pickPreset(): Promise<void> {
+  const root = appStore.activeGameRoot
+  if (!root) {
+    message.warning(t('pages.start.noRoot'))
+    return
+  }
+  // 单选：`path.selectFiles` 不在契约内，另开通道会动 182 基线与守卫。
+  // 缺失依赖检索一次一个预设已够用；批量可选走「指定包下载」标签。
+  const picked = await api.path.selectFile([
+    { name: 'Preset', extensions: ['vap', 'json'] },
+    { name: 'All', extensions: ['*'] }
+  ])
+  if (!picked) return
+  await analyzeMissingDeps([picked], root)
 }
 
-async function pickPreset(): Promise<void> {
-  message.info(t('pages.download.notReadyPreset'))
+async function pickVar(): Promise<void> {
+  const root = appStore.activeGameRoot
+  if (!root) {
+    message.warning(t('pages.start.noRoot'))
+    return
+  }
+  const picked = await api.path.selectFile([{ name: 'VAR', extensions: ['var'] }])
+  if (!picked) return
+  await analyzeMissingDeps([picked], root)
+}
+
+/** 解析给定预设引用的包，与库内已有包求差，结果写进 `missingDeps`。 */
+async function analyzeMissingDeps(files: string[], root: string): Promise<void> {
+  scanningDeps.value = true
+  let sessionId = ''
+  try {
+    const begun = await api.capsule.presetDepsBegin(files)
+    sessionId = begun?.sessionId ?? ''
+    if (!sessionId) {
+      message.error(t('pages.download.depsSessionFailed'))
+      return
+    }
+
+    const referenced = new Set<string>()
+    for (const file of files) {
+      try {
+        const result = await api.capsule.presetDepsGet(sessionId, file)
+        for (const dep of result?.dependencies ?? []) referenced.add(dep)
+      } catch {
+        // 单个预设解析失败跳过，不中断整批
+      }
+    }
+
+    // 库内已有：`creator.packageName`（不含版本号，任一版本即算满足）
+    const installed = new Set<string>()
+    for (const record of await queryPackages(root)) {
+      installed.add(`${record.creator}.${record.packageName}`.toLowerCase())
+    }
+
+    const missing = [...referenced].filter((name) => !installed.has(name.toLowerCase())).sort()
+    missingDeps.value = missing
+    if (missing.length === 0) {
+      message.success(t('pages.download.depsAllPresent', { n: referenced.size }))
+    } else {
+      message.warning(t('pages.download.depsFound', { n: missing.length }))
+    }
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    if (sessionId) await api.capsule.presetDepsEnd(sessionId).catch(() => undefined)
+    scanningDeps.value = false
+  }
+}
+
+/** 导出缺失清单为文本（每行一个包名），供用户拿去找包。 */
+async function exportMissing(): Promise<void> {
+  if (missingDeps.value.length === 0) return
+  try {
+    const content = missingDeps.value.join('\n')
+    const saved = await api.path.saveTextFile('missing-dependencies.txt', content)
+    if (saved) message.success(t('pages.download.depsExported'))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
 }
 
 onMounted(async () => {
@@ -197,7 +289,9 @@ onMounted(async () => {
           :hint="t('pages.download.depsEmptyHint')"
         >
           <template #action>
-            <NButton secondary @click="pickVar">{{ t('pages.download.addVar') }}</NButton>
+            <NButton secondary :loading="scanningDeps" @click="pickPreset">
+              {{ t('pages.download.addPreset') }}
+            </NButton>
           </template>
         </EmptyState>
       </Panel>
@@ -221,7 +315,7 @@ onMounted(async () => {
         </div>
 
         <footer class="download__deps-actions">
-          <NButton size="small" :disabled="missingDeps.length === 0">
+          <NButton size="small" :disabled="missingDeps.length === 0" @click="exportMissing">
             {{ t('pages.download.exportMissing') }}
           </NButton>
           <NButton size="small" :disabled="missingDeps.length === 0">

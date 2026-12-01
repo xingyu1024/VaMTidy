@@ -1,5 +1,12 @@
-import { describe, expect, it } from 'vitest'
-import { assertHostAllowed, isHostAllowed, ALLOWED_HOSTS } from '../../main/net/whitelist'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  assertHostAllowed,
+  clearRuntimeHosts,
+  isHostAllowed,
+  registerRuntimeHost,
+  runtimeHostList,
+  ALLOWED_HOSTS
+} from '../../main/net/whitelist'
 import { AppError, ERROR_CODE } from '@vamtidy/contracts'
 
 describe('网络白名单', () => {
@@ -50,6 +57,56 @@ describe('网络白名单', () => {
   })
 
   it('白名单只有两个主机，防止无意扩大', () => {
+    expect(ALLOWED_HOSTS).toHaveLength(2)
+  })
+})
+
+/**
+ * 运行时追加白名单（alignment-plan B4，LLM 自建端点）。
+ *
+ * 内置清单是代码常量、任何时候不变；只有用户**显式配置**过的 host 才进运行时
+ * 集合。这里守住三件：内置主机仍必须 https、运行时主机允许 http、
+ * 未登记的 host 依旧拒绝。
+ */
+describe('运行时白名单（LLM 自建端点）', () => {
+  afterEach(() => {
+    clearRuntimeHosts()
+  })
+
+  it('登记后的自建端点放行，且允许 http', () => {
+    expect(isHostAllowed('http://127.0.0.1:11434/api/chat')).toBe(false)
+    expect(registerRuntimeHost('http://127.0.0.1:11434')).toBe('127.0.0.1')
+    expect(isHostAllowed('http://127.0.0.1:11434/api/chat')).toBe(true)
+    expect(isHostAllowed('https://127.0.0.1:11434/api/chat')).toBe(true)
+  })
+
+  it('只放行登记过的 host，其它仍然拒绝', () => {
+    registerRuntimeHost('https://llm.internal.example')
+    expect(isHostAllowed('https://llm.internal.example/v1/chat')).toBe(true)
+    expect(isHostAllowed('https://other.internal.example/v1/chat')).toBe(false)
+  })
+
+  it('内置主机不受运行时登记影响，仍强制 https', () => {
+    registerRuntimeHost('https://hub.virtamate.com')
+    expect(isHostAllowed('http://hub.virtamate.com/api')).toBe(false)
+    expect(isHostAllowed('https://hub.virtamate.com/api')).toBe(true)
+  })
+
+  it('非法 URL 登记失败返回 null，且不污染白名单', () => {
+    expect(registerRuntimeHost('not-a-url')).toBeNull()
+    expect(registerRuntimeHost('ftp://example.com')).toBeNull()
+    expect(runtimeHostList()).toEqual([])
+  })
+
+  it('clearRuntimeHosts 清空后旧端点重新被拒', () => {
+    registerRuntimeHost('http://127.0.0.1:8080')
+    expect(isHostAllowed('http://127.0.0.1:8080/x')).toBe(true)
+    clearRuntimeHosts()
+    expect(isHostAllowed('http://127.0.0.1:8080/x')).toBe(false)
+  })
+
+  it('内置主机清单不因运行时登记而增长', () => {
+    registerRuntimeHost('https://anything.example')
     expect(ALLOWED_HOSTS).toHaveLength(2)
   })
 })
