@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NCheckbox, NModal } from 'naive-ui'
+import { NButton, NCheckbox, NModal, NProgress } from 'naive-ui'
 import type { UnindexedClothingVar } from '@vamtidy/contracts'
 
 /**
@@ -36,6 +36,13 @@ watch(
 )
 
 const selectedPaths = computed(() => props.vars.filter((v) => checked.value.has(v.varPath)).map((v) => v.varPath))
+
+/** O-4：索引是逐包串行写的，进度条按已完成数算；未知总数时走不确定态。 */
+const percent = computed(() => {
+  const total = props.vars.length
+  if (total === 0) return null
+  return Math.round(((props.done ?? 0) / total) * 100)
+})
 
 function toggle(path: string, value: boolean): void {
   const next = new Set(checked.value)
@@ -84,9 +91,17 @@ function start(): void {
 
     <template #footer>
       <div class="idx-modal__footer">
-        <span v-if="indexing" class="idx-modal__progress vt-num">
-          {{ t('pages.clothing.indexModal.progress', { done: done ?? 0, total: vars.length }) }}
-        </span>
+        <div v-if="indexing" class="idx-modal__progress">
+          <NProgress
+            type="line"
+            :percentage="percent ?? 0"
+            :show-indicator="false"
+            :height="6"
+          />
+          <span class="idx-modal__progress-text vt-num">
+            {{ t('pages.clothing.indexModal.progress', { done: done ?? 0, total: vars.length }) }}
+          </span>
+        </div>
         <span v-else class="idx-modal__spacer" />
         <NButton size="small" :disabled="indexing" @click="skip">
           {{ t('pages.clothing.indexModal.skip') }}
@@ -161,8 +176,20 @@ function start(): void {
 }
 
 .idx-modal__progress {
+  display: flex;
   flex: 1;
+  gap: var(--vt-space-2);
+  align-items: center;
   font-size: var(--vt-font-size-sm);
   color: var(--vt-text-tertiary);
+}
+
+.idx-modal__progress :deep(.n-progress) {
+  flex: 1;
+}
+
+.idx-modal__progress-text {
+  flex: none;
+  font-variant-numeric: tabular-nums;
 }
 </style>

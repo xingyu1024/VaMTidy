@@ -45,6 +45,7 @@ import {
   type HiddenFilter
 } from '../../utils/var-filter'
 import { formatBytes } from '../../utils/format'
+import { useColumnWidths } from '../../utils/column-widths'
 
 /**
  * VAR 文件浏览。
@@ -516,7 +517,11 @@ watch(paged, (list) => void loadThumbs(list), { immediate: true })
 
 // 表格视图不需要缩略图；卡片视图首屏即补齐当前页
 
-const columns = computed<DataTableColumns<VarPackageInfo>>(() => [
+// O-5：列宽可拖拽并记忆（原版只给省略号，长包名必须点开）。
+const columnWidths = useColumnWidths('vamtidy.varfile.columns')
+
+const columns = computed<DataTableColumns<VarPackageInfo>>(() =>
+  columnWidths.applyWidths([
   {
     title: '',
     key: 'select',
@@ -528,24 +533,38 @@ const columns = computed<DataTableColumns<VarPackageInfo>>(() => [
         'onUpdate:checked': () => toggleSelect(row)
       })
   },
-  { title: t('pages.varfile.fileName'), key: 'fileName', ellipsis: { tooltip: true } },
-  { title: t('pages.varfile.creator'), key: 'creator', width: 140, ellipsis: { tooltip: true } },
+  {
+    title: t('pages.varfile.fileName'),
+    key: 'fileName',
+    minWidth: 180,
+    ellipsis: { tooltip: true }
+  },
+  {
+    title: t('pages.varfile.creator'),
+    key: 'creator',
+    width: 140,
+    minWidth: 80,
+    ellipsis: { tooltip: true }
+  },
   {
     title: t('pages.varfile.version'),
     key: 'version',
     width: 90,
+    minWidth: 70,
     render: (row) => h('span', null, `${row.version}${row.isLatest ? '.latest' : ''}`)
   },
   {
     title: t('pages.varfile.size'),
     key: 'size',
     width: 100,
+    minWidth: 70,
     render: (row) => formatBytes(row.size)
   },
   {
     title: t('pages.varfile.contentTypes'),
     key: 'contentTypes',
     width: 160,
+    minWidth: 100,
     render: (row) =>
       row.contentTypes.length === 0
         ? null
@@ -560,6 +579,7 @@ const columns = computed<DataTableColumns<VarPackageInfo>>(() => [
     title: t('pages.varfile.favorite'),
     key: 'favorite',
     width: 72,
+    minWidth: 60,
     render: (row) =>
       h(
         NButton,
@@ -577,7 +597,8 @@ const columns = computed<DataTableColumns<VarPackageInfo>>(() => [
         { icon: () => h(NIcon, { size: 15 }, () => h(AppIcon, { name: 'star' })) }
       )
   }
-])
+  ] as DataTableColumns<VarPackageInfo>).map((column) => ({ ...column, resizable: true }))
+)
 
 async function scan(force = false): Promise<void> {
   const root = appStore.activeGameRoot
@@ -766,6 +787,7 @@ watch(
           size="small"
           :max-height="560"
           virtual-scroll
+          @unstable-column-resize="columnWidths.onColumnResize"
         />
         <!-- 卡片网格：原版 grid-card（圆角 4px、90% 缩略图、悬停 3D + 光泽） -->
         <div v-else class="var-grid">

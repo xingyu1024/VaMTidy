@@ -446,6 +446,21 @@ T1 由各页直接用 `Panel` 组合（工具栏/主体/底部条各自一张卡
 | O-9 | 通用 | 深色下滚动条 5px 偏细，难抓取 | 视觉仍 5px，但用 `scrollbar-gutter: stable` + 轨道加透明边距把可点区做成 10px（`::-webkit-scrollbar` 设 10px，thumb 用 `border: 2.5px solid transparent` + `background-clip: padding-box` 保持视觉 5px） | 拖动成功率（人工） | 低 |
 | O-10 | 预设 | 缺失依赖只显示数量 | 数量 + 悬浮列出前 5 个 + 「查看全部」 | 定位缺失包点击 −1 | 低 |
 
+**O-1～O-10 落地状态（2026-12-02 复核）**：
+
+| # | 状态 | 落点 |
+| --- | --- | --- |
+| O-1 | 已落地 | `ShellLayout.vue` 固定工具栏/底部条，主体独立滚动 |
+| O-2 | 已落地 | `SweepPage.vue` 左选项 + 右结果 + 常驻底部汇总 |
+| O-3 | 已落地 | 删除按钮 `type="error"` + `dialog.warning` 二次确认（清理/预设/合集/库目录） |
+| O-4 | **已补全** | `TaskProgress` 覆盖库扫描、分类分析/执行、**变形扫描**（`morphProgress`）、**服饰索引**（`ClothingIndexModal` 进度条）、**批量差异**（`BatchDiffPanel` 订阅 `push.download.message` 的 `scope: 'varDiff'`）；下载队列用逐行 `NProgress` + 取消按钮 |
+| O-5 | **已补全** | `utils/column-widths.ts` + `VarFilePage` 全列 `resizable`，宽度落 localStorage（`vamtidy.varfile.columns`）；`minWidth` 防拖到不可用 |
+| O-6 | **已补全** | `ClothingCard.vue`：`NPopover :delay="240"` 显示名称/创建者/类型/uid/标签/使用率/变体数/体积 |
+| O-7 | 失效 | 统计页只有真实扫描数据，无演示态，无需横幅 |
+| O-8 | **已补全** | 清理页五个标签、预设、服饰、Var、合集、收藏、按需启动的空态全部带可执行按钮 |
+| O-9 | 已落地 | `tokens.css` 滚动条视觉 5px / 可点 10px |
+| O-10 | **已补全** | `DepsMissingPopover.vue`：浮层列前 5 + 「查看全部」弹窗（完整清单 + 复制），表格与卡片两种视图共用 |
+
 **不做**的优化（会破坏等价性）：
 
 - 不改菜单结构、不合并页面、不新增一级入口。
@@ -661,6 +676,8 @@ U0/U1 是全局前置，先做；U2 影响面最大，需一页一页迁。
 | 预设扫描 | **已接入**。`PresetPage` 的 `rows` 与依赖缺口标记使用真实解析结果 |
 | 统计聚合 | **已接入基础指标 + 评分/趋势**。`DataStatisticsPage` 复用同一扫描结果，展示 VAR 数、字节、作者、重复占用、多版本包与大小分布；评分落 `varAnnotationTable`，趋势快照落 `StatisticsDatabase`（2026-12-01） |
 | 服饰索引 | **已接入（2026-11-29，P7 首版）**。`ClothingPage` 走 `clothing.getCachePage/getCacheMeta` 真实索引；进入页 `prepareIndex` 检测未索引 VAR 弹「跳过/开始索引」；缩略图经 `clothing.getThumbnail` 读包内图片转 base64；性别侧栏 + 搜索 + 分页 + 用户标签回写。已升级为 `.vam` 粒度并补「原文」抽屉（2026-11-30，D-25）；跨包去重/使用率/材质替换/体积归因/预设图已补（C-3…C-7，2026-12-01）；变体缩略图/变体浏览已补（C-2，2026-12-01） |
+| 散装服饰盘点 | **已接入（2026-12-02）**。`ClothingLooseModal` 走 `clothing.parseCustom` 读 `Custom/Clothing` 下不在 VAR 里的 `.vam`；逐目录实测体积、按 `.vam` 同名主干配对缩略图、畸形文件计入 `invalid` 而不是当 0 件；来源徽章显示「本地」 |
+| 包内容速览 | **已接入（2026-12-02）**。`clothing.getCachePage` 随分页返回 `varSummaries`（只覆盖当前页的包），「按Var查看」的组头显示 `N 件服饰 · M 个变体 · K 个材质包 · 体积` |
 | 依赖解析 | **已接入（2026-11-30，B2）**。选预设后经 `presetDepsBegin/Get` 与包索引求差，填充 `DownloadPage` 的 `missingDeps`，可导出缺失清单 |
 | 下载队列 | **已接入（2026-12-01，A1）**。`DownloadPage` 订阅下载推送；指定包名经 Hub 解析后走进程内 HTTP 队列（进度/速度/ETA/重试/跳过），或按批次在外部浏览器打开；本地 `.var` 复制进 `AddonPackages`；完成后强制同步库索引。第三方 CDN 受白名单限制（D-30） |
 | 开始页库根与启动 | **已接入**。开始页与顶栏共用 `useGameLaunch`；自动/自定义目标经路径守卫后调用 `shell.openPath`，不拼命令行 |

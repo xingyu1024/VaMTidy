@@ -132,6 +132,14 @@ interface MorphRow {
 const morphRows = ref<MorphRow[]>([])
 const morphRunning = ref(false)
 const expandedMorph = ref<string[]>([])
+/** O-4：变形扫描进度（逐包串行，done/total + 当前包名）。 */
+const morphProgress = ref<{ done: number; total: number; current: string } | null>(null)
+
+const morphPercent = computed(() => {
+  const progress = morphProgress.value
+  if (!progress || progress.total === 0) return null
+  return Math.round((progress.done / progress.total) * 100)
+})
 
 const morphTotal = computed(() =>
   morphRows.value.reduce((sum, row) => sum + row.summary.morphCount, 0)
@@ -161,6 +169,7 @@ async function runMorphScan(): Promise<void> {
       candidates.map((row) => row.varPath)
     )) as { sessionId: string }
     const rows: MorphRow[] = []
+    morphProgress.value = { done: 0, total: candidates.length, current: candidates[0]?.fileName ?? '' }
     for (const candidate of candidates) {
       try {
         const summary = (await api.capsule.morphAnalyze(
@@ -180,6 +189,12 @@ async function runMorphScan(): Promise<void> {
         })
       } catch {
         // 单个包失败不中断整批（坏包/权限不足都可能）
+      } finally {
+        morphProgress.value = {
+          done: (morphProgress.value?.done ?? 0) + 1,
+          total: candidates.length,
+          current: candidate.fileName
+        }
       }
     }
     await api.capsule.morphEnd(sessionId)
@@ -189,6 +204,7 @@ async function runMorphScan(): Promise<void> {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
     morphRunning.value = false
+    morphProgress.value = null
   }
 }
 
@@ -1215,7 +1231,14 @@ watch(
         v-else-if="!hasRoot"
         :description="t('pages.sweep.needRoot')"
         :hint="t('pages.sweep.needRootHint')"
-      />
+      >
+        <template #action>
+          <NButton type="primary" @click="router.push('/resources/libraryDir')">
+            {{ t('pages.sweep.goLibrary') }}
+          </NButton>
+        </template>
+      </EmptyState>
+      <!-- 数据为空时工具条的「刷新」就在同一屏，空态只说明原因，不再放重复按钮 -->
       <EmptyState
         v-else
         :description="t('pages.sweep.oldEmpty')"
@@ -1250,7 +1273,13 @@ watch(
         v-else-if="!hasRoot"
         :description="t('pages.sweep.needRoot')"
         :hint="t('pages.sweep.needRootHint')"
-      />
+      >
+        <template #action>
+          <NButton type="primary" @click="router.push('/resources/libraryDir')">
+            {{ t('pages.sweep.goLibrary') }}
+          </NButton>
+        </template>
+      </EmptyState>
       <EmptyState
         v-else
         :description="t('pages.sweep.unusedEmpty')"
@@ -1268,6 +1297,17 @@ watch(
           {{ t('pages.sweep.morphCount', { pkgs: morphRows.length, items: morphTotal }) }}
         </span>
       </template>
+
+      <TaskProgress
+        v-if="morphRunning && morphProgress"
+        :percent="morphPercent"
+        :done="morphProgress.done"
+        :total="morphProgress.total"
+        :current="morphProgress.current"
+        :label="t('pages.sweep.morphScanning')"
+        :stoppable="false"
+        class="sweep__morph-progress"
+      />
 
       <div v-if="morphRows.length > 0" class="sweep__list">
         <div v-for="row in morphRows" :key="row.varPath" class="sweep__morph">
@@ -1308,7 +1348,13 @@ watch(
         v-else-if="!hasRoot"
         :description="t('pages.sweep.needRoot')"
         :hint="t('pages.sweep.needRootHint')"
-      />
+      >
+        <template #action>
+          <NButton type="primary" @click="router.push('/resources/libraryDir')">
+            {{ t('pages.sweep.goLibrary') }}
+          </NButton>
+        </template>
+      </EmptyState>
       <EmptyState
         v-else
         :description="t('pages.sweep.morphEmpty')"
@@ -1486,7 +1532,13 @@ watch(
         v-else-if="!hasRoot"
         :description="t('pages.sweep.needRoot')"
         :hint="t('pages.sweep.needRootHint')"
-      />
+      >
+        <template #action>
+          <NButton type="primary" @click="router.push('/resources/libraryDir')">
+            {{ t('pages.sweep.goLibrary') }}
+          </NButton>
+        </template>
+      </EmptyState>
       <EmptyState
         v-else-if="classifyRunning"
         :description="t('pages.sweep.classifyAnalyzing')"

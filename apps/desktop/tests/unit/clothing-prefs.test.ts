@@ -64,15 +64,13 @@ describe('服饰 .prefs 旁车', () => {
     const root = mkdtempSync(join(tmpdir(), 'vamtidy-prefs-loose-'))
     const dir = join(root, 'Custom', 'Clothing', 'Female', 'Acme', 'DressA')
     mkdirSync(dir, { recursive: true })
-    writeFileSync(
-      join(dir, 'Dress.vam'),
-      JSON.stringify({
-        itemType: 'ClothingFemale',
-        uid: 'Acme:DressA',
-        displayName: 'Loose Dress',
-        creatorName: 'Acme'
-      })
-    )
+    const vamBody = JSON.stringify({
+      itemType: 'ClothingFemale',
+      uid: 'Acme:DressA',
+      displayName: 'Loose Dress',
+      creatorName: 'Acme'
+    })
+    writeFileSync(join(dir, 'Dress.vam'), vamBody)
     writeFileSync(
       join(dir, 'Dress.prefs'),
       JSON.stringify({ replaceBuiltInTags: 'false', userTags: 'loose, summer' })
@@ -81,6 +79,50 @@ describe('服饰 .prefs 旁车', () => {
     expect(result.items).toHaveLength(1)
     expect(result.items[0]?.userTags).toEqual(['loose', 'summer'])
     expect(result.items[0]?.replaceBuiltInTags).toBeUndefined()
+  })
+
+  it('散装盘点：source=custom、体积实测、缩略图按 .vam 同名主干配对', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vamtidy-loose-scan-'))
+    const dir = join(root, 'Custom', 'Clothing', 'Female', 'Acme', 'DressA')
+    mkdirSync(dir, { recursive: true })
+    const vamBody = JSON.stringify({
+      itemType: 'ClothingFemale',
+      uid: 'Acme:DressA',
+      displayName: 'Loose Dress',
+      creatorName: 'Acme'
+    })
+    writeFileSync(join(dir, 'Dress.vam'), vamBody)
+    // 与 .vam 同名主干的图优先；目录里另有一张更早的图，不能被选走
+    writeFileSync(join(dir, 'aaa_first.png'), 'png')
+    writeFileSync(join(dir, 'Dress.jpg'), 'jpeg-bytes')
+    writeFileSync(join(dir, 'Dress_Red.vap'), '{}')
+    writeFileSync(join(dir, 'tex.png'), 'x'.repeat(64))
+
+    const result = await parseLooseClothing(root)
+    expect(result.invalid).toBe(0)
+    expect(result.items).toHaveLength(1)
+    const item = result.items[0]!
+    expect(item.source).toBe('custom')
+    expect(item.thumbnailPath).toBe('Custom/Clothing/Female/Acme/DressA/Dress.jpg')
+    // 体积是目录内全部文件之和（散装没有 ZIP 中央目录可查），含 .vam 本身
+    const expected =
+      Buffer.byteLength(vamBody) +
+      Buffer.byteLength('jpeg-bytes') +
+      Buffer.byteLength('png') +
+      Buffer.byteLength('{}') +
+      64
+    expect(item.sizeBytes).toBe(expected)
+    expect(item.variants?.map((v) => v.name)).toEqual(['Dress_Red'])
+  })
+
+  it('散装盘点：畸形 .vam 计入 invalid，不当成 0 件', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'vamtidy-loose-invalid-'))
+    const dir = join(root, 'Custom', 'Clothing', 'Male', 'Acme', 'Broken')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'Broken.vam'), '{ not json')
+    const result = await parseLooseClothing(root)
+    expect(result.items).toHaveLength(0)
+    expect(result.invalid).toBe(1)
   })
 
   it('损坏文件视为未找到；标签去重且保序', async () => {

@@ -1,7 +1,9 @@
 # 服饰资源设计 + VaM 使用痛点与功能建议
 
 > 状态：**设计与建议文档，不含代码改动**。实测日 2026-11-30。
-> **实施状态（2026-12-01）**：C-1、C-2、C-3…C-7 全部完成；C-2 的变体归属、
+> **实施状态（2026-12-02）**：C-1、C-2、C-3…C-7 全部完成；§4.2 包内容速览与
+> §4.6 本地散装盘点已接入 UI（`ClothingCard` / `ClothingLooseModal`，见 §10）；
+> C-2 的变体归属、
 > 逐变体缩略图与变体浏览器已落地（见 §9）；P8 标签 `.prefs` 旁车已落地。
 > 取证方式：直接扫描本机真实 VaM 库 `F:/VAM`，逐个解包读 `AddonPackages/**/*.var` 内的
 > 中央目录与 `.vam` / `.vaj` / `.vap` 真实内容，并读取 `Custom/` 下的散装资产与
@@ -583,3 +585,21 @@ enabled 引用去重 **500** 个 internalId，与 §0 的 68 / 500 一致。
 `clothing-prefs.test.ts`（4）、`packages/vam-formats/tests/clothing.test.ts`（19）；
 `clothing-index.spec.ts` E2E（真实 Electron：3 个 VAR + 1 个预设 →
 重复组/预设引用/材质替换/体积归因/变体缩略图 + P8 `.prefs` 旁车链路）。
+
+## 10. 后续落地（2026-12-02）
+
+| 设计项 | 状态 | 落点 |
+| --- | --- | --- |
+| §4.2 包内容速览 | **已实现** | `clothing.getCachePage` 随分页返回 `varSummaries`（`ClothingVarSummary`：件数/变体/材质/体积，只算当前页的包）；「按Var查看」组头渲染成 `1 件服饰 · 2 个变体 · 1 个材质包 · 45 MB` |
+| §4.6 本地散装盘点 | **已实现** | `clothing.parseCustom` → `ClothingLooseModal`：列清单、逐目录实测体积、按 `.vam` 同名主干配对缩略图、`invalid` 如实展示；来源徽章「本地」；只读，不提供搬运 |
+| O-6 卡片悬停浮层 | **已实现** | `ClothingCard.vue`（NPopover，240ms）：名称 / 创建者 / itemType / uid / 标签 / 使用率 / 变体数 / 体积 |
+
+**刻意不做的**：
+
+- 散装服饰一键搬进 `AddonPackages`：散装路径会被场景与预设的 `id` 字段引用，
+  搬动会让已有引用失配；盘点页只读并给「打开目录」。
+- 重复 uid 的整包删除（Q2 仍待决策）：C-3 保持只检测。
+
+**验证**：`clothing-index.test.ts`（18 条，含 `varSummaries` 两条）、
+`clothing-prefs.test.ts`（6 条，含散装 `source`/体积/缩略图与 `invalid` 两条）、
+E2E `clothing-index.spec.ts` 新增 O-6 悬停、散装盘点、§4.2 速览三条（13 条全绿）。

@@ -9,6 +9,7 @@ import type {
   ClothingVariantEntry,
   ClothingVariantPageRequest,
   ClothingVariantPageResult,
+  ClothingVarSummary,
   UnindexedClothingVar
 } from '@vamtidy/contracts'
 import {
@@ -633,7 +634,44 @@ export class ClothingIndexService {
 
     const total = items.length
     const start = (page - 1) * pageSize
-    return { items: items.slice(start, start + pageSize), total, page, pageSize }
+    const pageItems = items.slice(start, start + pageSize)
+    return {
+      items: pageItems,
+      total,
+      page,
+      pageSize,
+      varSummaries: this.summariesFor(pageItems)
+    }
+  }
+
+  /**
+   * 服饰设计 §4.2：当前页涉及的 VAR 的构成摘要。
+   *
+   * 只算当前页出现的包（≤100 个），不遍历整库——按 4k 包全量返回会让
+   * 每次筛选的 IPC 响应多出几百 KB，而页面一次只渲染 20–100 条。
+   */
+  private summariesFor(items: readonly ClothingItem[]): Record<string, ClothingVarSummary> {
+    const out: Record<string, ClothingVarSummary> = {}
+    const wanted = new Set(items.map((item) => item.varPath))
+    for (const varPath of wanted) {
+      const entry = this.data?.vars[varPath]
+      if (!entry) continue
+      let clothing = 0
+      let variants = 0
+      let textures = 0
+      let sizeBytes = 0
+      for (const item of entry.items) {
+        sizeBytes += item.sizeBytes ?? 0
+        if (item.textureOnly) {
+          textures += 1
+          continue
+        }
+        clothing += 1
+        variants += item.variants?.length ?? 0
+      }
+      out[varPath] = { clothing, variants, textures, sizeBytes }
+    }
+    return out
   }
 
   /**

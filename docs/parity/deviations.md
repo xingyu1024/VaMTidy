@@ -894,6 +894,34 @@ getCachePage / updateCacheItem / getCache / setCache / unloadCache` 一整套。
 
 ---
 
+## D-35 界面优化 O-4/O-5/O-6/O-8/O-10 的落地口径
+
+**原版行为**：长任务只有转圈；表格列宽固定；服饰卡片只有 `title` 原生提示；
+空态只有「暂无数据」；预设缺失依赖只显示数字。
+
+**本仓处理**：
+
+- **O-4**：`TaskProgress` 覆盖库扫描、分类分析与执行、变形扫描（`morphProgress`）、
+  服饰索引（`ClothingIndexModal` 进度条）；批量差异订阅 `push.download.message`
+  的 `{ scope: 'varDiff', done, total }`（D-21 的既有推送）显示进度条。
+  变形扫描与服饰索引**不可中断**（逐包串行、单包内无中断点），因此 `stoppable=false`。
+- **O-5**：`utils/column-widths.ts` 把 naive-ui 的 `onUnstableColumnResize` 宽度按列 key
+  落 localStorage（`vamtidy.varfile.columns`），只对 `VarFilePage` 生效。
+  保存的是**限制后**宽度（`limitedWidth`），避免回填时越界。
+- **O-6**：`ClothingCard.vue` 用 `NPopover :delay="240"` 显示名称/创建者/类型/uid/
+  标签/使用率/变体数/体积；浮层挂 body，不被滚动容器裁切。
+- **O-8**：空态补动作按钮，但**不与同屏工具条重复**——清理页 old/unused/morph/classify
+  的「刷新/开始分析」就在工具条或左栏，空态只说明原因。
+- **O-10**：`DepsMissingPopover.vue` 浮层列前 5 个 + 「查看全部」弹窗（完整清单 + 复制）。
+  每行最多保留 200 个缺失包名，超出只显示总数（避免大库把 4k 个包名塞进渲染层）。
+
+**理由**：这五条是 `ui-ux-design.md` §6 明示的「等价之上的效率优化」，不影响
+与原版的版面结构；唯一可感知差异是多出的进度条/浮层/按钮。
+
+**影响**：无破坏性；列宽与浮层都是纯前端状态，不进契约。
+
+---
+
 ## 差异汇总（按影响面排序）
 
 | 编号 | 差异 | 用户可感知 | 合规相关 |
@@ -931,6 +959,7 @@ getCachePage / updateCacheItem / getCache / setCache / unloadCache` 一整套。
 | D-32 | AddonPackages 自动分类：dry-run/不覆盖/台账 + 撤销（原版无） | 是（新标签） | 否 |
 | D-33 | 服饰 C-3…C-7：重复/使用率/体积/材质/预设图（原版无） | 是（新标签） | 否 |
 | D-34 | 服饰缓存以分页接口为准，getCache/setCache/unloadCache 兼容占位 | 否 | 否 |
+| D-35 | 界面优化 O-4/O-5/O-6/O-8/O-10（进度/列宽/浮层/空态动作） | 是（多出控件） | 否 |
 | D-26 | 逐页像素级复核（固定操作条/卡片密度/缩略图/方案与来源树改为真实实现） | 是（版面与信息密度） | 否 |
 
 

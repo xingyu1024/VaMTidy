@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, h, ref } from 'vue'
+import { computed, h, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NDataTable, NSelect, NTag, type DataTableColumns } from 'naive-ui'
+import { NButton, NDataTable, NProgress, NSelect, NTag, type DataTableColumns } from 'naive-ui'
 import { ERROR_CODE, type DuplicateGroup, type VarDiffBatchItem } from '@vamtidy/contracts'
 import { api } from '../../api'
 
@@ -28,6 +28,25 @@ const canceled = ref(false)
 const sessionId = ref('')
 const error = ref('')
 const results = ref<BatchRow[]>([])
+/** O-4：主进程每组完成时推 `{ scope: 'varDiff', done, total }`（D-21）。 */
+const progress = ref<{ done: number; total: number } | null>(null)
+
+const percent = computed(() =>
+  progress.value && progress.value.total > 0
+    ? Math.round((progress.value.done / progress.value.total) * 100)
+    : null
+)
+
+// 与下载页共用 push.download.message；只认 varDiff 作用域，字符串文案直接忽略。
+const unsubscribeProgress = api.download.onMessage((payload) => {
+  if (typeof payload !== 'object' || payload === null) return
+  const message = payload as { scope?: unknown; done?: unknown; total?: unknown }
+  if (message.scope !== 'varDiff') return
+  if (typeof message.done !== 'number' || typeof message.total !== 'number') return
+  progress.value = { done: message.done, total: message.total }
+})
+
+onBeforeUnmount(() => unsubscribeProgress())
 
 interface BatchRow {
   id: string
@@ -134,6 +153,7 @@ async function run(): Promise<void> {
   canceled.value = false
   error.value = ''
   results.value = []
+  progress.value = { done: 0, total: Math.min(targets.length, MAX_GROUPS) }
   try {
     // 每组取前两个文件对比（组内保留项由用户在列表里另选）
     const pairs: [string, string][] = targets.map((group) => [
@@ -152,6 +172,7 @@ async function run(): Promise<void> {
     running.value = false
     canceling.value = false
     sessionId.value = ''
+    progress.value = null
   }
 }
 
@@ -189,6 +210,13 @@ async function cancel(): Promise<void> {
         :options="statusOptions"
         :disabled="results.length === 0"
       />
+    </div>
+
+    <div v-if="running" class="batch-diff__progress">
+      <NProgress type="line" :percentage="percent ?? 0" :show-indicator="false" :height="6" />
+      <span v-if="progress" class="batch-diff__progress-text vt-num">
+        {{ progress.done }} / {{ progress.total }}
+      </span>
     </div>
 
     <p v-if="error" class="batch-diff__error">{{ error }}</p>
@@ -232,6 +260,22 @@ async function cancel(): Promise<void> {
 
 .batch-diff__hint {
   font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+}
+
+.batch-diff__progress {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+}
+
+.batch-diff__progress :deep(.n-progress) {
+  flex: 1;
+}
+
+.batch-diff__progress-text {
+  flex: none;
+  font-size: var(--vt-font-size-2xs);
   color: var(--vt-text-tertiary);
 }
 

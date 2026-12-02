@@ -305,7 +305,13 @@ watch(
             v-if="schemes.length === 0"
             :description="t('pages.demand.emptyScheme')"
             :hint="t('pages.demand.emptySchemeHint')"
-          />
+          >
+            <template #action>
+              <NButton type="primary" @click="showNew = true">
+                {{ t('pages.demand.newScheme') }}
+              </NButton>
+            </template>
+          </EmptyState>
 
           <div v-else class="demand__groups">
             <div v-for="entry in [{ id: '', name: t('pages.demand.ungrouped', { n: ungroupedCount }) }, ...groups]" :key="entry.id" class="demand__group">

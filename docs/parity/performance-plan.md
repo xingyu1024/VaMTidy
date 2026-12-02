@@ -536,6 +536,13 @@ graph LR
 | 构建产物 JS | 57 文件 / 2.33 MB，入口 1,094 KB |
 | 构建产物 CSS | 31 文件 / 123 KB |
 
-**回归基线建议**（尚未实现）：把上面几行做成 `scripts/perf-baseline.mjs`，
-输出 JSON 对比上次结果；不进 `pnpm test`（依赖真实库、耗时分钟级），
-由人手动跑。这样改 P1/P2 时能量化收益，而不是只看「感觉快了」。
+**回归基线（2026-12-02 已实现）**：`scripts/perf-baseline.mjs`。
+
+```bash
+node scripts/perf-baseline.mjs --root "F:/VAM"            # 默认写 perf-baseline.json
+node scripts/perf-baseline.mjs --root "F:/VAM" --out x.json
+```
+
+输出并对比四组数字：串行/并发遍历、全量 stat、40 个包的中央目录解析；
+与上次结果做百分比对比。**不进 `pnpm test`**（依赖真实库、分钟级），由人手动跑。
+不依赖 electron 或构建产物，改 P1/P2/P9 前后各跑一次即可量化收益。

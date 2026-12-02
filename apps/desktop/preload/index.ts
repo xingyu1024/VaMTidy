@@ -23,7 +23,7 @@ import {
   type ClothingInsights,
   type ClothingVariantPageRequest,
   type ClothingVariantPageResult,
-  type ClothingItem,
+  type ClothingLooseResult,
   type HubPackageInfo,
   type MorphItem,
   type MorphSummary,
@@ -239,7 +239,7 @@ const api = {
       invoke(CHANNEL.clothingGetThumbnailBatch, requests),
     /** 游戏目录下散装 `.vam`（不在 VAR 里），与 VAR 索引分开返回 */
     parseCustom: (gameRoot: string) =>
-      invoke<{ items: ClothingItem[]; invalid: number }>(CHANNEL.clothingParseCustom, gameRoot),
+      invoke<ClothingLooseResult>(CHANNEL.clothingParseCustom, gameRoot),
     /** 扫场景 / 服饰预设 JSON，抽出全部服饰引用（去重，按 internalId） */
     scanForeignScene: (files: string | string[]) =>
       invoke<SceneClothingRef[]>(CHANNEL.clothingScanForeignScene, files),

@@ -413,3 +413,182 @@ test('服饰深水区：重复 uid / 预设引用 / 材质替换 / 体积归因 
     await shutdownAndCleanup(app, [userDataDir, root])
   }
 })
+
+test('O-6：服饰卡片悬停 240ms 后浮层显示名称/创建者/标签/变体', async () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'vamtidy-cloth-hover-'))
+  const root = mkdtempSync(join(tmpdir(), 'vamtidy-cloth-hover-root-'))
+  mkdirSync(join(root, 'AddonPackages'), { recursive: true })
+  writeFileSync(
+    join(userDataDir, 'config.json'),
+    JSON.stringify({
+      'app.gameRoots': [root],
+      'app.activeGameRoot': root,
+      'ui.theme': 'dark',
+      'ui.locale': 'zh-CN'
+    })
+  )
+  writeFileSync(
+    join(root, 'AddonPackages', 'Acme.Hover.1.var'),
+    makeZip([
+      { name: 'meta.json', content: '{}' },
+      {
+        name: 'Custom/Clothing/Female/Acme/DressA/Dress.vam',
+        content: JSON.stringify({
+          itemType: 'ClothingFemale',
+          uid: 'Acme:DressA',
+          displayName: 'HoverDress',
+          creatorName: 'HoverCreator',
+          tags: 'dress'
+        })
+      },
+      { name: 'Custom/Clothing/Female/Acme/DressA/Dress_Red.vap', content: '{}' },
+      { name: 'Custom/Clothing/Female/Acme/DressA/tex.png', content: 'png' }
+    ])
+  )
+
+  const app = await electron.launch({
+    args: ['.', `--user-data-dir=${userDataDir}`],
+    env: { ...process.env, NODE_ENV: 'test' }
+  })
+  const page = await app.firstWindow()
+  await page.waitForLoadState('domcontentloaded')
+  await page.waitForTimeout(700)
+  try {
+    await openRoute(page, 'resources/clothing')
+    const indexModal = page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })
+    await expect(indexModal).toBeVisible()
+    await indexModal.getByRole('button', { name: '开始索引' }).click()
+    await expect(indexModal).toBeHidden()
+
+    const card = page.locator('.clothing__card').filter({ hasText: 'HoverDress' })
+    await expect(card).toHaveCount(1)
+
+    // 悬停后浮层出现：名称、创建者、标签、变体数都在
+    await card.hover()
+    const popover = page.locator('.n-popover').filter({ hasText: 'HoverDress' })
+    await expect(popover).toBeVisible({ timeout: 5000 })
+    await expect(popover.locator('.clothing-card__hover-meta')).toContainText('HoverCreator')
+    await expect(popover.locator('.clothing-card__hover-tags')).toContainText('Female')
+    await expect(popover.locator('.clothing-card__hover-extra')).toContainText('1 个变体')
+
+    // 移开后浮层消失，卡片本身仍在（浮层不吞点击）
+    await page.mouse.move(0, 0)
+    await expect(popover).toBeHidden()
+    await expect(card).toBeVisible()
+  } finally {
+    await shutdownAndCleanup(app, [userDataDir, root])
+  }
+})
+
+test('散装盘点：读取 Custom/Clothing 下不在 VAR 里的 .vam 并标注来源', async () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'vamtidy-cloth-loose-'))
+  const root = mkdtempSync(join(tmpdir(), 'vamtidy-cloth-loose-root-'))
+  mkdirSync(join(root, 'AddonPackages'), { recursive: true })
+  const looseDir = join(root, 'Custom', 'Clothing', 'Female', 'LooseAuthor', 'LooseDress')
+  mkdirSync(looseDir, { recursive: true })
+  writeFileSync(
+    join(looseDir, 'LooseDress.vam'),
+    JSON.stringify({
+      itemType: 'ClothingFemale',
+      uid: 'Loose:Dress',
+      displayName: '散装连衣裙',
+      creatorName: 'LooseAuthor'
+    })
+  )
+  writeFileSync(join(looseDir, 'LooseDress.jpg'), 'jpg')
+  // 一个坏 .vam：必须计入 invalid，而不是静默当 0 件
+  const brokenDir = join(root, 'Custom', 'Clothing', 'Male', 'LooseAuthor', 'Broken')
+  mkdirSync(brokenDir, { recursive: true })
+  writeFileSync(join(brokenDir, 'Broken.vam'), '{ not json')
+
+  writeFileSync(
+    join(userDataDir, 'config.json'),
+    JSON.stringify({
+      'app.gameRoots': [root],
+      'app.activeGameRoot': root,
+      'ui.theme': 'dark',
+      'ui.locale': 'zh-CN'
+    })
+  )
+
+  const app = await electron.launch({
+    args: ['.', `--user-data-dir=${userDataDir}`],
+    env: { ...process.env, NODE_ENV: 'test' }
+  })
+  const page = await app.firstWindow()
+  await page.waitForLoadState('domcontentloaded')
+  await page.waitForTimeout(700)
+  try {
+    await openRoute(page, 'resources/clothing')
+    await page.locator('.clothing__toolbar button').filter({ hasText: '盘点散装服饰' }).click()
+
+    const modal = page.locator('.n-modal').filter({ hasText: '本地散装服饰' })
+    await expect(modal).toBeVisible()
+    await expect(modal).toContainText('1 件散装服饰')
+    await expect(modal).toContainText('1 个 .vam 解析失败')
+    // 散装条目走同一个卡片组件，来源徽章是「本地」而不是 VAR
+    const card = modal.locator('.clothing__card').filter({ hasText: '散装连衣裙' })
+    await expect(card).toHaveCount(1)
+    await expect(card.locator('.clothing__source-badge')).toContainText('本地')
+  } finally {
+    await shutdownAndCleanup(app, [userDataDir, root])
+  }
+})
+
+test('§4.2：按 VAR 查看显示包内容速览（件数/变体/材质/体积）', async () => {
+  const userDataDir = mkdtempSync(join(tmpdir(), 'vamtidy-cloth-summary-'))
+  const root = mkdtempSync(join(tmpdir(), 'vamtidy-cloth-summary-root-'))
+  mkdirSync(join(root, 'AddonPackages'), { recursive: true })
+  writeFileSync(
+    join(userDataDir, 'config.json'),
+    JSON.stringify({
+      'app.gameRoots': [root],
+      'app.activeGameRoot': root,
+      'ui.theme': 'dark',
+      'ui.locale': 'zh-CN'
+    })
+  )
+  writeFileSync(
+    join(root, 'AddonPackages', 'Acme.Summary.1.var'),
+    makeZip([
+      { name: 'meta.json', content: '{}' },
+      {
+        name: 'Custom/Clothing/Female/Acme/DressA/Dress.vam',
+        content: JSON.stringify({
+          itemType: 'ClothingFemale',
+          uid: 'Acme:DressA',
+          displayName: 'SummaryDress',
+          creatorName: 'Acme'
+        })
+      },
+      { name: 'Custom/Clothing/Female/Acme/DressA/Dress_Red.vap', content: '{}' },
+      { name: 'Custom/Clothing/Female/Acme/DressA/Dress_Blue.vap', content: '{}' },
+      { name: 'Custom/Clothing/Female/Acme/Overlay/tex.png', content: 'png' }
+    ])
+  )
+
+  const app = await electron.launch({
+    args: ['.', `--user-data-dir=${userDataDir}`],
+    env: { ...process.env, NODE_ENV: 'test' }
+  })
+  const page = await app.firstWindow()
+  await page.waitForLoadState('domcontentloaded')
+  await page.waitForTimeout(700)
+  try {
+    await openRoute(page, 'resources/clothing')
+    const indexModal = page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })
+    await expect(indexModal).toBeVisible()
+    await indexModal.getByRole('button', { name: '开始索引' }).click()
+    await expect(indexModal).toBeHidden()
+
+    await page.getByRole('tab', { name: '按Var查看' }).click()
+    const head = page.locator('.clothing__var-head')
+    await expect(head).toHaveCount(1)
+    await expect(head).toContainText('Acme.Summary.1.var')
+    await expect(head.locator('.clothing__var-summary')).toContainText('1 件服饰')
+    await expect(head.locator('.clothing__var-summary')).toContainText('2 个变体')
+    await expect(head.locator('.clothing__var-summary')).toContainText('1 个材质包')
+  } finally {
+    await shutdownAndCleanup(app, [userDataDir, root])
+  }
+})

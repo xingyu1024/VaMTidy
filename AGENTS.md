@@ -80,10 +80,10 @@ packages/contracts/           IPC 契约唯一事实源
 packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
   src/var-name.ts             VAR 文件名解析 / 格式化 / 版本比较
 
-docs/parity/deviations.md     与 1.2.2 的 34 条刻意差异及理由（D-01…D-34）
+docs/parity/deviations.md     与 1.2.2 的 35 条刻意差异及理由（D-01…D-35）
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
 docs/parity/capability-design.md   付费能力自研设计（P0–P8 已实现）
-docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单）
+docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单 O-1…O-10 全部落地）
 docs/parity/alignment-plan.md      与 1.2.2 未对齐项的清单与执行计划（含工作量/依赖）
 docs/parity/performance-plan.md    架构与性能优化清单（含实测数据与验收方式）
 docs/parity/clothing-and-usage-design.md  服饰资源设计 + VaM 使用痛点与功能建议（含真实库实测数据）
@@ -217,7 +217,7 @@ pnpm dist:portable   # 便携版
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **437 条单测/契约测试绿、62 条 E2E 绿**、三段构建成功。
+  **443 条单测/契约测试绿、66 条 E2E 绿**、三段构建成功（2026-12-02）。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、

@@ -8,6 +8,7 @@ import {
   NDataTable,
   NIcon,
   NInput,
+  NModal,
   NPagination,
   NSelect,
   NTag,
@@ -20,6 +21,7 @@ import Panel from '../../components/common/Panel.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import Skeleton from '../../components/common/Skeleton.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
+import DepsMissingPopover from '../../components/preset/DepsMissingPopover.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import { mapConcurrent } from '../../utils/concurrency'
@@ -65,6 +67,8 @@ interface PresetRow {
   mtime: number
   size: number
   missingDeps: number
+  /** O-10：缺失包名清单（最多保留 200 个，超出只计数不展示）。 */
+  missingList?: string[]
   depMode?: DependencyScanMode
   depError?: string
   /** 同名 `.jpg` 的 JPEG data URL；`undefined` 表示还没加载。 */
@@ -72,6 +76,8 @@ interface PresetRow {
 }
 
 const rows = ref<PresetRow[]>([])
+/** O-10：每行最多保留多少缺失包名（再多用户也不会逐个读，只显示总数）。 */
+const MAX_MISSING_ROWS = 200
 const selectedIds = ref<string[]>([])
 const keyword = ref('')
 const dirFilter = ref<'all' | PresetCategory>('all')
@@ -82,6 +88,24 @@ const busy = ref<'export' | 'delete' | null>(null)
 const scanned = ref(false)
 const view = ref<'card' | 'table'>('card')
 const sortDesc = ref(true)
+
+/** O-10：完整缺失清单弹窗（浮层里放不下时点「查看全部」）。 */
+const missingDialogRow = ref<PresetRow | null>(null)
+
+function openMissingDialog(row: PresetRow): void {
+  missingDialogRow.value = row
+}
+
+async function copyMissing(): Promise<void> {
+  const row = missingDialogRow.value
+  if (!row) return
+  try {
+    await navigator.clipboard.writeText(row.missingList?.join('\n') ?? '')
+    message.success(t('pages.preset.missingCopied', { n: row.missingList?.length ?? 0 }))
+  } catch {
+    message.error(t('pages.preset.missingCopyFailed'))
+  }
+}
 
 const CATEGORY_LABEL_KEY: Record<PresetCategory, string> = {
   appearance: 'catAppearance',
@@ -216,9 +240,12 @@ const columns = computed<DataTableColumns<PresetRow>>(() => [
       }
       return row.missingDeps > 0
         ? h(
-            NTag,
-            { size: 'small', type: 'warning', bordered: false },
-            { default: () => t('pages.preset.depsMissing', { n: row.missingDeps }) }
+            DepsMissingPopover,
+            {
+              missing: row.missingList ?? [],
+              total: row.missingDeps,
+              onViewAll: () => openMissingDialog(row)
+            }
           )
         : h(
             NTag,
@@ -297,15 +324,17 @@ async function rescan(): Promise<void> {
     if (appStore.activeGameRoot !== root) return
     rows.value = details.map(({ file, size, mtime }) => {
       const result = parsed.get(file)
+      const missing = result
+        ? findMissingDependencies(result.dependencies, installedVarFiles)
+        : []
       return {
         id: file,
         name: file.replace(/\\/g, '/').split('/').pop()?.replace(/\.(vap|json)$/i, '') ?? file,
         category: presetCategoryFromPath(file),
         mtime,
         size,
-        missingDeps: result
-          ? findMissingDependencies(result.dependencies, installedVarFiles).length
-          : 0,
+        missingDeps: missing.length,
+        missingList: missing.slice(0, MAX_MISSING_ROWS),
         depMode: result?.mode,
         depError: errors.get(file),
         thumbnail: cachedThumbnail(file, mtime)
@@ -667,9 +696,13 @@ async function openRoot(): Promise<void> {
                 <div class="preset__card-meta">
                   <span class="preset__card-name">{{ item.name }}</span>
                   <span class="preset__card-detail">
-                    <span v-if="item.missingDeps > 0" class="preset__card-warn">
-                      {{ t('pages.preset.depsMissing', { n: item.missingDeps }) }}
-                    </span>
+                    <DepsMissingPopover
+                      v-if="item.missingDeps > 0"
+                      class="preset__card-warn"
+                      :missing="item.missingList ?? []"
+                      :total="item.missingDeps"
+                      @view-all="openMissingDialog(item)"
+                    />
                     <span v-else-if="item.depError" class="preset__card-warn" :title="item.depError">
                       {{ t('pages.preset.depsError') }}
                     </span>
@@ -733,6 +766,40 @@ async function openRoot(): Promise<void> {
         </Panel>
       </section>
     </div>
+
+    <!-- O-10：完整缺失依赖清单（浮层放不下时从这里看全） -->
+    <NModal
+      :show="missingDialogRow !== null"
+      preset="card"
+      :title="t('pages.preset.missingDialogTitle')"
+      style="width: 520px"
+      @update:show="(value: boolean) => { if (!value) missingDialogRow = null }"
+    >
+      <template v-if="missingDialogRow">
+        <p class="preset__missing-name" :title="missingDialogRow.id">{{ missingDialogRow.name }}</p>
+        <p class="preset__missing-count">
+          {{ t('pages.preset.missingTitle', { n: missingDialogRow.missingDeps }) }}
+        </p>
+        <ul class="preset__missing-list">
+          <li v-for="name in missingDialogRow.missingList ?? []" :key="name">{{ name }}</li>
+        </ul>
+        <p v-if="missingDialogRow.missingDeps > (missingDialogRow.missingList?.length ?? 0)" class="preset__missing-more">
+          {{
+            t('pages.preset.missingMore', {
+              n: missingDialogRow.missingDeps - (missingDialogRow.missingList?.length ?? 0)
+            })
+          }}
+        </p>
+      </template>
+      <template #footer>
+        <div class="preset__missing-footer">
+          <NButton size="small" @click="missingDialogRow = null">{{ t('common.close') }}</NButton>
+          <NButton size="small" type="primary" @click="copyMissing">
+            {{ t('pages.preset.missingCopy') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
   </div>
 </template>
 
@@ -1051,6 +1118,52 @@ async function openRoot(): Promise<void> {
 .preset__card-ok {
   color: var(--vt-success);
   opacity: 1;
+}
+
+/* O-10：缺失清单弹窗 */
+.preset__missing-name {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--vt-font-size-lg);
+  font-weight: 600;
+  color: var(--vt-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preset__missing-count {
+  margin: 4px 0 var(--vt-space-3);
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-secondary);
+}
+
+.preset__missing-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  margin: 0;
+  padding: var(--vt-space-2) var(--vt-space-3);
+  overflow: auto;
+  font-family: var(--vt-font-mono, ui-monospace, monospace);
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-secondary);
+  list-style: none;
+  background: var(--vt-bg-2);
+  border: 1px solid var(--vt-border-1);
+  border-radius: var(--vt-radius-md);
+}
+
+.preset__missing-more {
+  margin: var(--vt-space-2) 0 0;
+  font-size: var(--vt-font-size-2xs);
+  color: var(--vt-text-tertiary);
+}
+
+.preset__missing-footer {
+  display: flex;
+  gap: var(--vt-space-2);
+  justify-content: flex-end;
 }
 
 .preset__footer {

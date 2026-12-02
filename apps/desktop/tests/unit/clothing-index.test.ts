@@ -447,6 +447,54 @@ describe('ClothingIndexService', () => {
     expect(items.find((item) => item.uid === 'Acme:ShoeB')?.sizeBytes).toBe(210)
   })
 
+  it('§4.2：分页返回当前页 VAR 的构成摘要（件数/变体/材质/体积）', async () => {
+    const paths = [
+      'Custom/Clothing/Female/Acme/DressA/item.vam',
+      'Custom/Clothing/Female/Acme/DressA/item_Red.vap',
+      'Custom/Clothing/Female/Acme/DressA/item_Blue.vap',
+      'Custom/Clothing/Female/Acme/DressA/tex.png',
+      // 纯贴图覆盖目录（无 .vam/.vaj）——计入材质包，不计入服饰
+      'Custom/Clothing/Female/Acme/Overlay/tex.png',
+      // 另一件服饰，用于验证「同一包内多件」时汇总仍按包
+      'Custom/Clothing/Female/Acme/JacketB/item.vam'
+    ]
+    const { service } = setup(
+      { [CLOTH_VAR]: manifest(CLOTH_VAR, paths) },
+      4,
+      {
+        'Custom/Clothing/Female/Acme/DressA/item.vam': JSON.stringify({
+          uid: 'Acme:DressA',
+          itemType: 'ClothingFemale'
+        }),
+        'Custom/Clothing/Female/Acme/JacketB/item.vam': JSON.stringify({
+          uid: 'Acme:JacketB',
+          itemType: 'ClothingFemale'
+        })
+      }
+    )
+    await service.buildIndex(CLOTH_VAR)
+    const page = await service.getPage({})
+    const summary = page.varSummaries?.[CLOTH_VAR]
+    expect(summary).toBeTruthy()
+    expect(summary!.clothing).toBe(2)
+    expect(summary!.variants).toBe(2)
+    expect(summary!.textures).toBe(1)
+    expect(summary!.sizeBytes).toBeGreaterThan(0)
+  })
+
+  it('§4.2：摘要只覆盖当前页出现的包，不遍历整库', async () => {
+    const otherVar = '/lib/AddonPackages/Acme.Other.1.var'
+    const { service } = setup({
+      [CLOTH_VAR]: manifest(CLOTH_VAR, clothingPaths),
+      [otherVar]: manifest(otherVar, ['Custom/Clothing/Male/Acme/JacketB/item.vaj'])
+    })
+    await service.buildIndex([CLOTH_VAR, otherVar])
+    const page = await service.getPage({ page: 1, pageSize: 1 })
+    const keys = Object.keys(page.varSummaries ?? {})
+    expect(keys).toHaveLength(1)
+    expect(keys[0]).toBe(page.items[0]!.varPath)
+  })
+
   it('clear 清空索引；thumbnail 返回 base64 与 mime', async () => {
     const { service } = setup({ [CLOTH_VAR]: manifest(CLOTH_VAR, clothingPaths) })
     await service.buildIndex(CLOTH_VAR)

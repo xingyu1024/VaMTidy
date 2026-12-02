@@ -1,6 +1,11 @@
 import { readFile, readdir, stat } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
-import { isRecord, type ClothingItem, type SceneClothingRef } from '@vamtidy/contracts'
+import {
+  isRecord,
+  type ClothingItem,
+  type ClothingLooseResult,
+  type SceneClothingRef
+} from '@vamtidy/contracts'
 import { parseVamMetadata } from '@vamtidy/vam-formats'
 import { readClothingPrefs } from './prefs'
 
@@ -29,11 +34,8 @@ function stemOf(name: string): string {
  * 不看 `id` —— 原版按路径匹配会漏掉所有升级过包名的引用。
  */
 
-export interface LooseClothingResult {
-  items: ClothingItem[]
-  /** 读到但解析失败的 `.vam` 数（畸形 JSON / 缺 uid） */
-  invalid: number
-}
+/** 与服务层返回形状一致；契约类型是渲染层的唯一事实源。 */
+export type LooseClothingResult = ClothingLooseResult
 
 /**
  * 从场景 JSON 文本里抽出全部服饰引用（去重，按 internalId）。
@@ -119,14 +121,27 @@ export function matchSceneClothing(
   return { matched, missing, disabled }
 }
 
-/**
- * 扫描游戏目录下的散装服饰。
- *
- * 目录约定 `Custom/Clothing/<性别>/<作者>/<物品>/*.vam`，与 VAR 内的同构。
- * `internalPath` 用**正斜杠相对路径**（与包内条目同形），让 UI 复用同一套渲染。
- * 产物**不进 VAR 索引**：索引以 `varPath` 为主键，散装条目没有 VAR，
- * 混进去会让缩略图/重扫逻辑都得特判。
- */
+/** 递归统计目录字节数（散装服饰的体积归因用，读盘但不解包）。 */
+async function folderBytes(dir: string): Promise<number> {
+  let entries
+  try {
+    entries = await readdir(dir, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  let total = 0
+  for (const entry of entries) {
+    const child = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      total += await folderBytes(child)
+    } else if (entry.isFile()) {
+      const info = await stat(child).catch(() => null)
+      if (info) total += info.size
+    }
+  }
+  return total
+}
+
 export async function parseLooseClothing(gameRoot: string): Promise<LooseClothingResult> {
   const clothingRoot = join(gameRoot, 'Custom', 'Clothing')
   const items: ClothingItem[] = []
@@ -176,6 +191,14 @@ export async function parseLooseClothing(gameRoot: string): Promise<LooseClothin
             .sort((a, b) => a.name.localeCompare(b.name))
           const vamPath = `${relDir}/${target.name}`
           const prefs = await readClothingPrefs(gameRoot, vamPath)
+          // 散装目录没有 ZIP 中央目录可查体积，只能逐目录 stat；缩略图按 `.vam`
+          // 同名主干配对（与包内 extractVamItems 同一规则）。
+          const stem = stemOf(target.name).toLowerCase()
+          const sameStemImage = imageByStem.get(stem)
+          const thumbName =
+            sameStemImage ??
+            [...imageByStem.entries()].find(([key]) => /thumb|preview/.test(key))?.[1] ??
+            imageByStem.values().next().value
           items.push({
             varPath: dir,
             internalPath: relDir,
@@ -191,6 +214,9 @@ export async function parseLooseClothing(gameRoot: string): Promise<LooseClothin
             rawTags: meta.tags,
             ...(meta.itemType ? { itemType: meta.itemType } : {}),
             vamPath,
+            source: 'custom',
+            sizeBytes: await folderBytes(dir),
+            ...(thumbName ? { thumbnailPath: `${relDir}/${thumbName}` } : {}),
             ...(variants.length > 0 ? { variants } : {})
           })
         }

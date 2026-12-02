@@ -166,3 +166,41 @@ test('空库根显示预设空态并可重新扫描', async () => {
     await cleanup()
   }
 })
+
+test('O-10：缺失依赖悬停列出前 5 个并可查看完整清单', async () => {
+  const { page, root, cleanup } = await launch()
+  try {
+    mkdirSync(join(root, 'Saves', 'Presets'), { recursive: true })
+    // 7 个缺失依赖：浮层只列前 5 个，其余走「查看全部」
+    const deps = Array.from({ length: 7 }, (_, i) => `Creator.Missing${i + 1}.1:/x`)
+    // 依赖提取只认 `"dependencies"` 之后（或全文）的 `作者.包名.版本` 字面量
+    writeFileSync(
+      join(root, 'Saves', 'Presets', 'ManyMissing.vap'),
+      JSON.stringify({
+        atom: deps[0],
+        dependencies: Object.fromEntries(deps.map((dep, i) => [`dep${i}`, dep]))
+      })
+    )
+
+    await openRoute(page, 'resources/preset')
+    const card = page.locator('.preset__card').filter({ hasText: 'ManyMissing' })
+    await expect(card).toContainText('缺 7')
+
+    // 悬停 240ms 后浮层出现；用 hover 触发 NPopover
+    await card.locator('.deps-missing').hover()
+    const popover = page.locator('.n-popover').filter({ hasText: '缺失依赖 7 个' })
+    await expect(popover).toBeVisible({ timeout: 5000 })
+    await expect(popover.locator('.deps-missing__row')).toHaveCount(5)
+    await expect(popover).toContainText('Creator.Missing1.1')
+    await expect(popover).toContainText('另有 2 个未显示')
+
+    // 查看全部 → 弹窗列出完整清单
+    await popover.getByRole('button', { name: '查看全部' }).click()
+    const modal = page.locator('.n-modal').filter({ hasText: '缺失依赖清单' })
+    await expect(modal).toBeVisible()
+    await expect(modal.locator('.preset__missing-list li')).toHaveCount(7)
+    await expect(modal).toContainText('Creator.Missing7.1')
+  } finally {
+    await cleanup()
+  }
+})

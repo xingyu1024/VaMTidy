@@ -404,7 +404,13 @@ const moveOptions = computed(() => groups.value.map((g) => ({ label: g.name, val
             <EmptyState
               :description="t('pages.collection.empty')"
               :hint="t('pages.collection.addItems')"
-            />
+            >
+              <template #action>
+                <NButton size="small" secondary @click="$router.push('/resources/varfile')">
+                  {{ t('pages.collection.goVarfile') }}
+                </NButton>
+              </template>
+            </EmptyState>
           </div>
         </Panel>
       </section>
@@ -451,7 +457,13 @@ const moveOptions = computed(() => groups.value.map((g) => ({ label: g.name, val
           v-else
           :description="t('pages.collection.detailEmpty')"
           :hint="t('pages.collection.detailHint')"
-        />
+        >
+          <template #action>
+            <NButton size="small" secondary @click="detail = null; $router.push('/resources/varfile')">
+              {{ t('pages.collection.goVarfile') }}
+            </NButton>
+          </template>
+        </EmptyState>
       </div>
       <template #footer>
         <div class="collection-page__modal-footer">

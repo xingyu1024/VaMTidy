@@ -9,7 +9,6 @@ import {
   NDataTable,
   NDrawer,
   NDrawerContent,
-  NIcon,
   NInput,
   NModal,
   NPagination,
@@ -23,9 +22,10 @@ import Panel from '../../components/common/Panel.vue'
 import TagTabs from '../../components/common/TagTabs.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import Skeleton from '../../components/common/Skeleton.vue'
-import AppIcon from '../../components/common/AppIcon.vue'
 import ClothingIndexModal from '../../components/clothing/ClothingIndexModal.vue'
+import ClothingCard from '../../components/clothing/ClothingCard.vue'
 import ClothingInsightsPanel from '../../components/clothing/ClothingInsightsPanel.vue'
+import ClothingLooseModal from '../../components/clothing/ClothingLooseModal.vue'
 import ClothingSceneModal from '../../components/clothing/ClothingSceneModal.vue'
 import ClothingVariantsPanel from '../../components/clothing/ClothingVariantsPanel.vue'
 import { useAppStore } from '../../stores/app'
@@ -35,6 +35,7 @@ import type {
   ClothingInsights,
   ClothingItem,
   ClothingPageResult,
+  ClothingVarSummary,
   UnindexedClothingVar
 } from '@vamtidy/contracts'
 import { formatBytes } from '../../utils/format'
@@ -76,6 +77,8 @@ const meta = ref<ClothingCacheMeta | null>(null)
 const thumbs = reactive<Record<string, string>>({})
 const selectedKeys = ref<string[]>([])
 const insights = ref<ClothingInsights | null>(null)
+/** 当前页涉及的包构成（§4.2）：key = varPath，由主进程随分页返回。 */
+const varSummaries = ref<Record<string, ClothingVarSummary>>({})
 const insightsLoading = ref(false)
 
 /**
@@ -117,6 +120,7 @@ async function openRaw(item: ClothingItem): Promise<void> {
 
 const showIndexModal = ref(false)
 const showSceneModal = ref(false)
+const showLooseModal = ref(false)
 const unindexed = ref<UnindexedClothingVar[]>([])
 const indexing = ref(false)
 const indexDone = ref(0)
@@ -173,6 +177,7 @@ async function refresh(): Promise<void> {
     })) as ClothingPageResult
     items.value = res.items
     total.value = res.total
+    varSummaries.value = res.varSummaries ?? {}
     meta.value = (await api.clothing.getCacheMeta()) as ClothingCacheMeta
     await loadThumbs(res.items)
   } catch (error) {
@@ -378,6 +383,14 @@ function onSelectionChange(keys: (string | number)[]): void {
   selectedKeys.value = keys.map(String)
 }
 
+/** 卡片点击切换选中（卡片组件只发事件，选择状态留在页面）。 */
+function toggleItem(item: ClothingItem): void {
+  const key = itemKey(item)
+  selectedKeys.value = selectedKeys.value.includes(key)
+    ? selectedKeys.value.filter((entry) => entry !== key)
+    : [...selectedKeys.value, key]
+}
+
 function toggleTag(tag: string): void {
   const next = new Set(activeTags.value)
   if (next.has(tag)) next.delete(tag)
@@ -459,9 +472,26 @@ const varGroups = computed(() => {
   return [...map.entries()].map(([varPath, list]) => ({
     varPath,
     fileName: varPath.replace(/\\/g, '/').split('/').pop() ?? varPath,
-    items: list
+    items: list,
+    summary: varSummaries.value[varPath]
   }))
 })
+
+/**
+ * §4.2 包内容速览文案：`103 件服饰 · 12 个变体 · 2 个材质包 · 共 45 MB`。
+ *
+ * 数字来自主进程按包汇总（含不在当前页的条目），所以同一包换页后数字不变；
+ * 纯贴图包没有服饰条目时不显示「0 件」这一项。
+ */
+function varSummaryText(summary: ClothingVarSummary | undefined): string {
+  if (!summary) return ''
+  const parts: string[] = []
+  if (summary.clothing > 0) parts.push(t('pages.clothing.varSummaryClothing', { n: summary.clothing }))
+  if (summary.variants > 0) parts.push(t('pages.clothing.rawVariants', { n: summary.variants }))
+  if (summary.textures > 0) parts.push(t('pages.clothing.varSummaryTextures', { n: summary.textures }))
+  if (summary.sizeBytes > 0) parts.push(formatBytes(summary.sizeBytes))
+  return parts.join(' · ')
+}
 
 const tabs = computed(() => [
   { key: 'all', label: t('pages.clothing.tabs.all') },
@@ -524,6 +554,9 @@ onMounted(async () => {
       </NButton>
       <NButton size="medium" :disabled="!hasRoot" @click="showSceneModal = true">
         {{ t('pages.clothing.sceneCheck') }}
+      </NButton>
+      <NButton size="medium" :disabled="!hasRoot" class="clothing__loose" @click="showLooseModal = true">
+        {{ t('pages.clothing.loose.scan') }}
       </NButton>
       <NButton
         size="medium"
@@ -666,93 +699,36 @@ onMounted(async () => {
               <section v-for="group in varGroups" :key="group.varPath" class="clothing__var-group">
                 <header class="clothing__var-head">
                   <span class="clothing__var-name" :title="group.varPath">{{ group.fileName }}</span>
+                  <span v-if="group.summary" class="clothing__var-summary">
+                    {{ varSummaryText(group.summary) }}
+                  </span>
                   <span class="clothing__var-count vt-num">{{ group.items.length }}</span>
                 </header>
                 <div class="clothing__grid">
-                  <article
+                  <ClothingCard
                     v-for="item in group.items"
                     :key="itemKey(item)"
-                    class="clothing__card"
-                    :class="{ 'clothing__card--selected': selectedKeys.includes(itemKey(item)) }"
-                    tabindex="0"
-                    :title="item.internalPath"
-                    @click="onSelectionChange(selectedKeys.includes(itemKey(item)) ? selectedKeys.filter((key) => key !== itemKey(item)) : [...selectedKeys, itemKey(item)])"
-                  >
-                    <div class="clothing__thumb">
-                      <img v-if="thumbs[itemKey(item)]" :src="thumbs[itemKey(item)]" :alt="item.name" loading="lazy" />
-                      <span v-else class="clothing__thumb-empty">
-                        <NIcon size="22"><AppIcon name="shirt" /></NIcon>
-                      </span>
-                      <span class="clothing__source-badge clothing__source-badge--var">VAR</span>
-                      <span class="clothing__creator">{{ item.creator }}</span>
-                      <span
-                        v-if="typeof item.usageCount === 'number'"
-                        class="clothing__usage-badge"
-                        :class="{ 'clothing__usage-badge--unused': item.usageCount === 0 }"
-                      >
-                        {{ usageLabel(item) }}
-                      </span>
-                      <span v-if="item.sizeBytes" class="clothing__size-badge">
-                        {{ formatBytes(item.sizeBytes) }}
-                      </span>
-                      <span class="clothing__info">
-                        <span class="clothing__name">{{ item.name }}</span>
-                      </span>
-                      <button
-                        v-if="item.vamPath"
-                        type="button"
-                        class="clothing__raw"
-                        :title="t('pages.clothing.colRaw')"
-                        @click.stop="void openRaw(item)"
-                      >
-                        {{ t('pages.clothing.colRaw') }}
-                      </button>
-                    </div>
-                  </article>
+                    :item="item"
+                    :thumb="thumbs[itemKey(item)]"
+                    :selected="selectedKeys.includes(itemKey(item))"
+                    :loose="item.source === 'custom'"
+                    @toggle="toggleItem(item)"
+                    @raw="void openRaw(item)"
+                  />
                 </div>
               </section>
             </div>
             <div v-else class="clothing__grid">
-              <article
+              <ClothingCard
                 v-for="item in sourcedItems"
                 :key="itemKey(item)"
-                class="clothing__card"
-                :class="{ 'clothing__card--selected': selectedKeys.includes(itemKey(item)) }"
-                tabindex="0"
-                :title="item.internalPath"
-                @click="onSelectionChange(selectedKeys.includes(itemKey(item)) ? selectedKeys.filter((key) => key !== itemKey(item)) : [...selectedKeys, itemKey(item)])"
-              >
-                <div class="clothing__thumb">
-                  <img v-if="thumbs[itemKey(item)]" :src="thumbs[itemKey(item)]" :alt="item.name" loading="lazy" />
-                  <span v-else class="clothing__thumb-empty">
-                    <NIcon size="22"><AppIcon name="shirt" /></NIcon>
-                  </span>
-                  <span class="clothing__source-badge clothing__source-badge--var">VAR</span>
-                  <span class="clothing__creator">{{ item.creator }}</span>
-                      <span
-                        v-if="typeof item.usageCount === 'number'"
-                        class="clothing__usage-badge"
-                        :class="{ 'clothing__usage-badge--unused': item.usageCount === 0 }"
-                      >
-                        {{ usageLabel(item) }}
-                      </span>
-                      <span v-if="item.sizeBytes" class="clothing__size-badge">
-                        {{ formatBytes(item.sizeBytes) }}
-                      </span>
-                  <span class="clothing__info">
-                    <span class="clothing__name">{{ item.name }}</span>
-                  </span>
-                  <button
-                    v-if="item.vamPath"
-                    type="button"
-                    class="clothing__raw"
-                    :title="t('pages.clothing.colRaw')"
-                    @click.stop="void openRaw(item)"
-                  >
-                    {{ t('pages.clothing.colRaw') }}
-                  </button>
-                </div>
-              </article>
+                :item="item"
+                :thumb="thumbs[itemKey(item)]"
+                :selected="selectedKeys.includes(itemKey(item))"
+                :loose="item.source === 'custom'"
+                @toggle="toggleItem(item)"
+                @raw="void openRaw(item)"
+              />
             </div>
           </template>
 
@@ -828,6 +804,11 @@ onMounted(async () => {
     />
 
     <ClothingSceneModal v-model:show="showSceneModal" />
+
+    <ClothingLooseModal
+      v-model:show="showLooseModal"
+      :game-root="appStore.activeGameRoot ?? ''"
+    />
 
     <NModal
       v-model:show="showTagModal"
@@ -906,25 +887,6 @@ onMounted(async () => {
   /* 原版 clothing 页内容高于视口（1165 > 720）时整页滚动；
      这里让页面自身滚动，而不是把 explorer 压扁。 */
   overflow-y: auto;
-}
-
-.clothing__raw {
-  position: absolute;
-  right: 6px;
-  bottom: 30px;
-  z-index: 3;
-  padding: 1px 6px;
-  border: 1px solid var(--vt-border-1);
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--vt-bg-1) 82%, transparent);
-  color: var(--vt-text-secondary);
-  font-size: var(--vt-font-size-xs);
-  cursor: pointer;
-}
-
-.clothing__raw:hover {
-  color: var(--vt-text-primary);
-  border-color: var(--vt-border-2);
 }
 
 .clothing__raw-head {
@@ -1198,13 +1160,19 @@ onMounted(async () => {
 }
 
 .clothing__var-count {
+  flex: none;
   font-size: 12px;
   color: var(--vt-text-tertiary);
 }
 
-.clothing__card--selected {
-  outline: 2px solid var(--vt-primary);
-  outline-offset: -2px;
+/* §4.2 包内容速览：贴在包名右侧，空间不足时省略而不是换行 */
+.clothing__var-summary {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--vt-font-size-2xs);
+  color: var(--vt-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .clothing__body {
@@ -1218,138 +1186,6 @@ onMounted(async () => {
   grid-auto-rows: min-content;
   gap: var(--vt-space-3);
   min-height: 120px;
-}
-
-.clothing__card {
-  min-width: 0;
-  overflow: hidden;
-  cursor: pointer;
-  border-radius: var(--vt-radius-lg);
-  transition: box-shadow 0.25s ease, transform 0.25s ease;
-}
-
-.clothing__card:hover {
-  box-shadow: var(--vt-shadow-md);
-}
-
-.clothing__card:focus-visible {
-  outline: 2px solid var(--vt-primary);
-  outline-offset: 2px;
-}
-
-.clothing__thumb {
-  position: relative;
-  width: 100%;
-  height: 150px;
-  overflow: hidden;
-  background: #000;
-  border-radius: var(--vt-radius-lg);
-}
-
-.clothing__thumb::after {
-  position: absolute;
-  inset: 0;
-  content: '';
-  background:
-    linear-gradient(135deg, rgb(255 255 255 / 16%) 0%, transparent 46%),
-    linear-gradient(315deg, rgb(8 10 20 / 22%) 0%, transparent 58%);
-  mix-blend-mode: soft-light;
-  opacity: 0.85;
-  pointer-events: none;
-}
-
-.clothing__thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.clothing__thumb-empty {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  color: rgb(255 255 255 / 50%);
-}
-
-.clothing__source-badge {
-  position: absolute;
-  top: 6px;
-  left: 8px;
-  z-index: 3;
-  padding: 2px 6px;
-  font-size: 10px;
-  font-weight: 600;
-  color: #fff;
-  border-radius: var(--vt-radius-sm);
-}
-
-.clothing__source-badge--var {
-  background: rgb(32 128 240 / 85%);
-}
-
-.clothing__usage-badge,
-.clothing__size-badge {
-  position: absolute;
-  top: 30px;
-  z-index: 3;
-  padding: 2px 6px;
-  font-size: 10px;
-  color: #fff;
-  background: rgb(15 18 28 / 72%);
-  border-radius: 4px;
-}
-
-.clothing__usage-badge {
-  left: 8px;
-}
-
-.clothing__size-badge {
-  right: 8px;
-}
-
-.clothing__usage-badge--unused {
-  color: #ffd591;
-}
-
-.clothing__creator {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  z-index: 3;
-  max-width: 80px;
-  padding: 4px 8px;
-  overflow: hidden;
-  font-size: var(--vt-font-size-2xs);
-  color: rgb(255 255 255 / 90%);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  background: linear-gradient(rgb(0 0 0 / 70%), rgb(0 0 0 / 30%));
-  border-radius: var(--vt-radius-sm);
-}
-
-.clothing__info {
-  position: absolute;
-  bottom: 0;
-  z-index: 2;
-  display: flex;
-  gap: var(--vt-space-1);
-  align-items: flex-end;
-  justify-content: space-between;
-  box-sizing: border-box;
-  width: 100%;
-  padding: 8px 8px 8px 12px;
-  background: linear-gradient(rgb(0 0 0 / 0%), rgb(0 0 0 / 60%));
-}
-
-.clothing__name {
-  overflow: hidden;
-  font-size: var(--vt-font-size-lg);
-  font-weight: 500;
-  line-height: 1.2;
-  color: #fff;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .clothing__footer {

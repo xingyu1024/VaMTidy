@@ -277,6 +277,11 @@ export interface ClothingItem {
   textureOnly?: boolean
   /** 被多少个服装预设引用（C-4）；undefined = 未扫描/未知，0 = 从未使用 */
   usageCount?: number
+  /**
+   * 来源：`var`（AddonPackages 内的 VAR，默认）或 `custom`（游戏目录
+   * `Custom/Clothing` 下的散装资产，`varPath` 是目录而不是包）。
+   */
+  source?: 'var' | 'custom'
 }
 
 /**
@@ -329,6 +334,18 @@ export interface UnindexedClothingVar {
   fileName: string
 }
 
+/**
+ * 散装服饰盘点结果（`clothing.parseCustom`）。
+ *
+ * 散装 = 游戏目录 `Custom/Clothing/<性别>/<作者>/<物品>/` 下的 `.vam`，
+ * 不装在 VAR 里；不进 VAR 索引（索引主键是 varPath，散装条目没有包）。
+ * `invalid` 是读到但解析失败的 `.vam` 数，页面必须如实显示，不能当成 0 件。
+ */
+export interface ClothingLooseResult {
+  items: ClothingItem[]
+  invalid: number
+}
+
 export interface ClothingPageRequest {
   keyword?: string
   /** 命中内置或用户标签 */
@@ -344,11 +361,30 @@ export interface ClothingPageRequest {
   pageSize?: number
 }
 
+/**
+ * 单个 VAR 的服饰构成（服饰设计 §4.2 包内容速览）。
+ *
+ * 只对**当前页出现的 VAR** 计算并随分页返回，避免每次筛选都把整库
+ * 摘要序列化过 IPC（4k 个包会让响应多出几百 KB）。
+ */
+export interface ClothingVarSummary {
+  /** 真实服饰条目数（不含纯贴图覆盖目录） */
+  clothing: number
+  /** 该 VAR 内全部 `.vap` 变体数 */
+  variants: number
+  /** 纯贴图覆盖目录数（C-6） */
+  textures: number
+  /** 该 VAR 内服饰相关条目解压前体积合计 */
+  sizeBytes: number
+}
+
 export interface ClothingPageResult {
   items: ClothingItem[]
   total: number
   page: number
   pageSize: number
+  /** key 为 `varPath`，只覆盖当前页出现的包 */
+  varSummaries?: Record<string, ClothingVarSummary>
 }
 
 /** C-2：变体浏览的一条（一个 `.vap`）。 */

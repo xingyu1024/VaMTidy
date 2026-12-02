@@ -224,6 +224,9 @@ onMounted(load)
               {{ t('pages.sweep.goLibrary') }}
             </NButton>
           </template>
+          <template v-else #action>
+            <NButton secondary :loading="loading" @click="load">{{ t('common.refresh') }}</NButton>
+          </template>
         </EmptyState>
       </div>
     </Panel>
