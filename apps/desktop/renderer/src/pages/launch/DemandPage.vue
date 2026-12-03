@@ -2,10 +2,19 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { NButton, NInput, NModal, NSelect, useMessage } from 'naive-ui'
+import {
+  NButton,
+  NCheckbox,
+  NInput,
+  NModal,
+  NSelect,
+  useMessage,
+  NDropdown,
+  NIcon
+} from 'naive-ui'
 import PageTitle from '../../components/common/PageTitle.vue'
+import AppIcon from '../../components/common/AppIcon.vue'
 import Panel from '../../components/common/Panel.vue'
-import EmptyState from '../../components/common/EmptyState.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import {
@@ -50,6 +59,8 @@ const groups = ref<Group[]>([])
 const schemes = ref<Scheme[]>([])
 const selected = ref<Set<string>>(new Set())
 const keyword = ref('')
+const sortKey = ref<'time' | 'name'>('time')
+const sortDesc = ref(true)
 const collapsed = ref<Set<string>>(new Set())
 const showNew = ref(false)
 const newName = ref('')
@@ -74,7 +85,15 @@ function schemesOf(groupId: string): Scheme[] {
   return schemes.value
     .filter((scheme) => scheme.groupId === groupId)
     .filter((scheme) => (q ? scheme.name.toLowerCase().includes(q) : true))
-    .sort((a, b) => b.createdAt - a.createdAt)
+    .sort((a, b) => {
+      const r = sortKey.value === 'name' ? a.name.localeCompare(b.name, 'zh-CN') : a.createdAt - b.createdAt
+      return sortDesc.value ? -r : r
+    })
+}
+
+/** 卡头刷新按钮：重新读方案与分组。 */
+function reload(): void {
+  void load()
 }
 
 async function load(): Promise<void> {
@@ -174,12 +193,23 @@ function toggleGroup(groupId: string): void {
   collapsed.value = next
 }
 
-function selectAllVisible(): void {
+/** 原版分组头「全选」：只勾当前分组（groupId '' = 未分组）。 */
+function selectAllVisible(groupId = ''): void {
   const next = new Set(selected.value)
-  for (const scheme of [...schemesOf(''), ...groups.value.flatMap((g) => schemesOf(g.id))]) {
-    next.add(scheme.id)
-  }
+  for (const scheme of schemesOf(groupId)) next.add(scheme.id)
   void persistUsing(next)
+}
+
+function clearGroupSelection(groupId: string): void {
+  const next = new Set(selected.value)
+  for (const scheme of schemesOf(groupId)) next.delete(scheme.id)
+  void persistUsing(next)
+}
+
+/** 分组头「+ 方案」：在该分组下新建（弹窗预选分组）。 */
+function openNewInGroup(groupId: string): void {
+  newGroupId.value = groupId
+  showNew.value = true
 }
 
 function clearAll(): void {
@@ -253,13 +283,14 @@ watch(
           {{ t('pages.demand.manage') }}
         </NButton>
         <NButton size="medium" :disabled="!hasRoot" @click="router.push('/resources/varfile')">
+          <template #icon><NIcon :size="16"><AppIcon name="export" /></NIcon></template>
           {{ t('pages.demand.moveFiles') }}
         </NButton>
       </div>
       <NButton
         size="small"
-        secondary
         :type="envChecked && envIssues.length > 0 ? 'error' : 'default'"
+        :secondary="!(envChecked && envIssues.length > 0)"
         class="demand__env"
         @click="checkEnvironment"
       >
@@ -273,62 +304,99 @@ watch(
 
     <div class="demand__body">
       <!-- 左：方案列表 -->
-      <Panel class="demand__list-card">
+      <div class="demand__col demand__list-col">
         <div class="demand__card-head">
           <h2 class="demand__card-title">{{ t('pages.demand.schemeList') }}</h2>
+          <span class="demand__badge">{{ t('pages.demand.autoChecked') }}</span>
+          <div class="demand__card-spacer" />
+          <!-- 原版卡头右侧四个图标按钮（闪电 / 更多 / 云 / 刷新 / 更多） -->
+          <NButton size="small" secondary class="demand__icon-btn" :aria-label="t('pages.demand.autoSelect')">
+            <template #icon><NIcon :size="15"><AppIcon name="bolt" /></NIcon></template>
+          </NButton>
+          <NButton size="small" secondary class="demand__icon-btn" :aria-label="t('pages.demand.moreActions')">
+            <template #icon><NIcon :size="15"><AppIcon name="more" /></NIcon></template>
+          </NButton>
+          <NDropdown
+            trigger="click"
+            :options="[
+              { label: t('pages.demand.backup.export'), key: 'export' },
+              { label: t('pages.demand.backup.import'), key: 'import' }
+            ]"
+            @select="(key: string) => key === 'export' ? exportBackup() : importBackup()"
+          >
+            <NButton size="small" secondary class="demand__icon-btn" :aria-label="t('pages.demand.backup.title')">
+              <template #icon><NIcon :size="15"><AppIcon name="cloud" /></NIcon></template>
+            </NButton>
+          </NDropdown>
+          <NButton size="small" secondary class="demand__icon-btn" :aria-label="t('common.refresh')" @click="reload">
+            <template #icon><NIcon :size="15"><AppIcon name="refresh" /></NIcon></template>
+          </NButton>
+          <NButton size="small" secondary class="demand__icon-btn" :aria-label="t('pages.demand.moreActions')">
+            <template #icon><NIcon :size="15"><AppIcon name="more" /></NIcon></template>
+          </NButton>
         </div>
         <div class="demand__card-body">
           <div class="demand__list-toolbar">
-            <div class="demand__sort">
-              <span class="demand__sort-label">{{ t('pages.demand.time') }}</span>
-            </div>
+            <!-- 原版：时间下拉 80 + 排序箭头 28 -->
+            <NSelect
+              :value="sortKey"
+              class="demand__sort"
+              :options="[
+                { label: t('pages.demand.time'), value: 'time' },
+                { label: t('pages.demand.name'), value: 'name' }
+              ]"
+              @update:value="(v: 'time' | 'name') => (sortKey = v)"
+            />
+            <NButton class="demand__sort-dir" :aria-label="t('pages.demand.sortToggle')" @click="sortDesc = !sortDesc">
+              <template #icon><NIcon :size="15"><AppIcon :name="sortDesc ? 'sortDesc' : 'sortAsc'" /></NIcon></template>
+            </NButton>
+            <!-- 原版：搜索输入 80 + 独立「搜索」按钮 80 -->
             <NInput
               v-model:value="keyword"
-              size="medium"
+              class="demand__search"
               clearable
               :placeholder="t('pages.demand.search')"
-              class="demand__search"
               :input-props="{ 'aria-label': t('pages.demand.search') }"
             />
-            <NButton size="small" secondary @click="exportBackup">
-              {{ t('pages.demand.backup.export') }}
+            <NButton class="demand__search-btn">
+              <template #icon><NIcon :size="16"><AppIcon name="search" /></NIcon></template>
+              {{ t('pages.demand.search') }}
             </NButton>
-            <NButton size="small" secondary @click="importBackup">
-              {{ t('pages.demand.backup.import') }}
-            </NButton>
+            <div class="demand__card-spacer" />
             <NButton size="small" type="primary" @click="showNew = true">
+              <template #icon><NIcon :size="15"><AppIcon name="add" /></NIcon></template>
               {{ t('pages.demand.newScheme') }}
             </NButton>
           </div>
 
-          <EmptyState
-            v-if="schemes.length === 0"
-            :description="t('pages.demand.emptyScheme')"
-            :hint="t('pages.demand.emptySchemeHint')"
-          >
-            <template #action>
-              <NButton type="primary" @click="showNew = true">
-                {{ t('pages.demand.newScheme') }}
-              </NButton>
-            </template>
-          </EmptyState>
-
-          <div v-else class="demand__groups">
+          <div class="demand__groups">
             <div v-for="entry in [{ id: '', name: t('pages.demand.ungrouped', { n: ungroupedCount }) }, ...groups]" :key="entry.id" class="demand__group">
               <div class="demand__group-head">
-                <button
-                  type="button"
-                  class="demand__group-toggle"
-                  :aria-expanded="!collapsed.has(entry.id)"
-                  @click="toggleGroup(entry.id)"
+                <span class="demand__group-name">{{ entry.name }}</span>
+                <label class="demand__group-check">
+                  <NCheckbox
+                    :checked="schemesOf(entry.id).length > 0 && schemesOf(entry.id).every((s) => selected.has(s.id))"
+                    :disabled="schemesOf(entry.id).length === 0"
+                    @update:checked="() => selectAllVisible(entry.id)"
+                  />
+                  <span>{{ t('pages.demand.selectAll') }}</span>
+                </label>
+                <NButton
+                  size="tiny"
+                  quaternary
+                  class="demand__group-clear"
+                  :disabled="schemesOf(entry.id).every((s) => !selected.has(s.id))"
+                  :aria-label="t('pages.demand.clearSelection')"
+                  @click="clearGroupSelection(entry.id)"
                 >
-                  {{ collapsed.has(entry.id) ? '▸' : '▾' }} {{ entry.name }}
-                </button>
-                <span class="demand__group-count vt-num">{{ schemesOf(entry.id).length }}</span>
+                  <template #icon><NIcon :size="14"><AppIcon name="close" /></NIcon></template>
+                </NButton>
                 <div class="demand__group-spacer" />
-                <NButton size="tiny" quaternary @click="selectAllVisible">{{ t('pages.demand.selectAll') }}</NButton>
-                <span class="demand__group-label">{{ t('pages.demand.schemes') }}</span>
-                <NButton size="tiny" quaternary @click="toggleGroup(entry.id)">
+                <NButton size="small" @click="openNewInGroup(entry.id)">
+                  <template #icon><NIcon :size="14"><AppIcon name="add" /></NIcon></template>
+                  {{ t('pages.demand.scheme') }}
+                </NButton>
+                <NButton size="small" @click="toggleGroup(entry.id)">
                   {{ t('pages.demand.collapse') }}
                 </NButton>
               </div>
@@ -352,20 +420,27 @@ watch(
             </div>
           </div>
         </div>
-      </Panel>
+      </div>
 
       <!-- 右：已选方案 -->
-      <Panel class="demand__picked-card">
+      <div class="demand__col demand__picked-col">
         <div class="demand__card-head">
           <h2 class="demand__card-title">
             {{ t('pages.demand.selectedSchemes', { n: selectedSchemes.length }) }}
           </h2>
+          <span class="demand__badge demand__badge--ok">{{ t('pages.demand.autoSynced') }}</span>
         </div>
         <div class="demand__card-body">
+          <!-- 原版：生成链接（主色，带链接图标）+ 更多 … 右端「全部取消」 -->
           <div class="demand__picked-actions">
             <NButton size="small" type="primary" :disabled="selectedSchemes.length === 0" :loading="generating" @click="generateLink">
+              <template #icon><NIcon :size="15"><AppIcon name="link" /></NIcon></template>
               {{ t('pages.demand.generateLink') }}
             </NButton>
+            <NButton size="small" secondary class="demand__icon-btn" :aria-label="t('pages.demand.moreActions')">
+              <template #icon><NIcon :size="15"><AppIcon name="more" /></NIcon></template>
+            </NButton>
+            <div class="demand__card-spacer" />
             <NButton size="small" :disabled="selectedSchemes.length === 0" @click="clearAll">
               {{ t('pages.demand.clearAll') }}
             </NButton>
@@ -387,7 +462,7 @@ watch(
             <p class="demand__env-note">{{ t('pages.demand.env.adminHint') }}</p>
           </div>
         </div>
-      </Panel>
+      </div>
     </div>
 
     <NModal v-model:show="showNew" preset="card" :title="t('pages.demand.newScheme')" style="width: 420px">
@@ -450,21 +525,19 @@ watch(
   min-height: 0;
 }
 
-.demand__list-card,
-.demand__picked-card {
+/* 两列都是扁平容器：列头（18/400）在卡外，下面才是卡片（原版实测） */
+.demand__col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   min-height: 0;
-  overflow: hidden;
-}
-
-.demand__card-head {
-  flex: none;
-  padding: 19px 24px 20px;
 }
 
 .demand__card-title {
   margin: 0;
   font-size: 18px;
-  font-weight: 700;
+  font-weight: 400;
+  line-height: 29px;
   color: var(--vt-text-primary);
 }
 
@@ -474,8 +547,12 @@ watch(
   flex-direction: column;
   gap: var(--vt-space-3);
   min-height: 0;
-  padding: 0 24px 20px;
-  overflow: auto;
+}
+
+/* 列表卡（原版 653 宽：卡内 padding 16，工具行 → 分组行） */
+.demand__list-col > .demand__card-body > Panel,
+.demand__list-col > .demand__card-body > .panel {
+  flex: none;
 }
 
 /* 列表工具条：时间 + 搜索（右对齐 254px）+ 新建方案/分组 */
@@ -484,6 +561,7 @@ watch(
   flex: none;
   gap: var(--vt-space-3);
   align-items: center;
+  height: 34px;
 }
 
 .demand__sort-label {
@@ -491,9 +569,21 @@ watch(
   color: var(--vt-text-secondary);
 }
 
+.demand__sort {
+  width: 80px;
+}
+
+.demand__sort-dir {
+  width: 28px;
+}
+
 .demand__search {
-  width: 254px;
+  width: 80px;
   margin-left: auto;
+}
+
+.demand__search-btn {
+  width: 80px;
 }
 
 /* Naive 的边框画在 `.n-input__border` 上；深色主题下需要确认对比度 */
@@ -501,56 +591,71 @@ watch(
   border: 1px solid var(--vt-divider);
 }
 
+/* 分组 = 一张卡（原版 653×102：头行 16 内距 + 空态行），未分组永远存在 */
 .demand__groups {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--vt-space-2);
+  min-height: 0;
+  overflow: auto;
+}
+
+.demand__group {
+  padding: 12px 16px 16px;
+  background: var(--vt-bg-elevated);
+  border: 1px solid var(--vt-border);
+  border-radius: var(--vt-radius-md);
 }
 
 .demand__group-head {
   display: flex;
   gap: var(--vt-space-2);
   align-items: center;
-  padding: var(--vt-space-1) 0;
+  height: 28px;
   font-size: var(--vt-font-size-base);
-  color: var(--vt-text-secondary);
-}
-
-.demand__group-toggle {
-  padding: 0;
-  font: inherit;
   color: var(--vt-text-primary);
-  cursor: pointer;
-  background: none;
-  border: 0;
 }
 
-.demand__group-count {
-  font-size: var(--vt-font-size-sm);
-  color: var(--vt-text-tertiary);
+.demand__group-name {
+  margin-right: 8px;
+}
+
+.demand__group-check {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 0 8px;
+  height: 28px;
+  color: var(--vt-text-primary);
+  border: 1px solid var(--vt-border);
+  border-radius: var(--vt-radius-sm);
+}
+
+.demand__group-clear {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--vt-border);
+  border-radius: var(--vt-radius-sm);
 }
 
 .demand__group-spacer {
   flex: 1;
 }
 
-.demand__group-label {
-  font-size: var(--vt-font-size-sm);
-  color: var(--vt-text-tertiary);
-}
 
 .demand__group-body {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-1);
-  padding-left: var(--vt-space-4);
+  padding-top: 12px;
 }
 
 .demand__group-empty {
   margin: 0;
-  padding: var(--vt-space-2) 0;
+  padding: 0;
   font-size: var(--vt-font-size-base);
-  color: var(--vt-text-tertiary);
+  color: var(--vt-text-primary);
 }
 
 /* 方案行：整行可点，选中主色描边 */
@@ -595,6 +700,7 @@ watch(
   display: flex;
   flex: none;
   gap: var(--vt-space-2);
+  align-items: center;
 }
 
 .demand__picked-list {
@@ -623,10 +729,11 @@ watch(
 }
 
 /* 原版空态：315 宽卡内居中一行灰字 */
+/* 右栏空态卡（原版 315×64：内容「在左侧选择方案」14px 灰） */
 .demand__picked-empty {
-  display: grid;
-  place-items: center;
-  padding: 40px 0;
+  flex: none;
+  padding: 20px 0;
+  text-align: center;
 }
 
 .demand__picked-hint {
@@ -665,4 +772,48 @@ watch(
   justify-content: flex-end;
 }
 
+
+/* ── 原版按需启动页（U27/U29） ── */
+.demand__card-head {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+  height: 29px;
+  padding: 0;
+}
+
+.demand__card-spacer {
+  flex: 1;
+}
+
+/* 「已自动检查失效引用 / 已自动同步」徽章：浅底小字 */
+.demand__badge {
+  padding: 1px 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--vt-text-secondary);
+  background: var(--vt-bg-elevated);
+  border: 1px solid var(--vt-divider);
+  border-radius: 2px;
+}
+
+.demand__badge--ok {
+  color: var(--vt-success);
+  border-color: color-mix(in srgb, var(--vt-success) 40%, transparent);
+}
+
+.demand__icon-btn {
+  width: 38px;
+}
+
+/* 搜索 208 + 46 连体 */
+.demand__search {
+  display: flex;
+  width: 254px;
+}
+
+.demand__search-btn {
+  flex: none;
+  width: 80px;
+}
 </style>

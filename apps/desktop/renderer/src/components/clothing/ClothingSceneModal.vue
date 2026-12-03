@@ -212,7 +212,7 @@ async function pickScene(): Promise<void> {
   margin: 0;
   padding: 9px 12px;
   font-size: var(--vt-font-size-md);
-  font-weight: 600;
+  font-weight: 400;
   border-bottom: 1px solid var(--vt-divider);
 }
 

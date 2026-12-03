@@ -131,7 +131,7 @@ onMounted(async () => {
   width: 48px;
   height: 48px;
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--vt-primary-text);
   background: color-mix(in srgb, var(--vt-primary) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--vt-primary) 32%, transparent);
@@ -145,7 +145,7 @@ onMounted(async () => {
   width: 48px;
   height: 48px;
   font-size: 18px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--vt-on-primary);
   background: var(--vt-primary);
   border-radius: var(--vt-radius-md);
@@ -163,7 +163,7 @@ onMounted(async () => {
 
 .about-soft__name {
   font-size: var(--vt-font-size-xl);
-  font-weight: 700;
+  font-weight: 400;
 }
 
 .about-soft__ver {
@@ -212,7 +212,7 @@ onMounted(async () => {
 .about-feature__title {
   margin: var(--vt-space-2) 0 var(--vt-space-1);
   font-size: var(--vt-font-size-md);
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .about-feature__desc {

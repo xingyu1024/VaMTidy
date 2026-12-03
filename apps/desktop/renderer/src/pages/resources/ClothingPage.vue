@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onMounted, reactive, ref, watch } from 'vue'
+import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
@@ -15,6 +15,9 @@ import {
   NSpin,
   NTag,
   useMessage,
+  NDropdown,
+  NSelect,
+  NIcon,
   type DataTableColumns
 } from 'naive-ui'
 import PageTitle from '../../components/common/PageTitle.vue'
@@ -22,6 +25,7 @@ import Panel from '../../components/common/Panel.vue'
 import TagTabs from '../../components/common/TagTabs.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import Skeleton from '../../components/common/Skeleton.vue'
+import AppIcon from '../../components/common/AppIcon.vue'
 import ClothingIndexModal from '../../components/clothing/ClothingIndexModal.vue'
 import ClothingCard from '../../components/clothing/ClothingCard.vue'
 import ClothingInsightsPanel from '../../components/clothing/ClothingInsightsPanel.vue'
@@ -30,11 +34,13 @@ import ClothingSceneModal from '../../components/clothing/ClothingSceneModal.vue
 import ClothingVariantsPanel from '../../components/clothing/ClothingVariantsPanel.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
+import { queryClothingScanCandidates } from '../../db/repositories'
 import type {
   ClothingCacheMeta,
   ClothingInsights,
   ClothingItem,
   ClothingPageResult,
+  ClothingScanProgress,
   ClothingVarSummary,
   UnindexedClothingVar
 } from '@vamtidy/contracts'
@@ -47,8 +53,9 @@ import { formatBytes } from '../../utils/format'
  * auto-fit minmax(130px,1fr)、卡片 150px 黑底缩略图 + 渐变遮罩 + 来源/创建者徽章。
  * 原版整页会员制，本仓本地全量开放（D-03），不出现赞助入口。
  *
- * 数据层为服饰索引：进入页面先查索引分页；再 prepareIndex 检测未索引 VAR，
- * 有则弹「扫描到未索引的服饰 VAR」提示，逐包 parse 写索引后刷新。
+ * 数据层为服饰索引：进入页面只读索引分页（原版同口径，不扫盘）；
+ * 未索引检测由「检查索引」显式触发，候选来自 VAR 索引的 category/categoryList，
+ * 批量扫描在主进程内限并发并只写一次索引。
  * 缩略图按需经 clothing.getThumbnail 读包内图片（base64），不解包整包。
  */
 
@@ -66,7 +73,8 @@ const view = ref<ViewMode>('card')
 /** 原版两个标签页：所有服饰 / 按Var查看（后者按所属 VAR 聚合展示）。 */
 const activeTab = ref<TabKey>('all')
 const keyword = ref('')
-const gender = ref<GenderFilter>('all')
+// 原版默认筛「女性服装」
+const gender = ref<GenderFilter>('Female')
 const usageFilter = ref<UsageFilter>('all')
 const items = ref<ClothingItem[]>([])
 const total = ref(0)
@@ -124,6 +132,7 @@ const showLooseModal = ref(false)
 const unindexed = ref<UnindexedClothingVar[]>([])
 const indexing = ref(false)
 const indexDone = ref(0)
+const indexTotal = ref(0)
 const checking = ref(false)
 
 const showTagModal = ref(false)
@@ -131,7 +140,28 @@ const tagInput = ref('')
 const replaceBuiltInTags = ref(false)
 
 /** 标签筛选（原版「标签筛选」卡：部位 + 种类复选框，多选取并集）。 */
+/** 服饰页「更多」下拉：自研动作（检查索引 / 场景引用 / 盘点散装 / 视图切换）。 */
+function onMoreAction(key: string): void {
+  if (key === 'check') void rescan()
+  else if (key === 'scene') showSceneModal.value = true
+  else if (key === 'loose') showLooseModal.value = true
+  else if (key === 'view') view.value = view.value === 'table' ? 'card' : 'table'
+}
+
 const showTagFilter = ref(true)
+/** 原版「原文」按钮：展示当前筛选结果的原始标签集合（部位/种类）。 */
+const showRawTags = ref(false)
+
+/** 原文行：每件服饰的名称 + 其标签（最多 200 行，避免大库撑爆弹窗）。 */
+const rawTagRows = computed(() =>
+  sourcedItems.value.slice(0, 200).map((item) => ({
+    key: itemKey(item),
+    name: item.name || item.internalPath.split('/').pop() || item.varPath,
+    tags: [...item.builtinTags, ...item.userTags].filter(
+      (tag, index, list) => Boolean(tag) && list.indexOf(tag) === index
+    )
+  }))
+)
 const activeTags = ref<Set<string>>(new Set())
 const partTagOptions = ['arms', 'feet', 'full body', 'hands', 'head', 'hip', 'legs', 'neck', 'torso']
 const kindTagOptions = [
@@ -235,11 +265,14 @@ function usageLabel(item: ClothingItem): string {
     : t('pages.clothing.used', { n: item.usageCount })
 }
 
+/** 未索引检测：候选来自 VAR 索引，主进程只比对 size+mtime，不遍历磁盘。 */
 async function checkUnindexed(): Promise<void> {
   if (!hasRoot.value) return
   checking.value = true
   try {
-    const list = (await api.clothing.prepareIndex(appStore.activeGameRoot)) as UnindexedClothingVar[]
+    const candidates = await queryClothingScanCandidates(appStore.activeGameRoot)
+    if (candidates.length === 0) return
+    const list = (await api.clothing.prepareIndex(candidates)) as UnindexedClothingVar[]
     if (list.length > 0) {
       unindexed.value = list
       showIndexModal.value = true
@@ -251,28 +284,61 @@ async function checkUnindexed(): Promise<void> {
   }
 }
 
+let stopScanProgress: (() => void) | null = null
+
 async function startIndex(paths: string[]): Promise<void> {
+  if (paths.length === 0) return
   indexing.value = true
   indexDone.value = 0
-  for (const path of paths) {
-    try {
-      await api.clothing.parse(path, appStore.activeGameRoot)
-    } catch {
-      // 单包失败跳过，继续其余
-    }
-    indexDone.value += 1
+  indexTotal.value = paths.length
+  stopScanProgress?.()
+  stopScanProgress = api.clothing.onScanProgress((progress: ClothingScanProgress) => {
+    indexDone.value = progress.done
+  })
+  try {
+    await api.clothing.scanBatch({
+      paths,
+      gameRoot: appStore.activeGameRoot || undefined
+    })
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    stopScanProgress?.()
+    stopScanProgress = null
+    indexing.value = false
   }
-  indexing.value = false
   showIndexModal.value = false
   insights.value = null
   await refresh()
 }
 
+/** 「更多 → 检查索引」：只列出未索引 VAR，由弹窗让用户选择。 */
 async function rescan(): Promise<void> {
   insights.value = null
   await refresh()
   await checkUnindexed()
   if (isInsightsTab.value) await loadInsights()
+}
+
+/**
+ * 「扫描全部服装」：原版点按钮直接开始扫描，不再先弹选择框。
+ * 候选仍来自 VAR 索引（category/categoryList），不遍历磁盘。
+ */
+async function scanAll(): Promise<void> {
+  if (!hasRoot.value || indexing.value) return
+  const root = appStore.activeGameRoot
+  try {
+    const candidates = await queryClothingScanCandidates(root)
+    const pending = (await api.clothing.prepareIndex(candidates)) as UnindexedClothingVar[]
+    if (pending.length === 0) {
+      message.info(t('pages.clothing.scanUpToDate'))
+      await refresh()
+      return
+    }
+    await startIndex(pending.map((row) => row.varPath))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
 }
 
 function openTagModal(): void {
@@ -525,8 +591,13 @@ watch(activeTab, (tab) => {
 })
 
 onMounted(async () => {
+  // 原版页面加载只读缓存；未索引检测不自动跑到首屏路径上。
   await refresh()
-  await checkUnindexed()
+})
+
+onUnmounted(() => {
+  stopScanProgress?.()
+  stopScanProgress = null
 })
 </script>
 
@@ -538,77 +609,86 @@ onMounted(async () => {
     <TagTabs v-model:value="activeTab" :items="tabs" class="clothing__tabs" />
 
     <!-- 原版常驻提醒：功能未完成 + 建议入口 -->
-    <NAlert type="info" :bordered="true" class="clothing__warn">
+    <NAlert type="warning" :bordered="true" class="clothing__warn">
       {{ t('pages.clothing.warn') }}
     </NAlert>
 
-    <!-- 原版工具行：scan-all 靠右；第二行为搜索 + 两个下拉（全部 / 部位）。
-         `.clothing__toolbar` 是自绘工具行钩子（既有 E2E 依赖），仍承载
-         扫描与视图切换按钮；无库根时按钮禁用，但工具行本身保留。 -->
-    <div class="clothing__toolbar">
-      <NButton size="medium" :loading="loading || checking" :disabled="!hasRoot" class="clothing__scan-all" @click="rescan">
-        {{ t('pages.clothing.scanAll') }}
-      </NButton>
-      <NButton size="medium" :loading="loading || checking" :disabled="!hasRoot" @click="rescan">
-        {{ t('pages.clothing.checkIndex') }}
-      </NButton>
-      <NButton size="medium" :disabled="!hasRoot" @click="showSceneModal = true">
-        {{ t('pages.clothing.sceneCheck') }}
-      </NButton>
-      <NButton size="medium" :disabled="!hasRoot" class="clothing__loose" @click="showLooseModal = true">
-        {{ t('pages.clothing.loose.scan') }}
-      </NButton>
-      <NButton
-        size="medium"
-        secondary
-        :aria-pressed="view === 'table'"
-        @click="view = view === 'table' ? 'card' : 'table'"
-      >
-        {{ t('pages.clothing.tableView') }}
-      </NButton>
-    </div>
-
-    <div v-if="hasRoot && !isSpecialTab" class="clothing__filters">
-      <NInput
-        v-model:value="keyword"
-        :placeholder="t('pages.clothing.searchPlaceholder')"
-        :input-props="{ 'aria-label': t('pages.clothing.searchPlaceholder') }"
-        clearable
-        size="medium"
-        class="clothing__search"
-      />
-      <NSelect
-        :value="sourceFilter"
-        size="medium"
-        class="clothing__filter-select"
-        :options="[
-          { label: t('pages.clothing.allGender'), value: 'all' },
-          { label: t('pages.clothing.sourceLibrary', { n: sourceCounts.library }), value: 'library' },
-          { label: t('pages.clothing.sourceGame', { n: sourceCounts.game }), value: 'game' }
-        ]"
-        @update:value="(value: SourceKey) => (sourceFilter = value)"
-      />
-      <NSelect
-        :value="gender"
-        size="medium"
-        class="clothing__filter-select clothing__filter-select--wide"
-        :options="[
-          { label: t('pages.clothing.allGender'), value: 'all' },
-          { label: 'Female', value: 'Female' },
-          { label: 'Male', value: 'Male' }
-        ]"
-        @update:value="(value: GenderFilter) => { gender = value; page = 1 }"
-      />
+    <!-- 原版：扫描全部服装 位于标签行右端（与标签同一行、右对齐） -->
+    <div class="clothing__scan-row">
+      <div class="clothing__toolbar">
       <NSelect
         :value="usageFilter"
-        size="medium"
-        class="clothing__filter-select"
+        class="clothing__usage-select"
         :options="[
           { label: t('pages.clothing.allUsage'), value: 'all' },
           { label: t('pages.clothing.usageUsedFilter'), value: 'used' },
           { label: t('pages.clothing.usageUnusedFilter'), value: 'unused' }
         ]"
         @update:value="(value: UsageFilter) => { usageFilter = value; page = 1 }"
+      />
+      <NDropdown
+        trigger="click"
+        :options="[
+          { label: t('pages.clothing.checkIndex'), key: 'check' },
+          { label: t('pages.clothing.sceneCheck'), key: 'scene' },
+          { label: t('pages.clothing.loose.scan'), key: 'loose' },
+          { label: t('pages.clothing.tableView'), key: 'view' }
+        ]"
+        @select="onMoreAction"
+      >
+        <NButton size="medium" secondary :disabled="!hasRoot">
+          <template #icon><NIcon :size="15"><AppIcon name="more" /></NIcon></template>
+          {{ t('common.more') }}
+        </NButton>
+      </NDropdown>
+      </div>
+      <NButton
+        size="medium"
+        :loading="loading || checking || indexing"
+        :disabled="!hasRoot"
+        class="clothing__scan-all"
+        @click="scanAll"
+      >
+        {{
+          indexing
+            ? t('pages.clothing.scanProgress', { done: indexDone, total: indexTotal })
+            : t('pages.clothing.scanAll')
+        }}
+      </NButton>
+    </div>
+
+    <!-- 原版搜索行：搜索 181 + 搜索按钮 46（连体）· 女性服装 100 · 全部 150 -->
+    <div v-if="hasRoot && !isSpecialTab" class="clothing__filters">
+      <div class="clothing__search">
+        <NInput
+          v-model:value="keyword"
+          :placeholder="t('pages.clothing.searchPlaceholder')"
+          :input-props="{ 'aria-label': t('pages.clothing.searchPlaceholder') }"
+          clearable
+        />
+        <NButton class="clothing__search-btn" :aria-label="t('common.search')">
+          <template #icon><NIcon :size="16"><AppIcon name="search" /></NIcon></template>
+        </NButton>
+      </div>
+      <NSelect
+        :value="gender"
+        class="clothing__filter-select clothing__filter-select--gender"
+        :options="[
+          { label: t('pages.clothing.genderFemale'), value: 'Female' },
+          { label: t('pages.clothing.genderMale'), value: 'Male' },
+          { label: t('pages.clothing.allGender'), value: 'all' }
+        ]"
+        @update:value="(value: GenderFilter) => { gender = value; page = 1 }"
+      />
+      <NSelect
+        :value="sourceFilter"
+        class="clothing__filter-select clothing__filter-select--kind"
+        :options="[
+          { label: t('pages.clothing.allGender'), value: 'all' },
+          { label: t('pages.clothing.sourceLibrary', { n: sourceCounts.library }), value: 'library' },
+          { label: t('pages.clothing.sourceGame', { n: sourceCounts.game }), value: 'game' }
+        ]"
+        @update:value="(value: SourceKey) => (sourceFilter = value)"
       />
     </div>
 
@@ -618,11 +698,12 @@ onMounted(async () => {
         <h2 class="clothing__tag-title">{{ t('pages.clothing.tagFilterTitle') }}</h2>
         <div class="clothing__tag-head-actions">
           <span class="clothing__tag-count">{{ t('pages.clothing.selectedTags', { n: activeTags.size }) }}</span>
-          <NButton size="medium" :disabled="activeTags.size === 0" @click="activeTags = new Set()">
+          <NButton size="small" :disabled="activeTags.size === 0" @click="activeTags = new Set()">
             {{ t('pages.clothing.clearAllFilters') }}
           </NButton>
-          <NButton size="medium" @click="showTagFilter = !showTagFilter">
-            {{ showTagFilter ? t('pages.clothing.collapseTags') : t('pages.clothing.expandTags') }}
+          <NButton size="small" @click="showRawTags = !showRawTags">
+            <template #icon><NIcon :size="14"><AppIcon name="globe" /></NIcon></template>
+            {{ t('pages.clothing.originalText') }}
           </NButton>
         </div>
       </div>
@@ -648,6 +729,13 @@ onMounted(async () => {
           />
         </div>
       </div>
+      <!-- 原版：卡底居中一行「展开标签筛选器 / 收起标签筛选器」（带下箭头） -->
+      <button type="button" class="clothing__tag-toggle" @click="showTagFilter = !showTagFilter">
+        <NIcon :size="14" class="clothing__tag-toggle-icon" :class="{ 'clothing__tag-toggle-icon--open': showTagFilter }">
+          <AppIcon name="caret" />
+        </NIcon>
+        {{ showTagFilter ? t('pages.clothing.collapseTags') : t('pages.clothing.expandTags') }}
+      </button>
     </Panel>
 
     <div class="clothing__explorer">
@@ -874,6 +962,27 @@ onMounted(async () => {
         </NSpin>
       </NDrawerContent>
     </NDrawer>
+
+    <!-- 原版「原文」：列出当前筛选结果的原始标签集合 -->
+    <NModal
+      v-model:show="showRawTags"
+      preset="card"
+      :title="t('pages.clothing.rawTagsTitle')"
+      style="width: 520px"
+    >
+      <ul v-if="rawTagRows.length > 0" class="clothing__raw-list">
+        <li v-for="row in rawTagRows" :key="row.key" class="clothing__raw-row">
+          <span class="clothing__raw-name" :title="row.key">{{ row.name }}</span>
+          <span class="clothing__raw-tags">{{ row.tags.join(' · ') }}</span>
+        </li>
+      </ul>
+      <p v-else class="clothing__raw-empty">{{ t('pages.clothing.rawTagsEmpty') }}</p>
+      <template #footer>
+        <div class="clothing__raw-footer">
+          <NButton size="small" @click="showRawTags = false">{{ t('common.close') }}</NButton>
+        </div>
+      </template>
+    </NModal>
   </div>
 </template>
 
@@ -966,7 +1075,7 @@ onMounted(async () => {
 
 .clothing__source-title {
   font-size: var(--vt-font-size-md);
-  font-weight: 600;
+  font-weight: 400;
   color: var(--vt-text-secondary);
 }
 
@@ -1047,9 +1156,14 @@ onMounted(async () => {
 /* 工具行：「扫描全部服装」等按钮靠右（原版 flex 行 992 宽下右对齐） */
 .clothing__toolbar {
   display: flex;
-  flex: none;
+  flex: 1;
   gap: 12px;
+  align-items: center;
   justify-content: flex-end;
+}
+
+.clothing__usage-select {
+  width: 140px;
 }
 
 /* 搜索 + 两个下拉（300 / 100 / 150，gap 12） */
@@ -1058,19 +1172,6 @@ onMounted(async () => {
   flex: none;
   gap: 12px;
   align-items: center;
-}
-
-.clothing__search {
-  width: 300px;
-  max-width: 100%;
-}
-
-.clothing__filter-select {
-  width: 200px;
-}
-
-.clothing__filter-select--wide {
-  width: 150px;
 }
 
 /* 标签筛选卡：header 12px 16px + content 0 16px 12px */
@@ -1154,7 +1255,7 @@ onMounted(async () => {
   min-width: 0;
   overflow: hidden;
   font-size: var(--vt-font-size-base);
-  font-weight: 600;
+  font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1233,5 +1334,118 @@ onMounted(async () => {
   .clothing__source {
     display: none;
   }
+}
+
+/* ── 原版服饰页版面（U25） ── */
+.clothing__scan-row {
+  display: flex;
+  flex: none;
+  gap: var(--vt-space-2);
+  align-items: center;
+  justify-content: flex-end;
+}
+
+/* 搜索 245 + 搜索按钮 55 连体（原版实测 300 宽） */
+.clothing__search {
+  display: flex;
+  flex: none;
+  width: 300px;
+}
+
+.clothing__search :deep(.n-input) {
+  flex: 1;
+  min-width: 0;
+}
+
+.clothing__search :deep(.n-input .n-input__border),
+.clothing__search :deep(.n-input .n-input__state-border) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.clothing__search-btn {
+  flex: none;
+  width: 55px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.clothing__filter-select--gender {
+  width: 100px;
+}
+
+.clothing__filter-select--kind {
+  width: 150px;
+}
+
+/* 标签卡底部居中开关（原版：一行文字 + 下箭头） */
+.clothing__tag-toggle {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 10px 0 4px;
+  font: inherit;
+  font-size: var(--vt-font-size-md);
+  color: var(--vt-text-primary);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--vt-divider);
+}
+
+.clothing__tag-toggle-icon {
+  transform: rotate(90deg);
+  transition: transform 0.15s ease;
+}
+
+.clothing__tag-toggle-icon--open {
+  transform: rotate(-90deg);
+}
+
+/* 原文弹窗 */
+.clothing__raw-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 420px;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.clothing__raw-row {
+  display: flex;
+  gap: var(--vt-space-3);
+  align-items: baseline;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--vt-divider);
+}
+
+.clothing__raw-name {
+  flex: none;
+  max-width: 180px;
+  overflow: hidden;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clothing__raw-tags {
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-secondary);
+  word-break: break-all;
+}
+
+.clothing__raw-empty {
+  margin: 0;
+  color: var(--vt-text-tertiary);
+}
+
+.clothing__raw-footer {
+  display: flex;
+  justify-content: flex-end;
 }
 </style>

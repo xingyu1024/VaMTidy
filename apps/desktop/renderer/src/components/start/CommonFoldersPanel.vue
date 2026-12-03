@@ -208,7 +208,7 @@ onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(er
 .folders__title {
   margin: 0;
   font-size: 18px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--vt-text-primary);
 }
 

@@ -545,6 +545,16 @@ export const useAppStore = defineStore('app', () => {
   }
 
   /** 重新统计已入库的 VAR 路径数（同步/清理之后调用）。 */
+  /** 无图模式：读配置后写到 `<html data-no-image>`，供 tokens.css 统一模糊缩略图。 */
+  async function applyNoImageMode(): Promise<void> {
+    try {
+      const on = await api.store.get(STORE_KEY.noImageMode)
+      document.documentElement.dataset.noImage = on === true ? 'on' : 'off'
+    } catch {
+      document.documentElement.dataset.noImage = 'off'
+    }
+  }
+
   async function refreshDatabaseCount(): Promise<void> {
     try {
       databasePackageCount.value = await countPackages()
@@ -601,6 +611,7 @@ export const useAppStore = defineStore('app', () => {
     runLibrarySync,
     startLibrarySync,
     refreshDatabaseCount,
+    applyNoImageMode,
     defaultPathFor,
     applyThemeAttr
   }

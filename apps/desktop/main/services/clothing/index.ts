@@ -6,6 +6,9 @@ import type {
   ClothingItem,
   ClothingPageRequest,
   ClothingPageResult,
+  ClothingScanCandidate,
+  ClothingScanProgress,
+  ClothingScanResult,
   ClothingVariantEntry,
   ClothingVariantPageRequest,
   ClothingVariantPageResult,
@@ -15,13 +18,13 @@ import type {
 import {
   extractClothingItems,
   extractVamItems,
-  hasClothing,
   listVamEntries,
   listVariantEntries,
   parseVamMetadata
 } from '@vamtidy/vam-formats'
-import { getVamManifestCache, readZipEntriesCached, zipPool } from '../vam-index'
+import { getVamManifestCache, zipPool } from '../vam-index'
 import type { ManifestReaderPool, VarManifestCache } from '../vam-index/manifest-cache'
+import { forEachConcurrent } from '../../util/concurrency'
 import { parsePresetClothingRefs } from './custom'
 import { normalizeUserTags, readClothingPrefs, writeClothingPrefs } from './prefs'
 import {
@@ -173,6 +176,13 @@ export class ClothingIndexService {
     }
   ) {}
 
+  /** 诊断用：索引写盘次数（scanBatch 应恒为 1）。 */
+  get persists(): number {
+    return this.persistCount
+  }
+
+  private persistCount = 0
+
   private async load(): Promise<IndexFile> {
     if (this.data) return this.data
     try {
@@ -193,74 +203,74 @@ export class ClothingIndexService {
     try {
       await writeFile(temporary, json, 'utf8')
       await rename(temporary, target)
+      this.persistCount += 1
     } catch (error) {
       await unlink(temporary).catch(() => undefined)
       throw error
     }
   }
 
-  /** 递归收集库根 AddonPackages 下的 .var。 */
-  private async walkVars(root: string): Promise<string[]> {
-    const base = join(root, 'AddonPackages')
-    const out: string[] = []
-    const walk = async (dir: string): Promise<void> => {
-      let entries
-      try {
-        entries = await readdir(dir, { withFileTypes: true })
-      } catch {
-        return
-      }
-      for (const entry of entries) {
-        const full = join(dir, entry.name)
-        if (entry.isDirectory()) await walk(full)
-        else if (entry.isFile() && entry.name.toLowerCase().endsWith('.var')) out.push(full)
-      }
+  /**
+   * 列出索引缺失或已过期的服饰 VAR。
+   *
+   * 候选来自渲染层的 `basePackageTable`（`category/categoryList` 含 clothes），
+   * 这里只比较已入库的 size+mtime，**不遍历磁盘、不打开 ZIP**。原版页面加载
+   * 也只读缓存，扫描由「扫描全部服装」显式触发。
+   */
+  async prepareIndex(candidates: readonly ClothingScanCandidate[]): Promise<UnindexedClothingVar[]> {
+    const data = await this.load()
+    const unindexed: UnindexedClothingVar[] = []
+    const seen = new Set<string>()
+    for (const candidate of candidates) {
+      const varPath = typeof candidate?.varPath === 'string' ? candidate.varPath : ''
+      if (!varPath || seen.has(varPath)) continue
+      seen.add(varPath)
+      const indexed = data.vars[varPath]
+      const size = typeof candidate.fileSize === 'number' ? candidate.fileSize : 0
+      const mtime = typeof candidate.fileMtimeMs === 'number' ? candidate.fileMtimeMs : 0
+      // 索引命中且 size+mtime 未变 → 跳过；候选缺 stat 时以索引已存在为准。
+      if (indexed && (size <= 0 || mtime <= 0 || (indexed.fileSize === size && indexed.fileMtimeMs === mtime))) continue
+      unindexed.push({ varPath, fileName: basename(varPath) })
     }
-    await walk(base)
-    return out.sort()
+    return unindexed.sort((a, b) => a.fileName.localeCompare(b.fileName))
   }
 
   /**
-   * 列出含服饰但尚未索引（或索引过期）的 VAR。
+   * 批量扫描服饰并**只写一次索引**。
    *
-   * 只用 stat 判过期 + 读**缓存的**中央目录判服饰（`readZipEntriesCached`
-   * 复用清单缓存，命中时不重新打开 zip）；限并发 8。
+   * 原版 `scanAllClothing` 的形态：主进程内限并发（默认 3），全部扫完才
+   * `setClothingCache`；扫描中每包 `persist` 会把 2 MB 索引重写上千遍。
+   * 单包失败只记入 `failed`，不影响其余包。
    */
-  async prepareIndex(root: string): Promise<UnindexedClothingVar[]> {
+  async scanBatch(
+    paths: readonly string[],
+    gameRoot: string | undefined,
+    onProgress?: (progress: ClothingScanProgress) => void,
+    concurrency = 3
+  ): Promise<ClothingScanResult> {
     const data = await this.load()
-    const files = await this.walkVars(root)
-    const unindexed: UnindexedClothingVar[] = []
-    const CONCURRENCY = 8
-    for (let i = 0; i < files.length; i += CONCURRENCY) {
-      const chunk = files.slice(i, i + CONCURRENCY)
-      await Promise.all(
-        chunk.map(async (filePath) => {
-          let fileStat
-          try {
-            fileStat = await stat(filePath)
-          } catch {
-            return
-          }
-          const indexed = data.vars[filePath]
-          if (
-            indexed &&
-            indexed.fileSize === fileStat.size &&
-            indexed.fileMtimeMs === fileStat.mtimeMs
-          ) {
-            return
-          }
-          let entries
-          try {
-            entries = await readZipEntriesCached(filePath)
-          } catch {
-            return // 坏包跳过，不阻塞索引流程
-          }
-          if (!hasClothing(entries.map((e) => ({ path: e.name })))) return
-          unindexed.push({ varPath: filePath, fileName: basename(filePath) })
-        })
-      )
+    const failures: ClothingScanResult['failed'] = []
+    let done = 0
+    let failed = 0
+    if (paths.length > 0) {
+      await forEachConcurrent(paths, concurrency, async (varPath) => {
+        try {
+          await this.buildVarItems(varPath, gameRoot, data)
+        } catch (error) {
+          failed += 1
+          failures.push({
+            path: varPath,
+            message: error instanceof Error ? error.message : String(error)
+          })
+        } finally {
+          done += 1
+          onProgress?.({ done, total: paths.length, current: varPath, failed })
+        }
+      })
+      this.invalidateDerived()
+      await this.persist()
     }
-    return unindexed.sort((a, b) => a.fileName.localeCompare(b.fileName))
+    return { scanned: done - failed, failed: failures }
   }
 
   /**
@@ -277,105 +287,114 @@ export class ClothingIndexService {
     if (paths.length === 0) return []
     const data = await this.load()
     const out: ClothingItem[] = []
-
-    for (const varPath of paths) {
-      const manifest = await this.options.manifestCache.get(varPath)
-      const previous = data.vars[varPath]
-      const prevTags = new Map<string, string[]>()
-      const prevReplace = new Map<string, boolean>()
-      for (const item of previous?.items ?? []) {
-        const key = item.vamPath ?? item.internalPath
-        prevTags.set(key, item.userTags)
-        prevReplace.set(key, item.replaceBuiltInTags === true)
-      }
-
-      // A7 / C-1：读包内 `.vam` 拿 uid + itemType。索引粒度就是 `.vam`；
-      // 没有 `.vam` 的目录再回落目录粒度（纯贴图覆盖包/异常 `.vaj`）。
-      const vamByPath = await this.readVamMetadata(varPath, manifest.entries)
-      const vamItems = extractVamItems(manifest.entries)
-      const vamCountByFolder = new Map<string, number>()
-      for (const item of vamItems) {
-        const key = item.internalPath.toLowerCase()
-        vamCountByFolder.set(key, (vamCountByFolder.get(key) ?? 0) + 1)
-      }
-
-      const items: ClothingItem[] = []
-      for (const extracted of vamItems) {
-        const meta = vamByPath.get((extracted.vamPath ?? '').toLowerCase())
-        // 性别以 `.vam` 的 itemType 为准（实测 105/7,341 个条目路径与 itemType 矛盾）
-        const gender = meta?.gender ?? extracted.gender
-        // 用户标签的键用 `.vam` 路径：同目录多件服饰各存各的标签
-        const tagKey = extracted.vamPath ?? extracted.internalPath
-        const prefs = extracted.vamPath && gameRoot
-          ? await readClothingPrefs(gameRoot, extracted.vamPath)
-          : null
-        const variants = listVariantEntries(manifest.entries, tagKey)
-        const userTags = prefs?.found
-          ? prefs.userTags
-          : prevTags.get(tagKey) ?? prevTags.get(extracted.internalPath) ?? []
-        const replaceBuiltInTags = prefs?.found
-          ? prefs.replaceBuiltInTags
-          : prevReplace.get(tagKey) ?? prevReplace.get(extracted.internalPath) ?? false
-        items.push({
-          varPath,
-          internalPath: extracted.internalPath,
-          category: extracted.category,
-          // 优先级：displayName → `.vam` 文件名 → 目录名
-          name: meta?.displayName?.trim() || extracted.name,
-          creator: meta?.creatorName?.trim() || extracted.creator,
-          gender,
-          builtinTags: [gender],
-          userTags,
-          ...(replaceBuiltInTags ? { replaceBuiltInTags: true } : {}),
-          ...(extracted.thumbnailPath ? { thumbnailPath: extracted.thumbnailPath } : {}),
-          ...(meta ? { uid: meta.uid, uidKey: meta.uidKey, rawTags: meta.tags } : {}),
-          ...(meta?.itemType ? { itemType: meta.itemType } : {}),
-          ...(extracted.vamPath ? { vamPath: extracted.vamPath } : {}),
-          sizeBytes: sizeForVam(
-            manifest.entries,
-            extracted.internalPath,
-            extracted.vamPath ?? '',
-            (vamCountByFolder.get(extracted.internalPath.toLowerCase()) ?? 1) === 1
-          ),
-          ...(variants.length > 0 ? { variants: variants.slice(0, MAX_VARIANTS) } : {})
-        })
-      }
-
-      // 没有 `.vam` 的目录退回目录粒度：纯贴图覆盖目录（textureOnly）和
-      // 只有 `.vaj` 的异常目录都要保留。即使同包已有 `.vam`，混合包里的
-      // 贴图覆盖目录也不能丢（C-6 实测 316 处）。
-      const vamFolders = new Set(vamItems.map((item) => item.internalPath.toLowerCase()))
-      for (const extracted of extractClothingItems(manifest.entries)) {
-        if (vamFolders.has(extracted.internalPath.toLowerCase())) continue
-        items.push({
-          varPath,
-          internalPath: extracted.internalPath,
-          category: extracted.category,
-          name: extracted.name,
-          creator: extracted.creator,
-          gender: extracted.gender,
-          builtinTags: [extracted.gender],
-          userTags: prevTags.get(extracted.internalPath) ?? [],
-          ...(prevReplace.get(extracted.internalPath) ? { replaceBuiltInTags: true } : {}),
-          ...(extracted.thumbnailPath ? { thumbnailPath: extracted.thumbnailPath } : {}),
-          sizeBytes: sizeForFolder(manifest.entries, extracted.internalPath),
-          textureOnly: !folderHasVaj(manifest.entries, extracted.internalPath)
-        })
-      }
-
-      data.vars[varPath] = {
-        fileSize: manifest.fileSize,
-        fileMtimeMs: manifest.fileMtimeMs,
-        scannedAt: Date.now(),
-        items
-      }
-      out.push(...items)
-    }
-
-    this.presetCache.clear()
-    this.insightsCache.clear()
+    for (const varPath of paths) out.push(...(await this.buildVarItems(varPath, gameRoot, data)))
+    this.invalidateDerived()
     await this.persist()
     return out
+  }
+
+  /** 计算单个 VAR 的服饰条目并写入内存索引；不写盘（批量扫描只 persist 一次）。 */
+  private async buildVarItems(
+    varPath: string,
+    gameRoot: string | undefined,
+    data: IndexFile
+  ): Promise<ClothingItem[]> {
+    const manifest = await this.options.manifestCache.get(varPath)
+    const previous = data.vars[varPath]
+    const prevTags = new Map<string, string[]>()
+    const prevReplace = new Map<string, boolean>()
+    for (const item of previous?.items ?? []) {
+      const key = item.vamPath ?? item.internalPath
+      prevTags.set(key, item.userTags)
+      prevReplace.set(key, item.replaceBuiltInTags === true)
+    }
+
+    // A7 / C-1：读包内 `.vam` 拿 uid + itemType。索引粒度就是 `.vam`；
+    // 没有 `.vam` 的目录再回落目录粒度（纯贴图覆盖包/异常 `.vaj`）。
+    const vamByPath = await this.readVamMetadata(varPath, manifest.entries)
+    const vamItems = extractVamItems(manifest.entries)
+    const vamCountByFolder = new Map<string, number>()
+    for (const item of vamItems) {
+      const key = item.internalPath.toLowerCase()
+      vamCountByFolder.set(key, (vamCountByFolder.get(key) ?? 0) + 1)
+    }
+
+    const items: ClothingItem[] = []
+    for (const extracted of vamItems) {
+      const meta = vamByPath.get((extracted.vamPath ?? '').toLowerCase())
+      // 性别以 `.vam` 的 itemType 为准（实测 105/7,341 个条目路径与 itemType 矛盾）
+      const gender = meta?.gender ?? extracted.gender
+      // 用户标签的键用 `.vam` 路径：同目录多件服饰各存各的标签
+      const tagKey = extracted.vamPath ?? extracted.internalPath
+      const prefs = extracted.vamPath && gameRoot
+        ? await readClothingPrefs(gameRoot, extracted.vamPath)
+        : null
+      const variants = listVariantEntries(manifest.entries, tagKey)
+      const userTags = prefs?.found
+        ? prefs.userTags
+        : prevTags.get(tagKey) ?? prevTags.get(extracted.internalPath) ?? []
+      const replaceBuiltInTags = prefs?.found
+        ? prefs.replaceBuiltInTags
+        : prevReplace.get(tagKey) ?? prevReplace.get(extracted.internalPath) ?? false
+      items.push({
+        varPath,
+        internalPath: extracted.internalPath,
+        category: extracted.category,
+        // 优先级：displayName → `.vam` 文件名 → 目录名
+        name: meta?.displayName?.trim() || extracted.name,
+        creator: meta?.creatorName?.trim() || extracted.creator,
+        gender,
+        builtinTags: [gender],
+        userTags,
+        ...(replaceBuiltInTags ? { replaceBuiltInTags: true } : {}),
+        ...(extracted.thumbnailPath ? { thumbnailPath: extracted.thumbnailPath } : {}),
+        ...(meta ? { uid: meta.uid, uidKey: meta.uidKey, rawTags: meta.tags } : {}),
+        ...(meta?.itemType ? { itemType: meta.itemType } : {}),
+        ...(extracted.vamPath ? { vamPath: extracted.vamPath } : {}),
+        sizeBytes: sizeForVam(
+          manifest.entries,
+          extracted.internalPath,
+          extracted.vamPath ?? '',
+          (vamCountByFolder.get(extracted.internalPath.toLowerCase()) ?? 1) === 1
+        ),
+        ...(variants.length > 0 ? { variants: variants.slice(0, MAX_VARIANTS) } : {})
+      })
+    }
+
+    // 没有 `.vam` 的目录退回目录粒度：纯贴图覆盖目录（textureOnly）和
+    // 只有 `.vaj` 的异常目录都要保留。即使同包已有 `.vam`，混合包里的
+    // 贴图覆盖目录也不能丢（C-6 实测 316 处）。
+    const vamFolders = new Set(vamItems.map((item) => item.internalPath.toLowerCase()))
+    for (const extracted of extractClothingItems(manifest.entries)) {
+      if (vamFolders.has(extracted.internalPath.toLowerCase())) continue
+      items.push({
+        varPath,
+        internalPath: extracted.internalPath,
+        category: extracted.category,
+        name: extracted.name,
+        creator: extracted.creator,
+        gender: extracted.gender,
+        builtinTags: [extracted.gender],
+        userTags: prevTags.get(extracted.internalPath) ?? [],
+        ...(prevReplace.get(extracted.internalPath) ? { replaceBuiltInTags: true } : {}),
+        ...(extracted.thumbnailPath ? { thumbnailPath: extracted.thumbnailPath } : {}),
+        sizeBytes: sizeForFolder(manifest.entries, extracted.internalPath),
+        textureOnly: !folderHasVaj(manifest.entries, extracted.internalPath)
+      })
+    }
+
+    data.vars[varPath] = {
+      fileSize: manifest.fileSize,
+      fileMtimeMs: manifest.fileMtimeMs,
+      scannedAt: Date.now(),
+      items
+    }
+    return items
+  }
+
+  private invalidateDerived(): void {
+    this.presetCache.clear()
+    this.insightsCache.clear()
   }
 
   /**

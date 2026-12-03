@@ -93,6 +93,35 @@ describe('ZIP 句柄池', () => {
     await pool.closeAll()
   })
 
+  /**
+   * 回归：顺序访问超过 maxHandles 时不能等 idleMs 定时器。
+   * 之前 30 句柄 / 30 s 的配置下，80 包串行解析在第 31、61 包各卡 30 s。
+   */
+  it('池满时立即回收空闲句柄，不等到 idleMs', async () => {
+    vi.useFakeTimers()
+    const opened: FakeZip[] = []
+    const pool = new ZipPool({
+      maxHandles: 2,
+      idleMs: 60_000,
+      openZip: async (file) => {
+        const zip = new FakeZip(file)
+        opened.push(zip)
+        return zip
+      }
+    })
+
+    for (const name of ['a.var', 'b.var', 'c.var']) {
+      const reader = await pool.acquire(name)
+      pool.release(reader)
+    }
+
+    await vi.advanceTimersByTimeAsync(0)
+    expect(opened).toHaveLength(3)
+    expect(opened[0].closed).toBe(1)
+    expect(opened[1].closed).toBe(0)
+    await pool.closeAll()
+  })
+
   it('等待中的 acquire 可取消', async () => {
     const pool = new ZipPool({
       maxHandles: 1,

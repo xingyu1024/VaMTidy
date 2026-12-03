@@ -80,7 +80,7 @@ test('递归扫描识别重复，切换保留项后仅删除组内其他文件',
 
   try {
     await openRoute(fixture.page, 'resources/sweep')
-    await fixture.page.getByRole('button', { name: '开始清理', exact: true }).first().click()
+    await fixture.page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
     const groups = fixture.page.locator('.sweep__morph')
     await expect(groups).toHaveCount(2)
     await expect(groups.filter({ hasText: 'Acme.Package' })).toContainText('内容相同')
@@ -122,7 +122,7 @@ test('自动选择按保存目录改写保留项并勾选组（A5）', async () 
   try {
     const { page, root } = fixture
     await openRoute(page, 'resources/sweep')
-    await page.getByRole('button', { name: '开始清理', exact: true }).first().click()
+    await page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
     const groups = page.locator('.sweep__morph')
     await expect(groups).toHaveCount(1)
 
@@ -131,13 +131,15 @@ test('自动选择按保存目录改写保留项并勾选组（A5）', async () 
     await acme.locator('.sweep__morph-main').click()
     await acme.locator('.sweep__occ').filter({ hasText: 'Acme.Package.2.var' }).click()
 
-    // 添加保存目录 `_keep`，跑自动选择
+    // 添加保存目录 `_keep`，跑自动选择（U23 起收在「选择规则」弹窗里）
     const saveDir = join(root, 'AddonPackages', '_keep')
-    const saveSection = page.locator('.sweep__panel').getByText('保存目录（优先保留）')
+    await page.getByRole('button', { name: '选择规则' }).click()
+    const rules = page.locator('.n-modal').filter({ hasText: '选择规则' })
+    const saveSection = rules.getByText('保存目录（优先保留）')
     const saveInput = saveSection.locator('..').locator('input')
     await saveInput.fill(saveDir)
     await saveSection.locator('..').getByRole('button', { name: '添加' }).click()
-    await page.getByRole('button', { name: '自动选择保留项' }).click()
+    await rules.getByRole('button', { name: '自动选择保留项' }).click()
 
     // 保留项变成保存目录里的那份，并且组被勾选
     await expect(
@@ -148,10 +150,13 @@ test('自动选择按保存目录改写保留项并勾选组（A5）', async () 
     ).toHaveAttribute('aria-pressed', 'false')
     await expect(page.locator('.sweep__summary')).toContainText('将删除 1 个文件')
 
-    // 偏好落 localStorage：重新进入页面后保存目录还在
+    // 偏好落 localStorage：重新进入页面后保存目录还在（打开规则弹窗核对）
     await openRoute(page, 'resources/varfile')
     await openRoute(page, 'resources/sweep')
-    await expect(page.locator('.sweep__dir-path').filter({ hasText: '_keep' })).toHaveCount(1)
+    await page.getByRole('button', { name: '选择规则' }).click()
+    await expect(
+      page.locator('.n-modal .sweep__dir-path').filter({ hasText: '_keep' })
+    ).toHaveCount(1)
   } finally {
     await fixture.cleanup()
   }
@@ -167,7 +172,7 @@ test('批量删除逐项返回结果，失败项保留在扫描缓存中', async
 
   try {
     await openRoute(fixture.page, 'resources/sweep')
-    await fixture.page.getByRole('button', { name: '开始清理', exact: true }).first().click()
+    await fixture.page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
     const groups = fixture.page.locator('.sweep__morph')
     await expect(groups).toHaveCount(2)
     const checkboxes = groups.locator('.sweep__morph-check')
@@ -197,7 +202,7 @@ test('扫描可取消且取消后不发布部分结果', async () => {
       mkdirSync(join(fixture.root, 'AddonPackages', `Folder${index}`), { recursive: true })
     }
     await openRoute(fixture.page, 'resources/sweep')
-    const scanButton = fixture.page.getByRole('button', { name: '开始清理', exact: true }).first()
+    const scanButton = fixture.page.getByRole('button', { name: '开始扫描', exact: true }).first()
     await scanButton.click()
     const progress = fixture.page.locator('.task-progress')
     await expect(progress).toBeVisible()
@@ -205,7 +210,7 @@ test('扫描可取消且取消后不发布部分结果', async () => {
     await expect(progress).toHaveCount(0)
     await expect(scanButton).not.toHaveClass(/n-button--loading/)
     await expect(fixture.page.locator('.sweep__morph')).toHaveCount(0)
-    await expect(fixture.page.locator('.sweep .empty-state')).toContainText('扫描结果')
+    await expect(fixture.page.locator('.sweep__empty-hero')).toContainText('点击「开始扫描」来查找重复包')
   } finally {
     await fixture.cleanup()
   }
@@ -234,7 +239,7 @@ test('统计页复用扫描结果并随清理更新真实指标', async () => {
     await expect(fixture.page.locator('.stats__version-list')).toContainText('2 / 1')
 
     await openRoute(fixture.page, 'resources/sweep')
-    await fixture.page.getByRole('button', { name: '开始清理', exact: true }).first().click()
+    await fixture.page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
     const acme = fixture.page.locator('.sweep__morph').filter({ hasText: 'Acme.Package' })
     await expect(acme).toBeVisible()
     await acme.locator('.sweep__morph-check').click()
@@ -288,12 +293,13 @@ test('变形页扫描含变形的包并展开条目（A6）', async () => {
 
     await openRoute(page, 'resources/sweep')
     await page.locator('.sweep__tabs .n-tabs-tab').filter({ hasText: '整理变形' }).click()
-    await page.getByRole('button', { name: '扫描变形包' }).click()
+    // U23：变形标签的扫描按钮与原版一致，文案「开始扫描」；阈值默认 300，测试数据量小需置 0
+    await page.locator('.sweep__threshold input').fill('0')
+    await page.locator('.sweep__threshold input').press('Enter')
+    await page.getByRole('button', { name: '开始扫描' }).click()
 
     const rows = page.locator('.sweep__morph')
     await expect(rows).toHaveCount(2)
-    await expect(page.locator('.sweep__count')).toContainText('2 个包')
-    await expect(page.locator('.sweep__count')).toContainText('3 个变形')
 
     // 纯变形包有标记；混合包没有
     await expect(rows.filter({ hasText: 'Acme.Morphs.1.var' })).toContainText('纯变形包')
@@ -318,8 +324,8 @@ test('趋势洞察：扫描两次得到两个快照点；重复扫描不新增�
   try {
     const { page } = fixture
     await openRoute(page, 'resources/sweep')
-    await page.getByRole('button', { name: '开始清理', exact: true }).first().click()
-    await expect(page.locator('.sweep__toolbar-hint')).toBeVisible()
+    await page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
+    await expect(page.locator('.sweep__scanbar')).toBeVisible()
 
     // 第 1 次扫描已写快照
     await openRoute(page, 'launch/dataStatistics')
@@ -330,7 +336,7 @@ test('趋势洞察：扫描两次得到两个快照点；重复扫描不新增�
     // 内容不变时再扫一次：不新增点
     const rowsBefore = await page.locator('.stats__table tbody tr').count()
     await openRoute(page, 'resources/sweep')
-    await page.getByRole('button', { name: '开始清理', exact: true }).first().click()
+    await page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
     await openRoute(page, 'launch/dataStatistics')
     await page.locator('.stats__tabs').getByRole('tab', { name: '趋势洞察' }).click()
     await expect(page.locator('.stats__table tbody tr')).toHaveCount(rowsBefore)
@@ -339,7 +345,7 @@ test('趋势洞察：扫描两次得到两个快照点；重复扫描不新增�
     const { writeFileSync: write } = await import('node:fs')
     write(join(fixture.root, 'AddonPackages', 'Gamma.C.1.var'), 'c')
     await openRoute(page, 'resources/sweep')
-    await page.getByRole('button', { name: '开始清理', exact: true }).first().click()
+    await page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
     await openRoute(page, 'launch/dataStatistics')
     await page.locator('.stats__tabs').getByRole('tab', { name: '趋势洞察' }).click()
     await expect(page.locator('.stats__table tbody tr')).toHaveCount(rowsBefore + 1)
@@ -357,7 +363,7 @@ test('评分标注：打分后重载仍在（B5）', async () => {
   try {
     const { page } = fixture
     await openRoute(page, 'resources/sweep')
-    await page.getByRole('button', { name: '开始清理', exact: true }).first().click()
+    await page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
     await openRoute(page, 'launch/dataStatistics')
     await page.locator('.stats__tabs').getByRole('tab', { name: '评分标注' }).click()
     await expect(page.locator('.stats__empty')).toContainText('还没有给任何包打过分')

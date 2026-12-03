@@ -64,6 +64,10 @@ export interface BasePackageRow {
   gameRoot: string
   isLatest: boolean
   mtime: number
+  /** `metaCreateTime` 已按包内 meta.json 的 zip 时间写入（旧索引缺此标记，升级后重解析一次） */
+  metaTimeZip?: boolean
+  /** 包内命中的全部类型（原版 `categoryList` 语义：外观/服饰/发型/场景…，首项为主标签） */
+  categoryTypes?: string[]
 }
 
 export interface PackagePathRow {
@@ -133,6 +137,10 @@ export interface CollectionRow {
   updatedAt: number
   sortOrder: number
   belongGroupId: string
+  /** 合集描述（原版 `description`，非索引字段） */
+  description?: string
+  /** 自定义缩略图（原版 `customThumbnail`，非索引字段；存文件名或 data URL） */
+  customThumbnail?: string | null
 }
 
 export interface CollectionGroupRow {
@@ -151,6 +159,8 @@ export interface CollectionItemRow {
 export interface DynamicRuleRow {
   id: string
   collectionId: string
+  /** 规则 JSON（原版同名字段，非索引；缺省表示动态合集但无规则） */
+  ruleJson?: string
 }
 
 export interface VarAnnotationRow {

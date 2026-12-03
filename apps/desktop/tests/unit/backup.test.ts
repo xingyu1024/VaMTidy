@@ -28,8 +28,37 @@ describe('合集备份', () => {
     const text = serializeCollectionBackup(groups, collections)
     const parsed = parseCollectionBackup(text)
     expect(parsed.groups).toEqual(groups)
-    expect(parsed.collections).toEqual(collections)
+    // 新字段（描述/类型/缩略图）补齐默认值后与入参一致
+    expect(parsed.collections).toEqual(
+      collections.map((row) => ({
+        ...row,
+        description: '',
+        type: 'manual',
+        customThumbnail: null
+      }))
+    )
     expect(JSON.parse(text).version).toBe(BACKUP_VERSION)
+  })
+
+  it('描述 / 类型 / 缩略图随备份往返', () => {
+    const rich = [
+      {
+        id: 'c9',
+        name: '动态集',
+        groupId: 'g2',
+        items: ['x.var'],
+        updatedAt: 500,
+        description: '自动聚合',
+        type: 'dynamic' as const,
+        customThumbnail: 'data:image/webp;base64,AAA'
+      }
+    ]
+    const parsed = parseCollectionBackup(serializeCollectionBackup(groups, rich))
+    expect(parsed.collections[0]).toMatchObject({
+      description: '自动聚合',
+      type: 'dynamic',
+      customThumbnail: 'data:image/webp;base64,AAA'
+    })
   })
 
   it('重复导入不产生重复条目，且成员取并集', () => {
@@ -66,7 +95,16 @@ describe('合集备份', () => {
     const text = `\uFEFF{"kind":"collections","version":1,"groups":[],"collections":[{"id":"x"}]}`
     const parsed = parseCollectionBackup(text)
     expect(parsed.collections).toEqual([
-      { id: 'x', name: '', groupId: '', items: [], updatedAt: 0 }
+      {
+        id: 'x',
+        name: '',
+        groupId: '',
+        items: [],
+        updatedAt: 0,
+        description: '',
+        type: 'manual',
+        customThumbnail: null
+      }
     ])
   })
 })

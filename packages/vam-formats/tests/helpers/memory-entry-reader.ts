@@ -28,6 +28,8 @@ export class MemoryEntryReader implements EntryReader {
         size: data.length,
         crc: 0,
         offset: 0,
+        // 固定 DOS 时间（2026-11-22T11:20:40Z），模拟真实 zip 条目
+        time: Date.UTC(2026, 10, 22, 11, 20, 40),
         isDir: false
       })
     }

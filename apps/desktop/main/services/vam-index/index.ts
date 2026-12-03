@@ -8,7 +8,9 @@ let manifestCache: VarManifestCache | null = null
 
 export function configureVamIndex(userDataDir: string): void {
   manifestCache ??= new VarManifestCache({
-    cacheDir: join(userDataDir, 'cache', 'manifests'),
+    // 不能叫 `cache`：Windows 下与 Chromium 的 `Cache` 是同一目录（大小写不敏感），
+    // 浏览器缓存淘汰会把清单 JSON 一起删掉，实测启动一次就丢 300 个。
+    cacheDir: join(userDataDir, 'var-manifests'),
     pool: zipPool
   })
 }

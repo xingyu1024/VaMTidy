@@ -52,8 +52,8 @@ defineProps<{ name: string; size?: number }>()
       <path d="M14 3v4h4M9 12h6M9 16h6" />
     </template>
     <template v-else-if="name === 'collection'">
-      <rect x="3.5" y="6" width="17" height="13" rx="1.5" />
-      <path d="M7 6V3.5h10V6" />
+      <rect x="3.5" y="8.5" width="17" height="12" rx="1.5" />
+      <path d="M5.5 5.5h13M7 2.5h10" />
     </template>
     <template v-else-if="name === 'download'">
       <path d="M12 3v11M8 10.5l4 4 4-4" />
@@ -87,9 +87,144 @@ defineProps<{ name: string; size?: number }>()
       <circle cx="11" cy="11" r="6.5" />
       <path d="m16 16 4.5 4.5" />
     </template>
+    <template v-else-if="name === 'lock'">
+      <rect x="5.5" y="10.5" width="13" height="9.5" rx="2" />
+      <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
+    </template>
     <template v-else-if="name === 'info'">
       <circle cx="12" cy="12" r="8.5" />
       <path d="M12 11v6M12 7.8v.1" />
+    </template>
+    <template v-else-if="name === 'grid'">
+      <rect x="4" y="4" width="6.5" height="6.5" rx="1" />
+      <rect x="13.5" y="4" width="6.5" height="6.5" rx="1" />
+      <rect x="4" y="13.5" width="6.5" height="6.5" rx="1" />
+      <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1" />
+    </template>
+    <template v-else-if="name === 'list'">
+      <path d="M4 6h16M4 12h16M4 18h16" />
+    </template>
+    <template v-else-if="name === 'link'">
+      <path d="M9.5 14.5 14.5 9.5" />
+      <path d="M11 6.5 12.8 4.7a3.4 3.4 0 0 1 4.8 4.8L15.8 11" />
+      <path d="M13 17.5 11.2 19.3a3.4 3.4 0 0 1-4.8-4.8L8.2 13" />
+    </template>
+    <template v-else-if="name === 'sliders'">
+      <path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+      <circle cx="16" cy="7" r="2" />
+      <circle cx="10" cy="17" r="2" />
+    </template>
+    <template v-else-if="name === 'trash'">
+      <path d="M4 7h16M9.5 7V4.5h5V7" />
+      <path d="M6.5 7l1 13h9l1-13" />
+      <path d="M10 11v5M14 11v5" />
+    </template>
+    <template v-else-if="name === 'close'">
+      <path d="M6 6l12 12M18 6 6 18" />
+    </template>
+    <template v-else-if="name === 'more'">
+      <circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none" />
+    </template>
+    <template v-else-if="name === 'add'">
+      <path d="M12 5v14M5 12h14" />
+    </template>
+    <template v-else-if="name === 'sortDesc'">
+      <path d="M15 4v13.5" />
+      <path d="m12.4 15 2.6 2.6 2.6-2.6" />
+      <rect x="4.5" y="10.5" width="6.5" height="7.5" rx="1.4" />
+    </template>
+    <template v-else-if="name === 'sortAsc'">
+      <path d="M15 17V3.5" />
+      <path d="m12.4 6 2.6-2.6L17.6 6" />
+      <rect x="4.5" y="10.5" width="6.5" height="7.5" rx="1.4" />
+    </template>
+    <template v-else-if="name === 'deps'">
+      <path d="M4.5 5.5h5.5v5.5H4.5zM4.5 13h5.5v5.5H4.5zM13 13h5.5v5.5H13z" />
+      <path d="M15.7 3.2v4.4M13.5 5.4h4.4" />
+    </template>
+    <template v-else-if="name === 'export'">
+      <path d="M13.5 4.5H6.2A1.7 1.7 0 0 0 4.5 6.2v11.6a1.7 1.7 0 0 0 1.7 1.7h11.6a1.7 1.7 0 0 0 1.7-1.7v-7.3" />
+      <path d="M14.6 6.5h4.9v4.9" />
+      <path d="m8.6 15.4 10.6-10.6" />
+    </template>
+    <template v-else-if="name === 'person'">
+      <circle cx="12" cy="8" r="3.6" />
+      <path d="M4.8 20.2c.6-4 3.6-6.2 7.2-6.2s6.6 2.2 7.2 6.2" />
+    </template>
+    <template v-else-if="name === 'hair'">
+      <path d="M5 13c0-4.4 3.1-8 7-8s7 3.6 7 8c0 1.6-.5 2.6-1.4 3.4-.6-3-2.6-4.6-5.6-4.6S7 13.4 6.4 16.4C5.5 15.6 5 14.6 5 13Z" />
+      <path d="M6.5 16.5c1.6 1.6 3.4 2.4 5.5 2.4s3.9-.8 5.5-2.4" />
+    </template>
+    <template v-else-if="name === 'pose'">
+      <circle cx="12" cy="4.6" r="2.1" />
+      <path d="M12 7v6M12 9.5 8 12M12 9.5 16 12M12 13l-3 6M12 13l3 6" />
+    </template>
+    <template v-else-if="name === 'morph'">
+      <path d="M4 18c2.5-1.5 4-4 4-7s1.5-5.5 4-7" />
+      <path d="M4 6c2.5 1.5 4 4 4 7s1.5 5.5 4 7" />
+      <path d="M13 12h7" />
+    </template>
+    <template v-else-if="name === 'skin'">
+      <path d="M12 3.5c4.7 0 8.5 3.8 8.5 8.5s-3.8 8.5-8.5 8.5S3.5 16.7 3.5 12 7.3 3.5 12 3.5Z" />
+      <path d="M8.5 10.5v.1M15.5 10.5v.1M8.5 15c1 1.2 2.2 1.8 3.5 1.8s2.5-.6 3.5-1.8" />
+    </template>
+    <template v-else-if="name === 'plugin'">
+      <circle cx="12" cy="12" r="2.6" />
+      <path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2.1 2.1M15.9 15.9 18 18M18 6l-2.1 2.1M8.1 15.9 6 18" />
+    </template>
+    <template v-else-if="name === 'scene'">
+      <rect x="3.5" y="5.5" width="17" height="13" rx="1.6" />
+      <path d="M8 5.5V3M16 5.5V3M3.5 10h17" />
+    </template>
+    <template v-else-if="name === 'bolt'">
+      <path d="M13 3 5.5 13.5H11L10 21l7.5-10.5H12L13 3Z" />
+    </template>
+    <template v-else-if="name === 'copy'">
+      <rect x="8.5" y="8.5" width="11.5" height="11.5" rx="1.6" />
+      <path d="M15.5 8.5V5.6A1.6 1.6 0 0 0 13.9 4H5.6A1.6 1.6 0 0 0 4 5.6v8.3a1.6 1.6 0 0 0 1.6 1.6h2.9" />
+    </template>
+    <template v-else-if="name === 'leaf'">
+      <path d="M5 19c0-8 6-14 14-14 0 8-6 14-14 14Z" />
+      <path d="M5 19 15 9" />
+    </template>
+    <template v-else-if="name === 'back'">
+      <path d="M19 12H5" />
+      <path d="m11 6-6 6 6 6" />
+    </template>
+    <template v-else-if="name === 'edit'">
+      <path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3Z" />
+      <path d="m14 6 3 3" />
+    </template>
+    <template v-else-if="name === 'cloud'">
+      <path d="M7 18a4 4 0 0 1-.6-7.96 5.5 5.5 0 0 1 10.7-.9A3.5 3.5 0 0 1 17.5 18H7Z" />
+    </template>
+    <template v-else-if="name === 'presetDots'">
+      <circle cx="6" cy="6" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="6" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="18" cy="6" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="6" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="18" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="6" cy="18" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="18" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="18" cy="18" r="1.5" fill="currentColor" stroke="none" />
+    </template>
+    <template v-else-if="name === 'addCircle'">
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 8v8M8 12h8" />
+    </template>
+    <template v-else-if="name === 'selectCircle'">
+      <circle cx="12" cy="12" r="8.5" />
+      <circle cx="12" cy="12" r="6.6" />
+    </template>
+    <template v-else-if="name === 'invert'">
+      <path d="M6 5.5h7.2c2.2 0 3.6.9 4.5 2.2.8 1.2 1.1 2.8 1.1 4.3s-.3 3.1-1.1 4.3c-.9 1.3-2.3 2.2-4.5 2.2H8.4" />
+      <path d="m10.6 15 -3 3 3 3" transform="translate(0 -1.5)" />
+    </template>
+    <template v-else-if="name === 'caret'">
+      <path d="m9 6 6 6-6 6" />
     </template>
     <template v-else>
       <circle cx="12" cy="12" r="3" />

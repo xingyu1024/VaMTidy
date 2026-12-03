@@ -2,7 +2,7 @@ import { test, expect, _electron as electron, type Page } from '@playwright/test
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { shutdownAndCleanup } from './helpers'
+import { shutdownAndCleanup, switchToVarGridView } from './helpers'
 import { makeZip } from './zip-fixture'
 
 /**
@@ -103,6 +103,7 @@ test('Var 富筛选：收藏/隐藏/异常/类型/合集叠加生效', async () 
   const { page, cleanup } = await launch()
   try {
     await openRoute(page, 'resources/varfile')
+    await switchToVarGridView(page)
     await expect(page.locator('.var-card')).toHaveCount(3, { timeout: 20_000 })
     await page.waitForTimeout(500)
 
@@ -145,24 +146,29 @@ test('Var 富筛选：收藏/隐藏/异常/类型/合集叠加生效', async () 
     await page.getByRole('button', { name: '清除筛选' }).click()
 
     // 加入合集后按合集筛选
-    await page.locator('.var-card').filter({ hasText: 'Clothing' }).click()
+    // U24：点卡片打开详情抽屉，勾选走左上勾选框
+    await page
+      .locator('.var-card')
+      .filter({ hasText: 'Clothing' })
+      .locator('.var-card__check .n-checkbox')
+      .click()
     await page.getByRole('button', { name: '加入合集' }).click()
     const picker = page.locator('.n-modal').filter({ hasText: '加入合集' })
     await picker.getByPlaceholder('合集名称').fill('筛选合集')
-    await picker.getByRole('button', { name: '新建合集' }).click()
+    await picker.getByRole('button', { name: '新建', exact: true }).click()
     await picker.getByRole('button', { name: '确定' }).click()
     await expect(picker).toBeHidden()
     await selectOption(
       page,
       page.locator('.var-page__collection-filter .n-base-selection'),
-      '未分组 / 筛选合集'
+      '示例合集 / 筛选合集'
     )
     await expect(page.locator('.var-card')).toHaveCount(1)
     await expect(page.locator('.var-card__name')).toContainText('Clothing')
 
     // 导出入口与依赖选项可见；不点确认，避免打开原生目录选择器。
     await expect(page.getByRole('button', { name: '从预设选择' })).toBeVisible()
-    await page.locator('.var-card').first().click()
+    await page.locator('.var-card').first().locator('.var-card__check .n-checkbox').click()
     await page.getByRole('button', { name: '导出' }).click()
     const exportModal = page.locator('.n-modal').filter({ hasText: '导出 VAR' })
     await expect(exportModal).toBeVisible()
@@ -178,8 +184,12 @@ test('导出：主进程弹目录选择器，复制选中 VAR 到库外目录', 
   const { app, page, root, cleanup } = await launch()
   try {
     await openRoute(page, 'resources/varfile')
+    await switchToVarGridView(page)
     await expect(page.locator('.var-card')).toHaveCount(3, { timeout: 20_000 })
-    await page.locator('.var-card').filter({ hasText: 'Clothing' }).click()
+    const clothing = page.locator('.var-card').filter({ hasText: 'Clothing' })
+    await clothing.locator('.var-card__check .n-checkbox').click()
+    // 勾选生效后再开导出弹窗（否则导出按钮仍禁用，弹窗不会出现）
+    await expect(clothing.locator('.var-card__check .n-checkbox')).toHaveClass(/n-checkbox--checked/)
 
     const exportDir = mkdtempSync(join(tmpdir(), 'vamtidy-export-'))
     await app.evaluate(({ dialog }, target) => {

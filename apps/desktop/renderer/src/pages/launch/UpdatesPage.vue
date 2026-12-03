@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import SettingsCard from '../../components/common/SettingsCard.vue'
 import { api } from '../../api'
 import type { AppVersions, ReleaseInfo } from '@vamtidy/contracts'
 
@@ -47,9 +46,8 @@ function openReleasePage(): void {
 </script>
 
 <template>
+  <!-- 原版 updates-container：padding 40、无页标题、无卡片；内容为说明行 + 大版本号 + 链接 -->
   <section class="updates-page">
-    <!-- 原版 updates-container 为 40px 内边距、无大标题（标题在侧栏）；
-         h1 仍保留（E2E 与无障碍按 h1 找页面标题），字号按原版 version-header 22px 呈现 -->
     <h1 class="updates-page__title">{{ t('pages.updates.title') }}</h1>
     <div class="updates-page__body">
       <p class="updates-hint">
@@ -59,176 +57,119 @@ function openReleasePage(): void {
         </button>
       </p>
 
-      <SettingsCard :title="t('pages.updates.versions')">
-        <p class="updates-github-link">
-          <button type="button" class="updates-link" :disabled="checking" @click="check">
-            {{ checking ? t('common.loading') : t('pages.updates.viewOnGithub') }}
-          </button>
-        </p>
-        <div class="updates-row">
-          <span class="updates-row__label">{{ t('pages.updates.currentVersion') }}</span>
-          <span class="updates-row__value vt-num">{{ versions?.app ?? '—' }}</span>
-        </div>
-        <div class="updates-row">
-          <span class="updates-row__label">{{ t('pages.updates.latestVersion') }}</span>
-          <span class="updates-row__value vt-num">{{ release?.version ?? '—' }}</span>
-        </div>
+      <!-- 原版 version-header：22px/700 的版本号 -->
+      <h2 class="updates-version vt-num">
+        {{ release?.version ? `v${release.version}` : versions?.app ? `v${versions.app}` : '—' }}
+      </h2>
 
-        <!-- 状态行：三种结果同一位置，避免 Alert 堆叠 -->
-        <div v-if="checking" class="updates-status updates-status--muted">
-          <span class="updates-status__dot"></span>
-          {{ t('common.loading') }}
-        </div>
-        <div v-else-if="error" class="updates-status updates-status--error">
-          <span class="updates-status__dot"></span>
-          {{ t('pages.updates.checkFailed') }}：{{ error }}
-        </div>
-        <div v-else-if="release && !release.isNewer" class="updates-status updates-status--ok">
-          <span class="updates-status__dot"></span>
-          {{ t('pages.updates.upToDate') }}
-        </div>
-        <div v-else-if="release" class="updates-status updates-status--info">
-          <span class="updates-status__dot"></span>
-          {{ release.name }} — {{ release.publishedAt }}
-        </div>
-      </SettingsCard>
+      <p class="updates-github-link">
+        <button type="button" class="updates-link" :disabled="checking" @click="check">
+          {{ checking ? t('common.loading') : t('pages.updates.viewOnGithub') }}
+        </button>
+      </p>
 
-      <SettingsCard v-if="release?.notes" :title="t('pages.updates.releaseNotes')">
-        <pre class="updates-notes">{{ release.notes }}</pre>
-      </SettingsCard>
+      <p v-if="error" class="updates-status updates-status--error">{{ error }}</p>
+      <p v-else-if="release && !release.isNewer" class="updates-status updates-status--ok">
+        {{ t('pages.updates.upToDate') }}
+      </p>
+      <p v-else-if="release" class="updates-status updates-status--info">
+        {{ release.name }} — {{ release.publishedAt }}
+      </p>
+
+      <pre v-if="release?.notes" class="updates-notes">{{ release.notes }}</pre>
     </div>
   </section>
 </template>
 
 <style scoped>
-/* 原版 updates-container：padding 40px，内容宽 900（外层 980） */
+/* 原版 updates-container：padding 40px；说明行 14px、版本号 22px/700、链接主色 */
 .updates-page {
   display: flex;
   flex-direction: column;
-  gap: var(--vt-space-4);
   height: 100%;
   min-height: 0;
-  padding: 16px 16px 0;
+  padding: 40px;
+  overflow: auto;
 }
 
-/* 原版 version-header h2：22px/700 */
+/* 标题在侧栏，这里视觉隐藏（保留 h1 供无障碍与 E2E） */
 .updates-page__title {
-  flex: none;
-  margin: 0;
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--vt-text-primary);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .updates-page__body {
   display: flex;
-  flex: 1;
   flex-direction: column;
   gap: var(--vt-space-3);
   width: 100%;
-  min-height: 0;
-  overflow: auto;
+  max-width: 900px;
 }
 
 .updates-hint {
   margin: 0;
-  font-size: var(--vt-font-size-base);
-  line-height: 1.7;
+  font-size: var(--vt-font-size-md);
   color: var(--vt-text-secondary);
+}
+
+.updates-version {
+  margin: var(--vt-space-2) 0 0;
+  font-size: 22px;
+  font-weight: 400;
+  color: var(--vt-text-primary);
+}
+
+.updates-github-link {
+  margin: 0;
 }
 
 .updates-link {
   padding: 0;
   font: inherit;
+  font-size: var(--vt-font-size-md);
   color: var(--vt-primary-text);
   cursor: pointer;
-  background: transparent;
-  border: 0;
+  background: none;
+  border: none;
 }
 
-.updates-link:hover {
-  text-decoration: underline;
+.updates-link:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 
-.updates-github-link {
-  margin: 0 0 var(--vt-space-2);
-  font-size: var(--vt-font-size-base);
-}
-
-.updates-actions {
-  display: flex;
-  gap: var(--vt-space-2);
-}
-
-.updates-row {
-  display: flex;
-  gap: var(--vt-space-4);
-  align-items: baseline;
-  justify-content: space-between;
-  padding: var(--vt-space-2) 0;
-  border-bottom: 1px solid var(--vt-divider);
-}
-
-.updates-row:first-child {
-  padding-top: 0;
-}
-
-.updates-row__label {
-  font-size: var(--vt-font-size-lg);
-  color: var(--vt-text-tertiary);
-}
-
-.updates-row__value {
-  font-size: var(--vt-font-size-lg);
-}
-
-/* 状态行：小圆点 + 文案，一行内说明结果 */
 .updates-status {
-  display: flex;
-  gap: var(--vt-space-2);
-  align-items: center;
-  margin-top: var(--vt-space-3);
-  padding: var(--vt-space-2) var(--vt-space-3);
+  margin: 0;
   font-size: var(--vt-font-size-md);
-  line-height: 1.5;
-  border-radius: var(--vt-radius-sm);
-}
-
-.updates-status__dot {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  background: currentcolor;
-  border-radius: 50%;
-}
-
-.updates-status--muted {
-  color: var(--vt-text-tertiary);
-  background: var(--vt-bg-hover);
 }
 
 .updates-status--ok {
   color: var(--vt-success);
-  background: color-mix(in srgb, var(--vt-success) 12%, transparent);
-}
-
-.updates-status--info {
-  color: var(--vt-info);
-  background: color-mix(in srgb, var(--vt-info) 12%, transparent);
 }
 
 .updates-status--error {
   color: var(--vt-error);
-  background: color-mix(in srgb, var(--vt-error) 12%, transparent);
+}
+
+.updates-status--info {
+  color: var(--vt-text-secondary);
 }
 
 .updates-notes {
+  max-height: 420px;
   margin: 0;
+  padding: 12px 16px;
   overflow: auto;
-  font-family: var(--vt-font-mono);
+  font-family: var(--vt-font-mono, ui-monospace, monospace);
   font-size: var(--vt-font-size-sm);
-  line-height: 1.6;
-  color: var(--vt-text-secondary);
   white-space: pre-wrap;
+  background: var(--vt-bg-elevated);
+  border: 1px solid var(--vt-divider);
+  border-radius: var(--vt-radius-sm);
 }
 </style>

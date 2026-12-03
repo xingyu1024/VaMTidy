@@ -368,7 +368,7 @@ async function openRoot(): Promise<void> {
 .start__launch-text {
   display: block;
   font-size: 24px;
-  font-weight: 700;
+  font-weight: 400;
   color: #fff;
   white-space: nowrap;
   user-select: none;

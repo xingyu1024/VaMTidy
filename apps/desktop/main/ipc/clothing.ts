@@ -1,5 +1,11 @@
-import { CHANNEL, AppError, ERROR_CODE } from '@vamtidy/contracts'
-import type { ClothingPageRequest, ClothingVariantPageRequest } from '@vamtidy/contracts'
+import { CHANNEL, AppError, ERROR_CODE, PUSH } from '@vamtidy/contracts'
+import type {
+  ClothingPageRequest,
+  ClothingScanCandidate,
+  ClothingScanRequest,
+  ClothingScanProgress,
+  ClothingVariantPageRequest
+} from '@vamtidy/contracts'
 import { handle } from './router'
 import { createLogger } from '../log'
 import { getClothingIndexService } from '../services/clothing'
@@ -113,7 +119,36 @@ export function registerClothingHandlers(): void {
     await svc().clear()
     return true
   })
-  handle(CHANNEL.clothingPrepareIndex, async (_e, gameRoot: string) => svc().prepareIndex(gameRoot))
+  handle(CHANNEL.clothingPrepareIndex, async (_e, candidates: ClothingScanCandidate[]) =>
+    svc().prepareIndex(Array.isArray(candidates) ? candidates : [])
+  )
+  /**
+   * 批量扫描并只写一次索引。
+   *
+   * 进度走 `push.clothing.scanProgress`（200ms 节流），避免 4k 个
+   * VAR 产生 4k 次 IPC；返回成功数 + 失败清单供页面提示。
+   */
+  handle(CHANNEL.clothingScanBatch, async (event, request: ClothingScanRequest) => {
+    const roots = getGameRoots()
+    const paths = Array.isArray(request?.paths) ? request.paths : []
+    for (const varPath of paths) assertInsideAny(roots, varPath, '服饰扫描目标')
+    const gameRoot =
+      typeof request?.gameRoot === 'string' && request.gameRoot
+        ? assertInsideAny(roots, request.gameRoot, '服饰库根')
+        : undefined
+    // IPC 事件的 sender 来自 Electron，不是外部输入；这里只取 webContents.send。
+    const sender = (event as { sender?: { send: (channel: string, payload: unknown) => void } })
+      .sender
+    let lastPush = 0
+    const onProgress = (progress: ClothingScanProgress): void => {
+      if (!sender) return
+      const now = Date.now()
+      if (progress.done < progress.total && now - lastPush < 200) return
+      lastPush = now
+      sender.send(PUSH.clothingScanProgress, progress)
+    }
+    return svc().scanBatch(paths, gameRoot, onProgress)
+  })
   handle(CHANNEL.clothingGetCacheMeta, async () => svc().getMeta())
   handle(CHANNEL.clothingGetCachePage, async (_e, request: ClothingPageRequest) => svc().getPage(request))
   handle(CHANNEL.clothingUnloadCache, () => true)

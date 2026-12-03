@@ -2,7 +2,7 @@ import { test, expect, _electron as electron, type Page } from '@playwright/test
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { shutdownAndCleanup } from './helpers'
+import { shutdownAndCleanup, switchToVarGridView } from './helpers'
 import { makeZip } from './zip-fixture'
 
 /**
@@ -72,6 +72,7 @@ test('进 VAR 页后创建 IndexedDB，库名与版本对齐 1.2.2', async () =>
   const { page, userDataDir, cleanup } = await launch(3)
   try {
     await openRoute(page, 'resources/varfile')
+    await switchToVarGridView(page)
     await expect(page.locator('.var-card')).toHaveCount(3, { timeout: 20_000 })
 
     const databases = await page.evaluate(async () => {
@@ -94,9 +95,10 @@ test('VAR 列表超过 500 个包时不再被截断', async () => {
   const { page, cleanup } = await launch(520)
   try {
     await openRoute(page, 'resources/varfile')
+    await switchToVarGridView(page)
     await expect(page.locator('.var-card')).toHaveCount(20, { timeout: 90_000 })
-    // 旧实现 files.slice(0, 500)，这里总数必须是 520
-    await expect(page.locator('.var-page__pager-total').first()).toHaveText('520')
+    // 旧实现 files.slice(0, 500)，这里总数必须是 520（计数在头卡第二行，原版版式）
+    await expect(page.locator('.var-page__count')).toContainText('520')
   } finally {
     await cleanup()
   }
@@ -116,7 +118,9 @@ test('底部状态条显示 Database 计数，启动同步后即为库内包数'
 })
 
 test('状态条「点击查看详情」打开后台扫描详情弹窗，可暂停/继续', async () => {
-  const { page, root, cleanup } = await launch(520)
+  // 3000 个包让同步持续数秒：暂停是行级操作，520 个包在修复句柄池卡顿后
+  // 1 秒内就扫完，等弹窗打开时按钮已消失（原用例实际依赖了 30 s 的卡顿）。
+  const { page, root, cleanup } = await launch(3000)
   try {
     const link = page.locator('.app-bottom__link')
     await expect(link).toBeVisible({ timeout: 20_000 })
@@ -137,7 +141,7 @@ test('状态条「点击查看详情」打开后台扫描详情弹窗，可暂�
 
     // 扫描结束后弹窗原地切到「完成」步骤，进度与摘要不能归零。
     await expect(modal).toContainText('空闲 / 完成', { timeout: 90_000 })
-    await expect(modal).toContainText('520 / 520')
+    await expect(modal).toContainText('3000 / 3000')
     // 详情表显示逐包日志（状态/文件/信息），不是静态占位表。
     await expect(modal).toContainText('文件')
     await expect(modal).toContainText('成功')
@@ -163,10 +167,12 @@ test('合集分组落 CollectionDatabase，值可按表读回', async () => {
   const { page, cleanup } = await launch(0)
   try {
     await openRoute(page, 'resources/collection')
-    await page.getByRole('button', { name: '新建分组' }).click()
+    // 「新建分组」收在工具栏「新建」下拉里（原版同款菜单）
+    await page.locator('.collection-page__toolbar').getByRole('button', { name: /^新建$/ }).click()
+    await page.locator('.n-dropdown-option').filter({ hasText: '新建分组' }).click()
     await page.getByPlaceholder('分组名称').fill('IDB分组')
-    await page.getByRole('button', { name: '确定' }).click()
-    await expect(page.locator('.collection-page__group--active')).toHaveText(/IDB分组/)
+    await page.getByRole('button', { name: '创建' }).click()
+    await expect(page.locator('.collection-group').filter({ hasText: 'IDB分组' })).toBeVisible()
 
     const names = await page.evaluate(async () => {
       const request = indexedDB.open('CollectionDatabase')
@@ -185,8 +191,9 @@ test('合集分组落 CollectionDatabase，值可按表读回', async () => {
       return values.map((row) => `${row.source}:${row.name}`)
     })
     expect(names).toContain('user:IDB分组')
-    // 内置分组来自初始化（不写死文案，只校验两个 system 行存在）
-    expect(names.filter((name) => name.startsWith('system:'))).toHaveLength(2)
+    // 首启种子与 1.2.2 同形：一个 system 分组（系统内置）+ 一个 user 分组（示例合集）
+    expect(names.filter((name) => name.startsWith('system:'))).toHaveLength(1)
+    expect(names.filter((name) => name.startsWith('user:'))).toContain('user:示例合集')
   } finally {
     await cleanup()
   }

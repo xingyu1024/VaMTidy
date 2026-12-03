@@ -65,6 +65,8 @@ export const CHANNEL = {
   clothingSetCache: 'clothing.setCache',
   clothingClearCache: 'clothing.clearCache',
   clothingPrepareIndex: 'clothing.prepareIndex',
+  /** 批量扫描服饰（主进程内限并发，整批只写一次索引） */
+  clothingScanBatch: 'clothing.scanBatch',
   clothingGetCacheMeta: 'clothing.getCacheMeta',
   clothingGetCachePage: 'clothing.getCachePage',
   clothingUnloadCache: 'clothing.unloadCache',
@@ -263,6 +265,7 @@ export const PUSH = {
   downloadSkipped: 'push.download.skipped',
   fileWatcherEvents: 'push.fs.watcherEvents',
   copyFilesProgress: 'push.fs.copyFilesProgress',
+  clothingScanProgress: 'push.clothing.scanProgress',
 } as const
 
 export type PushName = (typeof PUSH)[keyof typeof PUSH]

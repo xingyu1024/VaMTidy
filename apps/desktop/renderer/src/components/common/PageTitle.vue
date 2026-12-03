@@ -41,8 +41,9 @@ defineProps<{
   position: relative;
   z-index: 2;
   display: inline-block;
+  font-family: var(--vt-font-family-bold);
   font-size: var(--vt-font-size-title);
-  font-weight: 700;
+  font-weight: 400;
   line-height: 1.6;
   letter-spacing: 0.01em;
   color: var(--vt-text-primary);

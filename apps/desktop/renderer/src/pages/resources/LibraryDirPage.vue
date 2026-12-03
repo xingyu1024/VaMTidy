@@ -292,7 +292,7 @@ async function openRoot(path: string): Promise<void> {
 
 .library__count {
   font-size: var(--vt-font-size-xl);
-  font-weight: 700;
+  font-weight: 400;
 }
 
 .library__unit {

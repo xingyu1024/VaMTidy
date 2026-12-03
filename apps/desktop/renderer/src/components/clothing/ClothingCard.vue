@@ -192,7 +192,7 @@ const usageText = computed(() => {
   z-index: 3;
   padding: 2px 6px;
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 400;
   color: #fff;
   border-radius: var(--vt-radius-sm);
 }
@@ -299,7 +299,7 @@ const usageText = computed(() => {
 .clothing-card__hover-name {
   margin: 0;
   font-size: var(--vt-font-size-lg);
-  font-weight: 600;
+  font-weight: 400;
   color: var(--vt-text-primary);
 }
 

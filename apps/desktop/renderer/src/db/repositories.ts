@@ -2,7 +2,8 @@ import type { CommonFolder, VarPackageInfo } from '@vamtidy/contracts'
 import { parseVarFileName } from '@vamtidy/vam-formats'
 import { api } from '../api'
 import { mapConcurrent } from '../utils/concurrency'
-import { joinRoot } from '../utils/path'
+import { dependencyPackageBaseName } from '../utils/preset-dependencies'
+import { joinRoot, normalizeWindowsPath } from '../utils/path'
 
 export { joinRoot }
 import {
@@ -52,8 +53,16 @@ export interface PackageRecord {
   size: number
   mtime: number
   contentTypes: string[]
+  /** 展示类型（`looks`/`clothes`/`hair`/`scene`/`plugin`/`pose`/`assets`/`other`） */
+  category: string
+  /** 包内命中的全部类型（原版 `categoryList`，首项为主标签） */
+  categoryList?: string[]
   parsingStatus: string
   dependenciesCount: number
+  /** 原版列表「创建时间」列；取文件创建时间，拿不到时回落 mtime */
+  createTime: number
+  /** 被多少个已入库预设引用（原版「被需要」列） */
+  requiredBy: number
 }
 
 export interface LibrarySyncSummary {
@@ -185,6 +194,12 @@ interface ParsedVar {
   isLatest: boolean
   size: number
   contentTypes: string[]
+  /** 展示类型（`looks`/`clothes`/…），由主进程按包内条目路径判定 */
+  category?: string
+  /** 包内命中的全部类型（原版 `categoryList`） */
+  categoryList?: string[]
+  /** 包内 meta.json 条目的 zip 时间（原版「创建时间」列） */
+  createTime?: number
 }
 
 function toParsedVar(info: VarPackageInfo | null): ParsedVar | null {
@@ -195,7 +210,14 @@ function toParsedVar(info: VarPackageInfo | null): ParsedVar | null {
     version: info.version || '0',
     isLatest: Boolean(info.isLatest),
     size: Number.isFinite(info.size) ? info.size : 0,
-    contentTypes: Array.isArray(info.contentTypes) ? info.contentTypes : []
+    contentTypes: Array.isArray(info.contentTypes) ? info.contentTypes : [],
+    ...(typeof info.category === 'string' ? { category: info.category } : {}),
+    ...(Array.isArray(info.categoryList) && info.categoryList.length > 0
+      ? { categoryList: info.categoryList }
+      : {}),
+    ...(typeof info.createTime === 'number' && info.createTime > 0
+      ? { createTime: info.createTime }
+      : {})
   }
 }
 
@@ -319,7 +341,8 @@ export async function syncPackageLibrary(
   const changed = files.filter((filePath) => {
     if (options.force) return true
     const prev = baseByPath.get(filePath.toLowerCase())
-    return !prev || prev.mtime !== mtimes.get(filePath)
+    // `metaTimeZip` 缺失 = 旧索引（创建时间取的是文件 mtime）：升级后重解析一次以拿到 zip 时间
+    return !prev || prev.mtime !== mtimes.get(filePath) || prev.metaTimeZip !== true
   })
   summary.skipped = files.length - changed.length
   summary.updated = changed.filter((filePath) => baseByPath.has(filePath.toLowerCase())).length
@@ -403,6 +426,11 @@ export async function syncPackageLibrary(
       let isLatest = parsed?.isLatest ?? false
       let size = prev?.filesize ?? 0
       let contentTypes = prev?.categoryList ?? []
+      let category = prev?.category ?? contentTypes[0] ?? 'Unknown'
+      let categoryTypes = prev?.categoryTypes ?? prev?.categoryList ?? []
+      let createTime = prev?.metaCreateTime ?? mtimes.get(filePath) ?? Date.now()
+      /** 主进程是否给出了 zip 条目时间；没有就不打 `metaTimeZip` 标记，下次同步继续重试 */
+      let createTimeFromZip = false
       let status = 'Failed'
       let logMessage = ''
       try {
@@ -414,6 +442,13 @@ export async function syncPackageLibrary(
           isLatest = info.isLatest
           size = info.size
           contentTypes = info.contentTypes
+          // 原版列表的类型标签由包内条目路径判定（主进程 `var.parse` 已算好）
+          category = info.category ?? contentTypes[0] ?? 'Unknown'
+          if (info.categoryList) categoryTypes = info.categoryList
+          if (info.createTime && info.createTime > 0) {
+            createTime = info.createTime
+            createTimeFromZip = true
+          }
           status = 'Normal'
         }
       } catch (error) {
@@ -437,15 +472,20 @@ export async function syncPackageLibrary(
         author,
         packageName,
         version,
-        category: contentTypes[0] ?? 'Unknown',
+        category,
         categoryList: contentTypes,
+        // 原版 `categoryList` 语义是「类型集合」；本仓历史字段存的是 contentList，
+        // 单独落 `categoryTypes` 避免污染「内容类型」筛选
+        ...(categoryTypes.length > 0 ? { categoryTypes } : {}),
         // 第一阶段不解析依赖时沿用上次的值，避免把已有计数清成 0
         dependenciesCount: withDependencies
           ? (dependencies.get(filePath) ?? []).length
           : (prev?.dependenciesCount ?? 0),
         filesize: size,
         parsingStatus: status,
-        metaCreateTime: prev?.metaCreateTime ?? mtimes.get(filePath) ?? Date.now(),
+        metaCreateTime: createTime,
+        // 标记：创建时间已按 zip 条目写入（失败包保留旧值且不标记，下次继续重试）
+        ...(createTimeFromZip ? { metaTimeZip: true } : {}),
         thumbnailPath: prev?.thumbnailPath ?? null,
         filepath: filePath,
         gameRoot: root,
@@ -568,8 +608,19 @@ export async function syncDependencies(
 
 /** 查询索引（按库根过滤）。`filepath` / `gameRoot` 不在 schema 索引内，内存过滤。 */
 export async function queryPackages(root?: string): Promise<PackageRecord[]> {
-  const rows = await getPackageDatabase().basePackageTable.toArray()
+  const db = getPackageDatabase()
+  // 原版「被需要」列：被多少个已入库预设引用。预设的 dependencies 存在
+  // PresetDatabase.basePresetTable.dependencies，这里按依赖串的包名主干匹配。
+  const [rows, dependencyRows] = await Promise.all([
+    db.basePackageTable.toArray(),
+    queryPresetDependencyNames(root)
+  ])
   const prefix = root ? `${root.replace(/\//g, '\\').toLowerCase()}\\` : null
+  const requiredBy = new Map<string, number>()
+  for (const name of dependencyRows) {
+    const stem = name.toLowerCase()
+    requiredBy.set(stem, (requiredBy.get(stem) ?? 0) + 1)
+  }
   return rows
     .filter((row) => !prefix || row.filepath.toLowerCase().startsWith(prefix))
     .sort((a, b) => a.filename.localeCompare(b.filename))
@@ -583,9 +634,85 @@ export async function queryPackages(root?: string): Promise<PackageRecord[]> {
       size: row.filesize,
       mtime: row.mtime,
       contentTypes: row.categoryList,
+      category: row.category,
+      ...(row.categoryTypes && row.categoryTypes.length > 0 ? { categoryList: row.categoryTypes } : {}),
       parsingStatus: row.parsingStatus,
-      dependenciesCount: row.dependenciesCount
+      dependenciesCount: row.dependenciesCount,
+      createTime: row.metaCreateTime,
+      requiredBy: requiredBy.get(row.filename.toLowerCase()) ?? 0
     }))
+}
+
+/**
+ * 服饰扫描候选：类型含 clothes 的包 + 尚未解析/解析失败的包。
+ *
+ * 与原版 `shouldScanVarForClothing` 同口径：拿 `packagePathTable` 的路径与
+ * `basePackageTable` 比对——没有元数据行、`parsingStatus !== 'Normal'`，或
+ * `category` / `categoryList` 含 `clothes` 的包才需要打开。不遍历磁盘、不读 ZIP。
+ */
+export async function queryClothingScanCandidates(
+  root: string
+): Promise<{ varPath: string; fileSize: number; fileMtimeMs: number }[]> {
+  const db = getPackageDatabase()
+  const [pathRows, baseRows] = await Promise.all([
+    db.packagePathTable.toArray(),
+    db.basePackageTable.toArray()
+  ])
+  const baseByPath = new Map(
+    baseRows.filter((row) => row.filepath).map((row) => [row.filepath.toLowerCase(), row])
+  )
+  // `filepath` 不在 schema 索引内，内存过滤（与 queryPackages 同口径）。
+  const prefix = `${normalizeWindowsPath(root).toLowerCase()}\\`
+  const out: { varPath: string; fileSize: number; fileMtimeMs: number }[] = []
+  const seen = new Set<string>()
+  for (const row of pathRows) {
+    const varPath = row.filepath
+    if (!varPath || seen.has(varPath.toLowerCase())) continue
+    if (!varPath.toLowerCase().startsWith(prefix)) continue
+    seen.add(varPath.toLowerCase())
+    const base = baseByPath.get(varPath.toLowerCase())
+    if (base && base.parsingStatus === 'Normal' && !isClothingPackage(base)) continue
+    out.push({
+      varPath,
+      fileSize: base?.filesize ?? 0,
+      fileMtimeMs: base?.mtime ?? 0
+    })
+  }
+  return out
+}
+
+/**
+ * 类型标签含 clothes（原版 `categoryList` 语义）。
+ *
+ * 场景包也可能带服饰条目：`resolveVarCategories` 会同时返回 `scene` 与
+ * `clothes`，所以这里查整个 `categoryTypes`，不是只看主标签。
+ */
+function isClothingPackage(row: BasePackageRow): boolean {
+  return [row.category, ...(row.categoryTypes ?? []), ...row.categoryList].some(
+    (type) => typeof type === 'string' && type.toLowerCase() === 'clothes'
+  )
+}
+
+/**
+ * 所有已入库预设声明的依赖包名（小写、不含版本后缀）。
+ *
+ * 原版「被需要」列数的是「多少个预设用到这个包」；这里返回的是
+ * **每个预设的每条依赖展开后的清单**，调用方按包名计次即可。
+ */
+async function queryPresetDependencyNames(root?: string): Promise<string[]> {
+  try {
+    const presets = await getPresetDatabase().basePresetTable.toArray()
+    const out: string[] = []
+    for (const preset of presets) {
+      if (root && preset.gameId && preset.gameId !== root) continue
+      for (const dependency of preset.dependencies ?? []) {
+        out.push(dependencyPackageBaseName(dependency))
+      }
+    }
+    return out
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -611,6 +738,15 @@ export async function queryPackageDependencies(
     out.set(row.filename, list)
   }
   return out
+}
+
+/** 哪些包依赖 `fileName`（抽屉「被谁需要」）：按依赖串的包名主干反查 `packageDependencyTable`。 */
+export async function queryDependentsOf(fileName: string): Promise<string[]> {
+  const stem = stemOf(fileName)
+  const rows = await getPackageDatabase()
+    .packageDependencyTable.filter((row) => stemOf(row.dependency) === stem)
+    .toArray()
+  return [...new Set(rows.map((row) => row.filename))].sort((a, b) => a.localeCompare(b))
 }
 
 // ── 清理页标签查询（alignment-plan A4） ──────────────────────────────
@@ -787,6 +923,16 @@ export interface CollectionView {
   groupId: string
   items: string[]
   updatedAt: number
+  /** 合集描述（原版卡片/列表的「描述」列）；`loadCollections` 总会填上 */
+  description?: string
+  /** `manual` 手工合集 / `dynamic` 动态合集（原版「类型」列：手动 / 动态） */
+  type?: 'manual' | 'dynamic'
+  /** 自定义缩略图（文件名或 data URL）；空表示用首个成员缩略图或占位 */
+  customThumbnail?: string | null
+  /** 创建时间（原版详情头卡「创建于 日期」）；老数据缺省时回落 updatedAt */
+  createdAt?: number
+  /** 独占模式（原版详情头卡开关） */
+  exclusive?: boolean
 }
 
 export async function loadCollections(): Promise<{
@@ -805,6 +951,30 @@ export async function loadCollections(): Promise<{
     list.push(row.varFilename)
     itemsByCollection.set(row.collectionId, list)
   }
+  // 动态合集成员按需计算（原版 dynamicRuleTable；规则只认本仓首启种子的两条）：
+  //   rating>=7（10 分制）→ 本仓 5 星制取 >=4；metaCreatedWithin 30 day → 包 metaCreateTime 30 天内
+  const dynamicIds = new Set(collectionRows.filter((row) => row.type === 'dynamic').map((row) => row.id))
+  if (dynamicIds.size > 0) {
+    const [ruleRows, ratings, pkgRows] = await Promise.all([
+      db.dynamicRuleTable.toArray(),
+      db.varAnnotationTable.toArray(),
+      getPackageDatabase().basePackageTable.toArray()
+    ])
+    const rules = new Map(ruleRows.map((row) => [row.collectionId, row.ruleJson ?? '']))
+    const rated = new Set(ratings.filter((row) => row.rating >= 4).map((row) => row.filename))
+    const since = Date.now() - 30 * 24 * 60 * 60 * 1000
+    for (const id of dynamicIds) {
+      const rule = rules.get(id)
+      if (!rule) continue
+      let members: string[] = []
+      if (rule.includes('metaCreatedWithin')) {
+        members = pkgRows.filter((row) => row.metaCreateTime >= since).map((row) => row.filename)
+      } else if (rule.includes('"rating"')) {
+        members = [...rated]
+      }
+      if (members.length > 0) itemsByCollection.set(id, members)
+    }
+  }
   return {
     groups: groupRows
       .sort((a, b) => a.createdAt - b.createdAt)
@@ -816,7 +986,12 @@ export async function loadCollections(): Promise<{
         name: row.name,
         groupId: row.belongGroupId,
         items: itemsByCollection.get(row.id) ?? [],
-        updatedAt: row.updatedAt
+        updatedAt: row.updatedAt,
+        description: row.description ?? '',
+        type: row.type === 'dynamic' ? 'dynamic' : 'manual',
+        customThumbnail: row.customThumbnail ?? null,
+        createdAt: row.createdAt,
+        exclusive: row.exclusive
       }))
   }
 }
@@ -851,13 +1026,15 @@ export async function saveCollections(
         id: collection.id,
         name: collection.name,
         parentId: '',
-        type: 'manual',
-        source: collection.id.startsWith('c-') ? 'user' : 'system',
+        type: collection.type === 'dynamic' ? 'dynamic' : 'manual',
+        source: groupRows.find((row) => row.id === collection.groupId)?.source ?? 'user',
         exclusive: false,
         createdAt: created.get(collection.id) ?? now,
         updatedAt: now,
         sortOrder: index,
-        belongGroupId: collection.groupId
+        belongGroupId: collection.groupId,
+        description: collection.description,
+        customThumbnail: collection.customThumbnail
       }))
       if (collectionRows.length > 0) await db.collectionTable.bulkPut(collectionRows)
       const keepCollections = new Set(collectionRows.map((row) => row.id))

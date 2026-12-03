@@ -100,7 +100,7 @@ withDefaults(
   width: 24px;
   height: 24px;
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--vt-on-primary);
   background: var(--vt-primary);
   border-radius: var(--vt-radius-sm);
@@ -108,7 +108,7 @@ withDefaults(
 
 .bootstrap__brand-text {
   font-size: var(--vt-font-size-xl);
-  font-weight: 600;
+  font-weight: 400;
   letter-spacing: 0.02em;
 }
 

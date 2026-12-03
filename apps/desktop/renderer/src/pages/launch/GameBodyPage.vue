@@ -27,6 +27,8 @@ const roots = computed(() => appStore.gameRoots)
 
 const exePath = reactive<Record<string, string>>({})
 const valid = reactive<Record<string, boolean>>({})
+/** 原版「NTFS 硬盘」标签：按 exe 所在卷探测（`system.checkNtfs`，主进程带缓存）。 */
+const ntfs = reactive<Record<string, boolean>>({})
 
 function rootName(path: string): string {
   const parts = path.replace(/\\/g, '/').split('/').filter(Boolean)
@@ -40,6 +42,11 @@ async function loadBody(root: string): Promise<void> {
     valid[root] = (await api.fs.exists(exe)) as boolean
   } catch {
     valid[root] = false
+  }
+  try {
+    ntfs[root] = (await api.system.checkNtfs(exe)) as boolean
+  } catch {
+    ntfs[root] = false
   }
 }
 
@@ -120,6 +127,10 @@ async function openLocation(path: string): Promise<void> {
             >
               {{ valid[root] ? t('pages.gameBody.pathValid') : t('pages.gameBody.pathInvalid') }}
             </span>
+            <!-- 原版同款：NTFS 卷才显示绿色「NTFS 硬盘」标签 -->
+            <span v-if="ntfs[root]" class="body-tag body-tag--ok">
+              {{ t('pages.gameBody.ntfsDisk') }}
+            </span>
           </div>
         </article>
       </div>
@@ -193,7 +204,7 @@ async function openLocation(path: string): Promise<void> {
   min-width: 0;
   overflow: hidden;
   font-size: var(--vt-font-size-lg);
-  font-weight: 600;
+  font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

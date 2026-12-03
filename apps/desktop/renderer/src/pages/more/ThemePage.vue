@@ -236,7 +236,7 @@ function resetDefault(): void {
 
 .swatch__check {
   font-size: 24px;
-  font-weight: 700;
+  font-weight: 400;
   line-height: 1;
   color: #fff;
   text-shadow: 0 1px 3px rgb(0 0 0 / 35%);

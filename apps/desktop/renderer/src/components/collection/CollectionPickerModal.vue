@@ -19,6 +19,7 @@ import {
   type CollectionMembershipResult,
   type CollectionView
 } from '../../db/repositories'
+import { seedCollectionsIfEmpty } from '../../utils/collectionSeed'
 
 /**
  * 「加入合集」选择器（对齐 1.2.2 Var 文件页的批量加入合集）。
@@ -80,11 +81,10 @@ function close(): void {
 
 async function ensureGroups(): Promise<void> {
   if (groups.value.length > 0) return
-  groups.value = [
-    { id: 'g-fav', name: t('pages.collection.builtinFav'), builtin: true },
-    { id: 'g-ungrouped', name: t('pages.collection.builtinUngrouped'), builtin: true }
-  ]
-  await saveCollections(groups.value, collections.value)
+  await seedCollectionsIfEmpty(t)
+  const data = await loadCollections()
+  groups.value = data.groups
+  collections.value = data.collections
 }
 
 async function load(): Promise<void> {
@@ -96,8 +96,7 @@ async function load(): Promise<void> {
     groups.value = data.groups
     collections.value = data.collections
     await ensureGroups()
-    newGroup.value =
-      groups.value.find((group) => group.id === 'g-ungrouped')?.id ?? groups.value[0]?.id ?? ''
+    newGroup.value = groups.value.find((group) => !group.builtin)?.id ?? groups.value[0]?.id ?? ''
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
     collections.value = []
@@ -117,7 +116,7 @@ watch(
 async function createCollection(): Promise<void> {
   const name = newName.value.trim()
   if (!name || creating.value || loading.value) return
-  const groupId = newGroup.value || groups.value[0]?.id || 'g-ungrouped'
+  const groupId = newGroup.value || groups.value[0]?.id || ''
   const collection: CollectionView = {
     id: `c-${Date.now()}`,
     name,
@@ -294,7 +293,7 @@ async function confirm(): Promise<void> {
 .collection-picker__group-title {
   padding: 4px 8px;
   font-size: var(--vt-font-size-2xs);
-  font-weight: 700;
+  font-weight: 400;
   color: var(--vt-text-tertiary);
 }
 

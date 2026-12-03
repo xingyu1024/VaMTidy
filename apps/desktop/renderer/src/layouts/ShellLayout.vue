@@ -335,7 +335,7 @@ function cycleTheme(): void {
 
 .app-header__logo-text {
   font-size: var(--vt-font-size-lg);
-  font-weight: 700;
+  font-weight: 400;
   letter-spacing: 0.01em;
   white-space: nowrap;
 }
@@ -470,11 +470,11 @@ function cycleTheme(): void {
 
 /* 原版 `status-text default-font-bold`：Database 标签比配对的次要文字更重 */
 .app-bottom__text--bold {
-  font-weight: 700;
+  font-weight: 400;
 }
 
 .app-bottom__count {
-  font-weight: 700;
+  font-weight: 400;
 }
 
 /* 原版任务后的「点击查看详情」：下划线文字按钮，不抢状态条空间 */

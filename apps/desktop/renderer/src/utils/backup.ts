@@ -28,6 +28,11 @@ export interface CollectionBackup {
     groupId: string
     items: string[]
     updatedAt: number
+    description?: string
+    type?: 'manual' | 'dynamic'
+    customThumbnail?: string | null
+    createdAt?: number
+    exclusive?: boolean
   }[]
 }
 
@@ -53,7 +58,10 @@ export function serializeCollectionBackup(
       name: collection.name,
       groupId: collection.groupId,
       items: [...collection.items],
-      updatedAt: collection.updatedAt
+      updatedAt: collection.updatedAt,
+      description: collection.description ?? '',
+      type: collection.type === 'dynamic' ? 'dynamic' : 'manual',
+      customThumbnail: collection.customThumbnail ?? null
     }))
   }
   return `${JSON.stringify(backup, null, 2)}\n`
@@ -127,7 +135,10 @@ export function parseCollectionBackup(
           name: str(row.name),
           groupId: str(row.groupId),
           items: strArray(row.items),
-          updatedAt: num(row.updatedAt)
+          updatedAt: num(row.updatedAt),
+          description: str(row.description),
+          type: (row.type === 'dynamic' ? 'dynamic' : 'manual') as 'manual' | 'dynamic',
+          customThumbnail: typeof row.customThumbnail === 'string' ? row.customThumbnail : null
         }))
         .filter((row) => row.id !== '')
     : []
@@ -151,7 +162,10 @@ export function parseCollectionBackup(
         name: incoming.name,
         groupId: incoming.groupId,
         items: [],
-        updatedAt: incoming.updatedAt
+        updatedAt: incoming.updatedAt,
+        description: incoming.description,
+        type: incoming.type,
+        customThumbnail: incoming.customThumbnail
       })
     }
   }

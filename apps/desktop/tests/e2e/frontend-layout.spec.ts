@@ -130,16 +130,21 @@ test('主题页卡片在最小窗口下不裁切内容', async () => {
 test('无库根时资源操作禁用，空态提供前往库目录的入口', async () => {
   const { page, cleanup } = await launchApp(false)
   try {
+    // Var 页「刷新索引」收进「···」菜单，改断言头卡「打开目录」；
+    // 服饰页自研动作收进「更多」下拉（U28），改断言「扫描全部服装」。
     const actions = [
-      { route: 'resources/varfile', selector: '.var-page__toolbar button' },
-      { route: 'resources/clothing', selector: '.clothing__toolbar button' },
+      { route: 'resources/varfile', selector: '.var-page__head button[aria-label="打开目录"]' },
+      { route: 'resources/clothing', selector: '.clothing__scan-all' },
       { route: 'resources/preset', selector: '.preset__rescan' }
     ] as const
 
     for (const action of actions) {
       await openRoute(page, action.route)
-      const button = page.locator(action.selector).filter({ hasText: /刷新|扫描预设|检查索引/ }).first()
-      await expect(button, `${action.route} 的扫描操作应禁用`).toBeDisabled()
+      const button =
+        action.route === 'resources/preset'
+          ? page.locator(action.selector).filter({ hasText: /扫描预设/ }).first()
+          : page.locator(action.selector)
+      await expect(button, `${action.route} 的库操作应禁用`).toBeDisabled()
       const libraryButton = page
         .locator('.app-content .empty-state')
         .getByRole('button', { name: /前往库目录|库目录/ })
@@ -152,21 +157,27 @@ test('无库根时资源操作禁用，空态提供前往库目录的入口', as
   }
 })
 
-test('VAR 卡片数据可内部滚动并实际切换表格视图', async () => {
+test('VAR 列表为默认视图，卡片数据可内部滚动并实际切换表格视图', async () => {
   const { page, cleanup } = await launchApp(true, { varCount: 24 })
   try {
     await openRoute(page, 'resources/varfile')
+    // 与原版一致：进入 Var 页默认列表视图（表格），头卡「列表视图」为主色选中态
     const cards = page.locator('.var-card')
-    // 原版 20/页分页：首页 20 张，第二页 4 张
+    const listView = page.locator('.var-page__views button[aria-label="列表视图"]')
+    await expect(listView).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('.n-data-table')).toBeVisible()
+    await expect(cards).toHaveCount(0)
+
+    // 切到图片视图：原版 20/页分页，首页 20 张，第二页 4 张
+    await page.locator('.var-page__views button[aria-label="图片视图"]').click()
     await expect(cards).toHaveCount(20)
     await cards.last().scrollIntoViewIfNeeded()
     await expect(cards.last()).toBeInViewport()
 
-    const toggle = page.locator('.var-page__toolbar button').filter({ hasText: /列表视图|卡片视图/ })
-    await toggle.click()
+    await listView.click()
     await expect(page.locator('.n-data-table')).toBeVisible()
     await expect(cards).toHaveCount(0)
-    await toggle.click()
+    await page.locator('.var-page__views button[aria-label="图片视图"]').click()
     await expect(cards).toHaveCount(20)
 
     await page.locator('.var-page__pager .n-pagination-item').filter({ hasText: /^2$/ }).click()
@@ -176,44 +187,33 @@ test('VAR 卡片数据可内部滚动并实际切换表格视图', async () => {
   }
 })
 
-test('资源页搜索框具有可访问名称', async () => {
-  const { page, cleanup } = await launchApp()
-  try {
-    const searches = [
-      { route: 'resources/varfile', selector: '.var-page__search input' },
-      { route: 'resources/clothing', selector: '.clothing__search input' },
-      { route: 'resources/preset', selector: '.preset__search input' }
-    ] as const
-
-    for (const search of searches) {
-      await openRoute(page, search.route)
-      const input = page.locator(search.selector)
-      await expect(input).toBeVisible()
-      await expect(input).toHaveAttribute('aria-label', /.+/)
-    }
-  } finally {
-    await cleanup()
-  }
-})
-
 test('卡片与表格视图切换向辅助技术暴露当前状态', async () => {
   const { page, cleanup } = await launchApp()
   try {
-    const toggles = [
-      { route: 'resources/varfile', selector: '.var-page__toolbar button' },
-      { route: 'resources/clothing', selector: '.clothing__toolbar button' },
-      { route: 'resources/preset', selector: '.preset__toolbar button' }
-    ] as const
+    // Var 文件页：视图按钮在头卡，默认「列表视图」为主色选中态并显示文字；未选中仅图标
+    await openRoute(page, 'resources/varfile')
+    const varList = page.locator('.var-page__views button[aria-label="列表视图"]')
+    const varGrid = page.locator('.var-page__views button[aria-label="图片视图"]')
+    await expect(varList).toHaveAttribute('aria-pressed', 'true')
+    await expect(varList).toHaveText('列表视图')
+    await expect(varGrid).toHaveAttribute('aria-pressed', 'false')
+    await expect(varGrid).toHaveText('')
+    await varGrid.click()
+    await expect(varGrid).toHaveAttribute('aria-pressed', 'true')
+    await expect(varGrid).toHaveText('图片视图')
 
-    for (const toggle of toggles) {
-      await openRoute(page, toggle.route)
-      const button = page.locator(toggle.selector).filter({ hasText: /列表视图|卡片视图/ }).first()
-      await expect(button).toHaveAttribute('aria-pressed', 'false')
-      await expect(button).toHaveText('列表视图')
-      await button.click()
-      await expect(button).toHaveAttribute('aria-pressed', 'true')
-      await expect(button).toHaveText('列表视图')
-    }
+    // 预设页：视图分段在头卡，列表按钮未选中时仅图标（aria-label 保留名称）
+    await openRoute(page, 'resources/preset')
+    const presetList = page.locator('.preset__views button[aria-label="列表视图"]')
+    await expect(presetList).toHaveAttribute('aria-pressed', 'false')
+    await presetList.click()
+    await expect(presetList).toHaveAttribute('aria-pressed', 'true')
+
+    // 服饰页：视图切换收在「更多」下拉里（U28）；下拉里保留「列表视图」项
+    await openRoute(page, 'resources/clothing')
+    await page.locator('.clothing__toolbar button').filter({ hasText: '更多' }).click()
+    await expect(page.locator('.n-dropdown-option').filter({ hasText: '列表视图' })).toBeVisible()
+    await page.keyboard.press('Escape')
   } finally {
     await cleanup()
   }

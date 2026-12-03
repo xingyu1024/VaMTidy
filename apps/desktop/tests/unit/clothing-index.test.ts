@@ -60,19 +60,75 @@ const clothingPaths = [
 ]
 
 describe('ClothingIndexService', () => {
-  it('prepareIndex 仅列出含服饰且未索引的 VAR', async () => {
+  it('prepareIndex 只比对已入库 size+mtime，不读 ZIP', async () => {
     const { service } = setup({
       [CLOTH_VAR]: manifest(CLOTH_VAR, clothingPaths),
       [PLAIN_VAR]: manifest(PLAIN_VAR, ['meta.json'])
     })
-    // walkVars 读真实目录，这里改用直接 buildIndex + getPage 验证索引主链路；
-    // prepareIndex 的目录遍历由 E2E 覆盖。
+    const first = await service.prepareIndex([{ varPath: CLOTH_VAR }])
+    expect(first.map((row) => row.varPath)).toEqual([CLOTH_VAR])
+
+    await service.buildIndex(CLOTH_VAR)
+    // 未知 size/mtime：索引已有 → 不重复列出
+    expect(await service.prepareIndex([{ varPath: CLOTH_VAR }])).toEqual([])
+    // size/mtime 变了 → 重新列出
+    const changed = await service.prepareIndex([
+      { varPath: CLOTH_VAR, fileSize: 999, fileMtimeMs: 999 }
+    ])
+    expect(changed.map((row) => row.varPath)).toEqual([CLOTH_VAR])
+  })
+
+  it('buildIndex 写入索引并把条目分页返回', async () => {
+    const { service } = setup({
+      [CLOTH_VAR]: manifest(CLOTH_VAR, clothingPaths),
+      [PLAIN_VAR]: manifest(PLAIN_VAR, ['meta.json'])
+    })
     const items = await service.buildIndex(CLOTH_VAR)
     expect(items.map((i) => i.name)).toEqual(['DressA', 'JacketB'])
     expect(items[0].thumbnailPath).toContain('thumb.png')
     const meta = await service.getMeta()
     expect(meta.total).toBe(2)
     expect(meta.scannedVars).toBe(1)
+  })
+
+  it('scanBatch 汇总进度，单包失败不影响其余包，且只写盘一次', async () => {
+    const broken = '/lib/AddonPackages/Acme.Broken.1.var'
+    // 让 broken 包在 manifest 阶段就抛错（模拟坏包）
+    const failing = {
+      get: async (path: string) => {
+        if (path === broken) throw new Error('Bad archive')
+        return manifest(CLOTH_VAR, clothingPaths)
+      }
+    } as unknown as VarManifestCache
+    const dir = mkdtempSync(join(tmpdir(), 'vamtidy-clothing-batch-'))
+    const target = join(dir, 'clothing-index.json')
+    const pool = {
+      acquire: async () => ({
+        read: async () => Buffer.alloc(4, 1),
+        readText: async () => '{}',
+        release: () => undefined
+      }),
+      release: () => undefined
+    } as unknown as ManifestReaderPool
+    const batchService = new ClothingIndexService({
+      indexPath: target,
+      manifestCache: failing,
+      pool
+    })
+    const progress: number[] = []
+    const result = await batchService.scanBatch(
+      [CLOTH_VAR, broken],
+      undefined,
+      (row) => progress.push(row.done),
+      3
+    )
+    expect(result.scanned).toBe(1)
+    expect(result.failed.map((row) => row.path)).toEqual([broken])
+    expect(progress).toEqual([1, 2])
+    const raw = JSON.parse(readFileSync(target, 'utf8'))
+    expect(Object.keys(raw.vars)).toEqual([CLOTH_VAR])
+    // 只 persist 一次（逐包写盘会让 2 MB 索引被重写 N 遍）
+    expect(batchService.persists).toBe(1)
   })
 
   it('读 .vam 后 uid/uidKey/gender 就绪，gender 以 itemType 为准（A7 / C-1）', async () => {

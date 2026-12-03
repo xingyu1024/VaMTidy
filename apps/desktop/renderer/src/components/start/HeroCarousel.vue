@@ -241,7 +241,7 @@ void load().catch((error) => message.error(error instanceof Error ? error.messag
 .hero-slide__title {
   margin: 0;
   font-size: 40px;
-  font-weight: 700;
+  font-weight: 400;
   line-height: 1.6;
   color: #fff;
 }

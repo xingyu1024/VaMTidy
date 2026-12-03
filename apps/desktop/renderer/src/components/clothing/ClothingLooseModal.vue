@@ -231,7 +231,7 @@ watch(
 
 .loose__gender {
   font-size: var(--vt-font-size-base);
-  font-weight: 600;
+  font-weight: 400;
   color: var(--vt-text-primary);
 }
 

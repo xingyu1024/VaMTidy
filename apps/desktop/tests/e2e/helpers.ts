@@ -1,4 +1,4 @@
-import type { ElectronApplication } from '@playwright/test'
+import type { ElectronApplication, Page } from '@playwright/test'
 import { rmSync } from 'node:fs'
 
 /**
@@ -13,6 +13,18 @@ import { rmSync } from 'node:fs'
  */
 
 const CLOSE_GRACE_MS = 5000
+
+/**
+ * Var 页默认是列表视图（与原版一致）；依赖 `.var-card` 的用例先切到图片视图。
+ * 已经是图片视图时按钮带 aria-pressed=true，点击会切回列表，所以先判断再点。
+ */
+export async function switchToVarGridView(page: Page): Promise<void> {
+  const btn = page.getByRole('button', { name: '图片视图' })
+  if ((await btn.getAttribute('aria-pressed')) !== 'true') {
+    await btn.click()
+    await page.locator('.var-card').first().waitFor({ state: 'visible', timeout: 10000 }).catch(() => {})
+  }
+}
 
 export async function closeAppBounded(app: ElectronApplication): Promise<void> {
   const settled = app.close().then(

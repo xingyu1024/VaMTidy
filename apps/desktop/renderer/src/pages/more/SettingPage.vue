@@ -43,7 +43,11 @@ const dialog = useDialog()
 const appStore = useAppStore()
 
 /** 正在清空哪一段（按钮 loading）；同时只允许一个。 */
-const clearing = ref<'packages' | 'presets' | 'collections' | null>(null)
+const clearing = ref<'packages' | 'presets' | 'demand' | 'collections' | null>(null)
+/** 原版「基础设置」第一项：无图模式（模糊所有缩略图）。 */
+const noImageMode = ref(false)
+/** 原版「网络设置」：线路 A / B（本仓两线路都走同一白名单，仅记录选择）。 */
+const networkLine = ref<'a' | 'b'>('a')
 
 const checkUpdateOnStart = ref(true)
 const concurrency = ref(3)
@@ -115,6 +119,29 @@ function clearPresets(): void {
   })
 }
 
+/** 清空按需启动数据库（原版数据管理的第三颗按钮）。 */
+function clearDemand(): void {
+  dialog.warning({
+    title: t('pages.setting.clearDemand'),
+    content: t('pages.setting.clearConfirm'),
+    positiveText: t('common.confirm'),
+    negativeText: t('common.cancel'),
+    autoFocus: false,
+    onPositiveClick: async () => {
+      clearing.value = 'demand'
+      try {
+        await clearDemandIndex()
+        message.success(t('pages.setting.clearDone'))
+      } catch (error) {
+        message.error(error instanceof Error ? error.message : String(error))
+      } finally {
+        clearing.value = null
+      }
+      return true
+    }
+  })
+}
+
 function clearCollectionsData(): void {
   dialog.warning({
     title: t('pages.setting.clearCollections'),
@@ -148,6 +175,10 @@ onMounted(async () => {
     if (typeof s === 'number') speedLimit.value = s
     const p = await api.store.get(STORE_KEY.preciseDependenciesMode)
     preciseDependencies.value = normalizeDependencyScanMode(p)
+    const noImage = await api.store.get(STORE_KEY.noImageMode)
+    if (typeof noImage === 'boolean') noImageMode.value = noImage
+    const line = await api.store.get(STORE_KEY.netLine)
+    if (line === 'b') networkLine.value = 'b'
   } catch {
     // 使用默认值
   }
@@ -159,6 +190,10 @@ async function persist(): Promise<void> {
     await api.store.set(STORE_KEY.downloadConcurrency, concurrency.value)
     await api.store.set(STORE_KEY.downloadSpeedLimitKBps, speedLimit.value)
     await api.settings.setPreciseDependenciesMode(preciseDependencies.value)
+    await api.store.set(STORE_KEY.noImageMode, noImageMode.value)
+    await api.store.set(STORE_KEY.netLine, networkLine.value)
+    // 无图模式立即作用于全局（CSS 变量 + html 属性，缩略图统一 blur）
+    document.documentElement.dataset.noImage = noImageMode.value ? 'on' : 'off'
     message.success(t('common.save'))
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
@@ -167,6 +202,28 @@ async function persist(): Promise<void> {
 
 async function onLocale(value: LocaleCode): Promise<void> {
   await appStore.setLocale(value)
+}
+
+/**
+ * 恢复默认设置（既有能力，U26 重排时被漏掉）。
+ *
+ * 只重置偏好，不动任何文件与索引：语言回中文、检查更新开、并发 3、限速 0、
+ * 依赖模式回「部分开启」、无图模式关、线路回 A。
+ */
+async function resetDefaults(): Promise<void> {
+  try {
+    await appStore.setLocale('zh-CN')
+    checkUpdateOnStart.value = true
+    concurrency.value = 3
+    speedLimit.value = 0
+    preciseDependencies.value = 'fallback'
+    noImageMode.value = false
+    networkLine.value = 'a'
+    await persist()
+    message.success(t('pages.setting.resetDefaultsDone'))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
 }
 
 const openingLogs = ref(false)
@@ -193,11 +250,19 @@ async function openLogs(): Promise<void> {
     </PageTitle>
 
     <div class="setting-page__body">
+      <!-- 基础设置（原版 992×414）：无图模式 / 精确依赖模式（三态 radio）/ 日志与诊断 -->
       <SettingsCard :title="t('pages.setting.basic')">
+        <div class="field">
+          <div class="field__text">
+            <div class="field__label">{{ t('pages.setting.noImageMode') }}</div>
+            <div class="field__hint">{{ t('pages.setting.noImageModeHint') }}</div>
+          </div>
+          <NSwitch v-model:value="noImageMode" size="small" />
+        </div>
+
         <div class="field field--column">
           <div class="field__text">
             <div class="field__label">{{ t('pages.setting.preciseDependencies') }}</div>
-            <div class="field__hint">{{ t('pages.setting.preciseDependenciesHint') }}</div>
           </div>
           <NRadioGroup v-model:value="preciseDependencies" class="dep-modes">
             <label v-for="opt in dependencyModeOptions" :key="opt.value" class="dep-mode">
@@ -206,8 +271,51 @@ async function openLogs(): Promise<void> {
             </label>
           </NRadioGroup>
         </div>
+
+        <div class="field">
+          <div class="field__text">
+            <div class="field__label">{{ t('pages.setting.logAndDiag') }}</div>
+            <div class="field__hint">{{ t('pages.setting.logAndDiagHint') }}</div>
+          </div>
+          <NButton size="small" secondary :loading="openingLogs" @click="openLogs">
+            <template #icon><NIcon :size="16"><AppIcon name="folder" /></NIcon></template>
+            {{ t('pages.setting.openLogs') }}
+          </NButton>
+        </div>
       </SettingsCard>
 
+      <!-- 网络设置（原版 992×93）：选择线路 A / B + 说明 -->
+      <SettingsCard :title="t('pages.setting.network')">
+        <div class="field field--inline">
+          <span class="field__label">{{ t('pages.setting.lineLabel') }}</span>
+          <NRadioGroup v-model:value="networkLine" size="small">
+            <NRadio value="a">{{ t('pages.setting.lineA') }}</NRadio>
+            <NRadio value="b">{{ t('pages.setting.lineB') }}</NRadio>
+          </NRadioGroup>
+          <span class="field__hint field__hint--inline">{{ t('pages.setting.lineHint') }}</span>
+        </div>
+      </SettingsCard>
+
+      <!-- 数据管理（原版 992×143）：说明 + 四个清空按钮一行 -->
+      <SettingsCard :title="t('pages.setting.dataManagement')">
+        <p class="field__hint setting-desc">{{ t('pages.setting.dataManagementHint') }}</p>
+        <div class="setting-page__data-actions">
+          <NButton size="small" secondary :loading="clearing === 'packages'" @click="clearPackages">
+            {{ t('pages.setting.clearPackages') }}
+          </NButton>
+          <NButton size="small" secondary :loading="clearing === 'presets'" @click="clearPresets">
+            {{ t('pages.setting.clearPresets') }}
+          </NButton>
+          <NButton size="small" secondary :loading="clearing === 'demand'" @click="clearDemand">
+            {{ t('pages.setting.clearDemand') }}
+          </NButton>
+          <NButton size="small" secondary :loading="clearing === 'collections'" @click="clearCollectionsData">
+            {{ t('pages.setting.clearCollections') }}
+          </NButton>
+        </div>
+      </SettingsCard>
+
+      <!-- 通用与下载（原版无对应卡；本仓既有配置项保留，排在最末） -->
       <SettingsCard :title="t('pages.setting.general')">
         <div class="field">
           <span class="field__label">{{ t('pages.setting.language') }}</span>
@@ -223,9 +331,6 @@ async function openLogs(): Promise<void> {
           <span class="field__label">{{ t('pages.setting.checkUpdateOnStart') }}</span>
           <NSwitch v-model:value="checkUpdateOnStart" size="small" />
         </div>
-      </SettingsCard>
-
-      <SettingsCard :title="t('pages.setting.download')">
         <div class="field">
           <span class="field__label">{{ t('pages.setting.concurrency') }}</span>
           <NInputNumber v-model:value="concurrency" :min="1" :max="10" size="small" style="width: 120px" />
@@ -236,54 +341,15 @@ async function openLogs(): Promise<void> {
         </div>
       </SettingsCard>
 
-      <SettingsCard :title="t('pages.setting.logAndDiag')">
-        <div class="field">
-          <div class="field__text">
-            <div class="field__label">{{ t('pages.setting.logAndDiag') }}</div>
-            <div class="field__hint">{{ t('pages.setting.logAndDiagHint') }}</div>
-          </div>
-          <NButton size="small" secondary :loading="openingLogs" @click="openLogs">
-            <template #icon><NIcon :size="16"><AppIcon name="folder" /></NIcon></template>
-            {{ t('pages.setting.openLogs') }}
-          </NButton>
-        </div>
-      </SettingsCard>
-
-      <SettingsCard :title="t('pages.setting.dataManagement')">
-        <p class="field__hint setting-desc">{{ t('pages.setting.dataManagementHint') }}</p>
-        <div class="field">
-          <div class="field__text">
-            <div class="field__label">{{ t('pages.setting.clearPackages') }}</div>
-            <div class="field__hint">{{ t('pages.setting.clearPackagesHint') }}</div>
-          </div>
-          <NButton size="small" secondary :loading="clearing === 'packages'" @click="clearPackages">
-            {{ t('pages.setting.clearPackages') }}
-          </NButton>
-        </div>
-        <div class="field">
-          <div class="field__text">
-            <div class="field__label">{{ t('pages.setting.clearPresets') }}</div>
-            <div class="field__hint">{{ t('pages.setting.clearPresetsHint') }}</div>
-          </div>
-          <NButton size="small" secondary :loading="clearing === 'presets'" @click="clearPresets">
-            {{ t('pages.setting.clearPresets') }}
-          </NButton>
-        </div>
-        <div class="field">
-          <div class="field__text">
-            <div class="field__label">{{ t('pages.setting.clearCollections') }}</div>
-            <div class="field__hint">{{ t('pages.setting.clearCollectionsHint') }}</div>
-          </div>
-          <NButton size="small" secondary :loading="clearing === 'collections'" @click="clearCollectionsData">
-            {{ t('pages.setting.clearCollections') }}
-          </NButton>
-        </div>
+      <!-- 恢复默认设置（只重置偏好，不动文件与索引） -->
+      <SettingsCard :title="t('pages.setting.resetDefaults')">
         <div class="field">
           <div class="field__text">
             <div class="field__label">{{ t('pages.setting.resetDefaults') }}</div>
             <div class="field__hint">{{ t('pages.setting.resetDefaultsHint') }}</div>
           </div>
-          <NButton size="small" secondary @click="appStore.hydrate()">
+          <NButton size="small" secondary @click="resetDefaults">
+            <template #icon><NIcon :size="16"><AppIcon name="refresh" /></NIcon></template>
             {{ t('pages.setting.resetDefaults') }}
           </NButton>
         </div>
@@ -380,5 +446,23 @@ async function openLogs(): Promise<void> {
 
 .setting-desc {
   margin: 0 0 var(--vt-space-3);
+}
+
+/* 原版「数据管理」四个清空按钮同一行（原版 111/124/152/124 宽） */
+.setting-page__data-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-2);
+}
+
+/* 原版「网络设置」单行：标签 + 两个 radio + 说明 */
+.field--inline {
+  display: flex;
+  gap: var(--vt-space-3);
+  align-items: center;
+}
+
+.field__hint--inline {
+  margin-left: var(--vt-space-2);
 }
 </style>

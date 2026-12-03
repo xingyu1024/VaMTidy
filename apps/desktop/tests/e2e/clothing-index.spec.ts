@@ -67,6 +67,26 @@ async function launch(): Promise<{
   }
 }
 
+
+/**
+ * 服装页不再在 onMounted 扫盘（对齐原版）：先等启动库同步把包路径写进
+ * `packagePathTable`，否则「扫描全部服装」没有候选。
+ */
+async function waitLibraryIndexed(page: Page): Promise<void> {
+  await expect(page.locator('.app-bottom__count')).not.toHaveText('0', { timeout: 30000 })
+}
+
+/** 「扫描全部服装」：候选来自 VAR 索引，直接开始批量扫描。 */
+async function scanAllClothing(page: Page): Promise<void> {
+  await page.locator('.clothing__scan-all').click()
+}
+
+/** 「更多 → 检查索引」：打开未索引弹窗（保留原有交互的测试路径）。 */
+async function openIndexCheck(page: Page): Promise<void> {
+  await page.locator('.clothing__toolbar button').filter({ hasText: '更多' }).click()
+  await page.locator('.n-dropdown-option').filter({ hasText: '检查索引' }).click()
+}
+
 async function openRoute(page: Page, route: string): Promise<void> {
   await page.evaluate((next) => {
     window.location.hash = `#/${next}`
@@ -78,10 +98,9 @@ test('场景引用：按 internalId 分为库内存在 / 缺失 / 场景内已�
   const { app, page, root, cleanup } = await launch()
   try {
     await openRoute(page, 'resources/clothing')
-    const indexModal = page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })
-    await expect(indexModal).toBeVisible()
-    await indexModal.getByRole('button', { name: '开始索引' }).click()
-    await expect(indexModal).toBeHidden()
+    await waitLibraryIndexed(page)
+    await scanAllClothing(page)
+    await expect(page.locator('.clothing__card')).toHaveCount(1)
 
     const sceneDir = join(root, 'Saves', 'scene')
     mkdirSync(sceneDir, { recursive: true })
@@ -118,7 +137,9 @@ test('场景引用：按 internalId 分为库内存在 / 缺失 / 场景内已�
       target.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] })
     }, scenePath)
 
-    await page.locator('.clothing__toolbar button').filter({ hasText: '场景引用' }).click()
+    // 自研动作收进「更多」下拉（U28）
+    await page.locator('.clothing__toolbar button').filter({ hasText: '更多' }).click()
+    await page.locator('.n-dropdown-option').filter({ hasText: '场景引用' }).click()
     const modal = page.locator('.n-modal').filter({ hasText: '场景引用检查' })
     await expect(modal).toBeVisible()
     await modal.getByRole('button', { name: '选择场景文件' }).click()
@@ -138,6 +159,8 @@ test('服饰索引：未索引弹窗→开始索引→落盘持久化→搜索�
   const { page, root, cleanup } = await launch()
   try {
     await openRoute(page, 'resources/clothing')
+    await waitLibraryIndexed(page)
+    await openIndexCheck(page)
 
     // 弹窗列出含服饰的 VAR，不含纯插件包
     const modal = page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })
@@ -149,8 +172,12 @@ test('服饰索引：未索引弹窗→开始索引→落盘持久化→搜索�
     await modal.getByRole('button', { name: '开始索引' }).click()
     await expect(modal).toBeHidden()
 
-    // 索引完成后网格出现两件服饰
+    // 索引完成：默认筛「女性服装」（原版默认）只显示女装 1 件，切「全部」才是 2 件
     const cards = page.locator('.clothing__card')
+    await expect(cards).toHaveCount(1)
+    await expect(cards.first()).toContainText('DressA')
+    await page.locator('.clothing__filter-select--gender .n-base-selection').click()
+    await page.locator('.n-base-select-option').filter({ hasText: /^全部$/ }).click()
     await expect(cards).toHaveCount(2)
     await expect(page.locator('.clothing__footer')).toContainText('已扫描 2 个服饰')
 
@@ -158,7 +185,11 @@ test('服饰索引：未索引弹窗→开始索引→落盘持久化→搜索�
     await page.reload()
     await page.waitForLoadState('domcontentloaded')
     await openRoute(page, 'resources/clothing')
+    await expect(cards).toHaveCount(1)
+    await openIndexCheck(page)
     await expect(page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })).toBeHidden()
+    await page.locator('.clothing__filter-select--gender .n-base-selection').click()
+    await page.locator('.n-base-select-option').filter({ hasText: /^全部$/ }).click()
     await expect(cards).toHaveCount(2)
 
     // 搜索过滤
@@ -169,7 +200,9 @@ test('服饰索引：未索引弹窗→开始索引→落盘持久化→搜索�
     await expect(cards).toHaveCount(2)
 
     // 列表视图 + 勾选 + 编辑标签
-    await page.locator('.clothing__toolbar button').filter({ hasText: '列表视图' }).click()
+    // 列表视图收在「更多」下拉里（U28）
+    await page.locator('.clothing__toolbar button').filter({ hasText: '更多' }).click()
+    await page.locator('.n-dropdown-option').filter({ hasText: '列表视图' }).click()
     const table = page.locator('.clothing__body .n-data-table')
     await expect(table).toBeVisible()
     await table.locator('.n-checkbox').first().click()
@@ -196,6 +229,8 @@ test('服饰索引：跳过不写索引，下次进入仍提示', async () => {
   const { page, cleanup } = await launch()
   try {
     await openRoute(page, 'resources/clothing')
+    await waitLibraryIndexed(page)
+    await openIndexCheck(page)
     const modal = page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })
     await expect(modal).toBeVisible()
     await modal.getByRole('button', { name: '跳过' }).click()
@@ -204,6 +239,7 @@ test('服饰索引：跳过不写索引，下次进入仍提示', async () => {
 
     await openRoute(page, 'resources/libraryDir')
     await openRoute(page, 'resources/clothing')
+    await openIndexCheck(page)
     await expect(page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })).toBeVisible()
   } finally {
     await cleanup()
@@ -262,10 +298,8 @@ test('服饰索引：一份 .vam 一条 + 原文抽屉 + 显示名回退（A7）
   await page.waitForTimeout(700)
   try {
     await openRoute(page, 'resources/clothing')
-    const modal = page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })
-    await expect(modal).toBeVisible()
-    await modal.getByRole('button', { name: '开始索引' }).click()
-    await expect(modal).toBeHidden()
+    await waitLibraryIndexed(page)
+    await scanAllClothing(page)
 
     // 同一目录的两份 .vam 各自成条（按目录合并会只剩 1 条）
     const cards = page.locator('.clothing__card')
@@ -374,6 +408,8 @@ test('服饰深水区：重复 uid / 预设引用 / 材质替换 / 体积归因 
     await page.waitForLoadState('domcontentloaded')
     await page.waitForTimeout(700)
     await openRoute(page, 'resources/clothing')
+    await waitLibraryIndexed(page)
+    await openIndexCheck(page)
     const modal = page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })
     await expect(modal).toBeVisible()
     await expect(modal.locator('.idx-modal__row')).toHaveCount(3)
@@ -455,10 +491,8 @@ test('O-6：服饰卡片悬停 240ms 后浮层显示名称/创建者/标签/变�
   await page.waitForTimeout(700)
   try {
     await openRoute(page, 'resources/clothing')
-    const indexModal = page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })
-    await expect(indexModal).toBeVisible()
-    await indexModal.getByRole('button', { name: '开始索引' }).click()
-    await expect(indexModal).toBeHidden()
+    await waitLibraryIndexed(page)
+    await scanAllClothing(page)
 
     const card = page.locator('.clothing__card').filter({ hasText: 'HoverDress' })
     await expect(card).toHaveCount(1)
@@ -520,7 +554,8 @@ test('散装盘点：读取 Custom/Clothing 下不在 VAR 里的 .vam 并标注�
   await page.waitForTimeout(700)
   try {
     await openRoute(page, 'resources/clothing')
-    await page.locator('.clothing__toolbar button').filter({ hasText: '盘点散装服饰' }).click()
+    await page.locator('.clothing__toolbar button').filter({ hasText: '更多' }).click()
+    await page.locator('.n-dropdown-option').filter({ hasText: '盘点散装服饰' }).click()
 
     const modal = page.locator('.n-modal').filter({ hasText: '本地散装服饰' })
     await expect(modal).toBeVisible()
@@ -576,10 +611,8 @@ test('§4.2：按 VAR 查看显示包内容速览（件数/变体/材质/体积�
   await page.waitForTimeout(700)
   try {
     await openRoute(page, 'resources/clothing')
-    const indexModal = page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })
-    await expect(indexModal).toBeVisible()
-    await indexModal.getByRole('button', { name: '开始索引' }).click()
-    await expect(indexModal).toBeHidden()
+    await waitLibraryIndexed(page)
+    await scanAllClothing(page)
 
     await page.getByRole('tab', { name: '按Var查看' }).click()
     const head = page.locator('.clothing__var-head')

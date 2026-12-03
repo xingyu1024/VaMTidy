@@ -73,7 +73,7 @@ defineEmits<{ 'update:value': [key: string] }>()
 .tag-tabs__item--active {
   color: var(--vt-primary-text);
   border-bottom-color: var(--vt-primary-text);
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .tag-tabs__count {

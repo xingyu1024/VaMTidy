@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NIcon, NPagination, NSelect, useMessage } from 'naive-ui'
+import { NButton, NIcon, NInput, NPagination, NSelect, useMessage } from 'naive-ui'
 import PageTitle from '../../components/common/PageTitle.vue'
 import Panel from '../../components/common/Panel.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
@@ -43,6 +43,7 @@ const selected = ref<Set<string>>(new Set())
 const managing = ref(false)
 const page = ref(1)
 const pageSize = ref(60)
+/** 原版头卡第二行有「跳至」输入（40×28）。 */
 
 const prefsDir = computed(() =>
   appStore.activeGameRoot ? joinRoot(appStore.activeGameRoot, 'AddonPackagesFilePrefs') : ''
@@ -75,6 +76,20 @@ const filtered = computed(() =>
   kinds.value.length === 0 ? items.value : items.value.filter((item) => kinds.value.includes(kindOf(item)))
 )
 
+const pageJump = ref<number | null>(1)
+const pageCount = computed(() =>
+  Math.max(1, Math.ceil(filtered.value.length / pageSize.value))
+)
+
+function jumpToPage(value: number | null): void {
+  if (!value || !Number.isFinite(value)) return
+  page.value = Math.min(Math.max(1, Math.round(value)), pageCount.value)
+}
+
+watch([page, pageCount], () => {
+  pageJump.value = page.value
+})
+
 const paged = computed(() => {
   const start = (page.value - 1) * pageSize.value
   return filtered.value.slice(start, start + pageSize.value)
@@ -91,6 +106,14 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false
   }
+}
+
+/** 原版「全选」：勾选当前筛选结果的全部引用文件（再点一次清空）。 */
+function toggleAllVisible(): void {
+  const visible = filtered.value.map((item) => item.filePath)
+  const allSelected = visible.length > 0 && visible.every((path) => selected.value.has(path))
+  selected.value = allSelected ? new Set() : new Set(visible)
+  managing.value = selected.value.size > 0
 }
 
 function toggleRow(filePath: string): void {
@@ -144,12 +167,11 @@ onMounted(load)
       </NButton>
     </header>
 
-    <!-- 原版筛选：多选下拉，占位「筛选收藏隐藏」 -->
+    <!-- 原版筛选行：200×34 多选下拉，占位「筛选收藏隐藏」 -->
     <div class="fav__filters">
       <NSelect
         :value="kinds"
         multiple
-        size="medium"
         class="fav__filter-select"
         :options="kindOptions"
         :placeholder="t('pages.favorites.filterLabel')"
@@ -159,13 +181,16 @@ onMounted(load)
     </div>
 
     <Panel class="fav__card">
+      <!-- 头卡（原版 66 高）：左「总数 N」，右 分页 + 「60 / 页」+「跳至」输入 -->
       <div class="fav__head">
         <span class="fav__total">{{ t('pages.favorites.total', { n: filtered.length }) }}</span>
         <div class="fav__head-actions">
+          <!-- 原版空态下头卡只有分页：管理动作仅在有条目时出现 -->
           <NButton
+            v-if="filtered.length > 0"
             size="small"
             secondary
-            @click="managing = !managing; selected = new Set()"
+            @click="toggleAllVisible"
           >
             {{ t('common.selectAll') }}
           </NButton>
@@ -182,10 +207,21 @@ onMounted(load)
             v-model:page-size="pageSize"
             :item-count="filtered.length"
             :page-sizes="[20, 60, 100]"
+            :page-slot="7"
             show-size-picker
             size="small"
             class="fav__pager"
           />
+          <span class="fav__jump">
+            {{ t('pages.favorites.jumpTo') }}
+            <NInput
+              :value="pageJump === null ? '' : String(pageJump)"
+              size="small"
+              class="fav__jump-input"
+              :aria-label="t('pages.favorites.jumpTo')"
+              @update:value="(raw: string) => jumpToPage(Number(raw) || null)"
+            />
+          </span>
         </div>
       </div>
 
@@ -223,9 +259,6 @@ onMounted(load)
             <NButton type="primary" @click="$router.push('/resources/libraryDir')">
               {{ t('pages.sweep.goLibrary') }}
             </NButton>
-          </template>
-          <template v-else #action>
-            <NButton secondary :loading="loading" @click="load">{{ t('common.refresh') }}</NButton>
           </template>
         </EmptyState>
       </div>
@@ -288,6 +321,17 @@ onMounted(load)
 .fav__total {
   font-size: var(--vt-font-size-base);
   color: var(--vt-text-secondary);
+}
+
+.fav__jump {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: var(--vt-font-size-md);
+}
+
+.fav__jump-input {
+  width: 56px;
 }
 
 .fav__head-actions {

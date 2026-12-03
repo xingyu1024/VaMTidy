@@ -67,7 +67,7 @@ onMounted(async () => {
   width: 32px;
   height: 32px;
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 400;
   color: var(--vt-text-inverse);
   background: var(--vt-primary);
   border-radius: var(--vt-radius-sm);

@@ -119,7 +119,7 @@ test('预设页展示真实依赖比对并筛选缺失项', async () => {
     await expect(cards.first()).toContainText('MissingLook')
 
     await page.locator('.preset__only-missing').click()
-    await page.locator('.preset__toolbar button').filter({ hasText: '列表视图' }).click()
+    await page.locator('.preset__views button[aria-label="列表视图"]').click()
     const table = page.locator('.preset__body .n-data-table')
     await expect(table).toBeVisible()
     await expect(table).toContainText('MissingLook')
@@ -145,7 +145,7 @@ test('关闭依赖扫描时预设页显示未扫描而非完整', async () => {
     await expect(card).toContainText('未扫描')
     await expect(card).not.toContainText('缺 1')
 
-    await page.locator('.preset__toolbar button').filter({ hasText: '列表视图' }).click()
+    await page.locator('.preset__views button[aria-label="列表视图"]').click()
     const table = page.locator('.preset__body .n-data-table')
     await expect(table).toContainText('未扫描')
     await expect(table).not.toContainText('完整')

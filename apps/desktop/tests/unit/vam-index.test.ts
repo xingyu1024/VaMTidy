@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, rm, stat as fsStat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { EntryReader } from '@vamtidy/vam-formats'
@@ -44,7 +45,9 @@ describe('VAR 清单缓存', () => {
     const second = await cache.get(file)
     expect(second).toEqual(first)
     expect(pool.listCalls).toBe(1)
-    expect(first.entries).toEqual([{ path: 'meta.json', size: 2, crc: 0 }])
+    expect(first.entries).toEqual([
+      { path: 'meta.json', size: 2, crc: 0, time: Date.UTC(2026, 10, 22, 11, 20, 40) }
+    ])
 
     const next = new Date(Date.now() + 2000)
     await utimes(file, next, next)
@@ -63,8 +66,38 @@ describe('VAR 清单缓存', () => {
     await new VarManifestCache({ cacheDir, pool }).get(file)
     const cached = await new VarManifestCache({ cacheDir, pool }).get(file)
 
-    expect(cached.entries).toEqual([{ path: 'meta.json', size: 2, crc: 0 }])
+    expect(cached.entries).toEqual([
+      { path: 'meta.json', size: 2, crc: 0, time: Date.UTC(2026, 10, 22, 11, 20, 40) }
+    ])
     expect(pool.listCalls).toBe(1)
+  })
+
+  it('旧版清单（条目无时间）视为过期并重建，让「创建时间」拿到 meta.json 的 zip 时间', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'Creator.Pkg.1.var')
+    await writeFile(file, 'zip')
+    const cacheDir = join(dir, 'cache')
+    const stat = await fsStat(file)
+
+    // 伪造一份旧格式磁盘清单：同 size/mtime，但条目没有 time
+    await mkdir(cacheDir, { recursive: true })
+    const key = createHash('sha256').update(file).digest('hex')
+    await writeFile(
+      join(cacheDir, `${key}.json`),
+      JSON.stringify({
+        filePath: file,
+        fileSize: stat.size,
+        fileMtimeMs: stat.mtimeMs,
+        builtAt: Date.now(),
+        entries: [{ path: 'meta.json', size: 2, crc: 0 }]
+      })
+    )
+
+    const reader = new MemoryEntryReader({ 'meta.json': '{}' })
+    const pool = new FakePool(reader)
+    const manifest = await new VarManifestCache({ cacheDir, pool }).get(file)
+    expect(pool.listCalls).toBe(1)
+    expect(manifest.entries[0]?.time).toBe(Date.UTC(2026, 10, 22, 11, 20, 40))
   })
 
   it('超过单文件上限时不写盘', async () => {

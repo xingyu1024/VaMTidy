@@ -61,7 +61,7 @@ withDefaults(
   margin: 0;
   /* 原版 default-font-bold fontsize-18 */
   font-size: 18px;
-  font-weight: 700;
+  font-weight: 400;
   line-height: 1.6;
   color: var(--vt-text-primary);
 }

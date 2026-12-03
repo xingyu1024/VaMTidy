@@ -120,19 +120,76 @@ const CATEGORY_LABEL_KEY: Record<PresetCategory, string> = {
   scene: 'catScene'
 }
 
+/**
+ * 卡片类型标签配色（原版实测 `presetCategoryColor`）：
+ * 外观 #E91E63 / 服装 #7D74FF / 皮肤 #F4A460 / 场景 #FF5722 / 人物插件 #00922C。
+ * 未取证的分类沿用主色以外的中性灰，避免臆造色值。
+ */
+const CATEGORY_COLORS: Record<PresetCategory, string> = {
+  appearance: '#E91E63',
+  clothing: '#7D74FF',
+  hair: '#006AFF',
+  pose: '#3B84B1',
+  morphs: '#828282',
+  skin: '#F4A460',
+  general: '#828282',
+  plugin: '#00922C',
+  scenePlugin: '#00922C',
+  scene: '#FF5722'
+}
+
+function categoryColor(category: PresetCategory): string {
+  return CATEGORY_COLORS[category] ?? '#828282'
+}
+
 function categoryLabel(category: PresetCategory): string {
   return t(`pages.preset.${CATEGORY_LABEL_KEY[category]}`)
 }
 
 /** 左栏：全部 + 9 类（原版 11 项：多出「全部」与「场景插件」之外的场景分类）。 */
+/** 侧栏图标：全部=网格，其余按语义取自制图标（原版为 Ionicons，本仓自绘同义图形）。 */
+const CATEGORY_ICON: Record<PresetCategory, string> = {
+  appearance: 'person',
+  clothing: 'shirt',
+  hair: 'hair',
+  pose: 'pose',
+  morphs: 'morph',
+  skin: 'skin',
+  general: 'cube',
+  plugin: 'plugin',
+  scenePlugin: 'plugin',
+  scene: 'scene'
+}
+
 const categories = computed(() => [
-  { key: 'all' as const, label: t('pages.preset.typeAll'), count: rows.value.length },
+  {
+    key: 'all' as const,
+    label: t('pages.preset.typeAll'),
+    count: rows.value.length,
+    icon: 'grid'
+  },
   ...PRESET_CATEGORIES.map((category) => ({
     key: category,
     label: categoryLabel(category),
-    count: rows.value.filter((row) => row.category === category).length
+    count: rows.value.filter((row) => row.category === category).length,
+    icon: CATEGORY_ICON[category]
   }))
 ])
+
+/** 排序：原版头卡下拉（创建时间 / 名称）。 */
+const sortKey = ref<'mtime' | 'name'>('mtime')
+const sortOptions = computed(() => [
+  { label: t('pages.preset.sortCreated'), value: 'mtime' },
+  { label: t('pages.preset.sortName'), value: 'name' }
+])
+
+/** 原版黄色提示：数据库里的条数与磁盘实际条数不一致时提醒需要更新。 */
+const pendingUpdate = computed(() => {
+  const local = rows.value.length
+  const db = appStore.databasePackageCount ?? local
+  return local !== db ? { db, local } : null
+})
+
 
 const filtered = computed(() => {
   const q = keyword.value.trim().toLowerCase()
@@ -142,14 +199,29 @@ const filtered = computed(() => {
     if (q && !row.name.toLowerCase().includes(q)) return false
     return true
   })
-  return sortDesc.value
-    ? [...list].sort((a, b) => b.mtime - a.mtime)
-    : [...list].sort((a, b) => a.mtime - b.mtime)
+  const dir = sortDesc.value ? -1 : 1
+  return [...list].sort((a, b) =>
+    sortKey.value === 'name'
+      ? a.name.localeCompare(b.name, 'zh-CN') * dir
+      : (a.mtime - b.mtime) * dir
+  )
 })
 
 // 原版底部分页：60/页（另有 20/50/100 可选）
 const page = ref(1)
 const pageSize = ref(60)
+
+const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)))
+const pageJump = ref<number | null>(1)
+
+function jumpToPage(value: number | null): void {
+  if (!value || !Number.isFinite(value)) return
+  page.value = Math.min(Math.max(1, Math.round(value)), pageCount.value)
+}
+
+watch([page, pageCount], () => {
+  pageJump.value = page.value
+})
 const paged = computed(() =>
   filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value)
 )
@@ -415,6 +487,14 @@ function onSelectionChange(keys: (string | number)[]): void {
   selectedIds.value = keys.map(String)
 }
 
+/** 单卡勾选（原版卡片左上勾选框）：点卡片本体不选中，避免误触。 */
+function toggleCard(id: string): void {
+  const next = new Set(selectedIds.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  selectedIds.value = [...next]
+}
+
 function toggleAll(): void {
   selectedIds.value =
     selectedIds.value.length === paged.value.length ? [] : paged.value.map((row) => row.id)
@@ -505,15 +585,12 @@ const rootOptions = computed(() =>
   appStore.gameRoots.map((path) => ({ label: rootName(path), value: path }))
 )
 
-async function openRoot(): Promise<void> {
-  if (!appStore.activeGameRoot) return
-  await api.path.openFolder(appStore.activeGameRoot)
-}
 </script>
 
 <template>
   <div class="preset">
-    <!-- 标题行：标题 + 库根下拉 + 管理 + 路径（原版 header-section） -->
+    <!-- 标题行（原版 header-section 实测）：标题 32px · 库根下拉 200×34 · 管理 56×34
+         · 黄色「需要更新 (数据库 N / 本地 M)」· 扫描预设 107×34 · 刷新 46×34 -->
     <header class="preset__top">
       <PageTitle :title="t('pages.preset.title')" />
       <div class="preset__rootbar">
@@ -528,135 +605,211 @@ async function openRoot(): Promise<void> {
         <NButton size="small" @click="router.push('/resources/libraryDir')">
           {{ t('pages.start.manage') }}
         </NButton>
-        <span class="preset__root-path" @click="openRoot">
-          {{ appStore.activeGameRoot || t('pages.start.noRoot') }}
+        <span
+          v-if="pendingUpdate"
+          class="preset__pending"
+          :title="t('pages.preset.needUpdate', pendingUpdate)"
+        >
+          {{ t('pages.preset.needUpdate', pendingUpdate) }}
         </span>
+        <div class="preset__top-spacer" />
+        <NButton
+          size="small"
+          type="primary"
+          class="preset__rescan"
+          :loading="scanning"
+          :disabled="!appStore.activeGameRoot"
+          @click="rescan"
+        >
+          <template #icon><NIcon :size="15"><AppIcon name="search" /></NIcon></template>
+          {{ t('pages.preset.scan') }}
+        </NButton>
+        <NButton
+          size="small"
+          secondary
+          class="preset__icon-btn"
+          :aria-label="t('common.refresh')"
+          :loading="scanning"
+          :disabled="!appStore.activeGameRoot"
+          @click="rescan"
+        >
+          <template #icon><NIcon :size="15"><AppIcon name="refresh" /></NIcon></template>
+        </NButton>
       </div>
     </header>
 
-    <!-- 操作条卡片：搜索 / 按目录筛选 / 仅看缺失 ······ 全选 反选 导出 删除 -->
+    <!-- 操作条（原版一张卡两行）：行1 搜索(208+46 连体) / 按目录筛选 / 仅看缺失依赖；
+         行2 全选 / 反选 / 清空 …… 导出 / 删除 -->
     <Panel class="preset__actions">
-      <div class="preset__actions-inner preset__toolbar">
+      <div class="preset__actions-inner">
         <div class="preset__actions-row">
-          <NInput
-            v-model:value="keyword"
-            :placeholder="t('pages.preset.searchPlaceholder')"
-            :input-props="{ 'aria-label': t('pages.preset.searchPlaceholder') }"
-            clearable
-            class="preset__search"
-          >
-            <template #prefix>
-              <NIcon :size="16"><AppIcon name="search" /></NIcon>
-            </template>
-          </NInput>
-          <NSelect
-            v-model:value="dirFilter"
-            class="preset__dir-filter"
-            :options="[
-              { label: t('pages.preset.filterAllDirs'), value: 'all' },
-              ...PRESET_CATEGORIES.map((category) => ({
-                label: categoryLabel(category),
-                value: category
-              }))
-            ]"
-          />
+          <div class="preset__search">
+            <NInput
+              v-model:value="keyword"
+              :placeholder="t('pages.preset.searchPlaceholder')"
+              :input-props="{ 'aria-label': t('pages.preset.searchPlaceholder') }"
+              clearable
+            />
+            <NButton class="preset__search-btn" :aria-label="t('common.search')">
+              <template #icon><NIcon :size="16"><AppIcon name="search" /></NIcon></template>
+            </NButton>
+          </div>
+          <NButton secondary @click="dirFilter = 'all'">
+            {{ t('pages.preset.filterAllDirs') }}
+          </NButton>
           <NCheckbox v-model:checked="onlyMissing" class="preset__only-missing">
             {{ t('pages.preset.onlyMissing') }}
           </NCheckbox>
         </div>
 
         <div class="preset__actions-row">
-          <NCheckbox
-            class="preset__select-all"
-            :checked="paged.length > 0 && selectedIds.length === paged.length"
-            :disabled="paged.length === 0"
-            @update:checked="toggleAll"
-          >
+          <NButton :disabled="paged.length === 0" @click="toggleAll">
             {{ t('pages.preset.selectAll') }}
-          </NCheckbox>
-          <NButton size="small" :disabled="paged.length === 0" @click="invertSelection">
+          </NButton>
+          <NButton :disabled="paged.length === 0" @click="invertSelection">
             {{ t('pages.preset.invertSelection') }}
           </NButton>
           <NButton
-            size="small"
+            secondary
+            class="preset__icon-btn"
+            :disabled="selectedIds.length === 0"
+            :aria-label="t('common.close')"
+            @click="selectedIds = []"
+          >
+            <template #icon><NIcon :size="15"><AppIcon name="close" /></NIcon></template>
+          </NButton>
+
+          <div class="preset__spacer" />
+
+          <NButton
+            secondary
             :loading="busy === 'export'"
             :disabled="selectedIds.length === 0"
             @click="exportSelected"
           >
+            <template #icon><NIcon :size="15"><AppIcon name="export" /></NIcon></template>
             {{ t('pages.preset.export') }}
           </NButton>
           <NButton
-            size="small"
             type="error"
-            secondary
             :loading="busy === 'delete'"
             :disabled="selectedIds.length === 0"
             @click="deleteSelected"
           >
-            {{ t('pages.preset.deletePreset') }}
-          </NButton>
-          <div class="preset__spacer" />
-          <NButton
-            size="small"
-            :aria-pressed="view === 'table'"
-            @click="view = view === 'card' ? 'table' : 'card'"
-          >
-            {{ t('pages.clothing.tableView') }}
-          </NButton>
-          <NButton
-            class="preset__rescan"
-            size="small"
-            :loading="scanning"
-            :disabled="!appStore.activeGameRoot"
-            @click="rescan"
-          >
-            {{ t('pages.preset.scan') }}
+            {{ t('common.delete') }}
           </NButton>
         </div>
       </div>
     </Panel>
 
     <div class="preset__workbench">
-      <!-- 类型侧栏：原版 200px、type-item 38px -->
-      <Panel class="preset__sidebar">
-        <div class="preset__sidebar-inner">
-          <div class="preset__sidebar-head">
-            <span class="preset__sidebar-title">{{ t('pages.preset.typeLabel') }}</span>
-            <NButton size="tiny" quaternary @click="dirFilter = 'all'">
-              {{ t('pages.preset.typeAll') }}
-            </NButton>
-          </div>
-          <div class="preset__type-list">
-            <button
-              v-for="cat in categories"
-              :key="cat.key"
-              type="button"
-              class="preset__type-item"
-              :class="{ 'preset__type-item--active': dirFilter === cat.key }"
-              @click="dirFilter = cat.key"
-            >
-              <span class="preset__type-label">{{ cat.label }}</span>
-              <span class="preset__type-count vt-num">{{ cat.count }}</span>
-            </button>
-          </div>
+      <!-- 类型侧栏：原版 200 宽、菜单项 42 高、图标 20 + 名称 + 计数 -->
+      <Panel class="preset__sidebar" :title="t('pages.preset.typeLabel')">
+        <div class="preset__type-list" role="menu">
+          <button
+            v-for="cat in categories"
+            :key="cat.key"
+            type="button"
+            role="menuitem"
+            class="preset__type-item"
+            :class="{ 'preset__type-item--active': dirFilter === cat.key }"
+            @click="dirFilter = cat.key"
+          >
+            <NIcon :size="18" class="preset__type-icon">
+              <AppIcon :name="cat.icon" />
+            </NIcon>
+            <span class="preset__type-label">{{ cat.label }} ({{ cat.count }})</span>
+          </button>
         </div>
       </Panel>
 
-      <!-- 主区 -->
+      <!-- 主区：头卡（视图/排序/已选/分页）+ 网格 + 分页 -->
       <section class="preset__main">
-        <div class="preset__meta-row">
-          <span class="preset__meta">{{ t('pages.preset.infoCard') }}</span>
-          <span class="preset__meta-sep">·</span>
-          <button type="button" class="preset__sort" @click="sortDesc = !sortDesc">
-            {{ t('pages.preset.sortCreated') }} {{ sortDesc ? '↓' : '↑' }}
-          </button>
-          <span class="preset__meta-sep">·</span>
-          <span class="preset__meta">
-            {{ t('pages.preset.selectedCount', { n: selectedIds.length }) }}
-          </span>
-          <span class="preset__meta-sep">·</span>
-          <span class="preset__meta vt-num">{{ t('pages.preset.totalCount', { n: filtered.length }) }}</span>
-        </div>
+        <Panel class="preset__head">
+          <div class="preset__head-row">
+            <!-- 视图分段：信息卡片（带文字）/ 图片 / 列表 -->
+            <div class="preset__views" role="group" :aria-label="t('pages.preset.infoCard')">
+              <button
+                type="button"
+                class="preset__view-btn"
+                :class="{ 'preset__view-btn--active': view === 'card' }"
+                :aria-pressed="view === 'card'"
+                :aria-label="t('pages.preset.infoCard')"
+                @click="view = 'card'"
+              >
+                <NIcon :size="15"><AppIcon name="info" /></NIcon>
+                <span v-if="view === 'card'">{{ t('pages.preset.infoCard') }}</span>
+              </button>
+              <button
+                type="button"
+                class="preset__view-btn"
+                :class="{ 'preset__view-btn--active': view === 'card' }"
+                :aria-pressed="view === 'card'"
+                :aria-label="t('pages.preset.imageView')"
+                @click="view = 'card'"
+              >
+                <NIcon :size="15"><AppIcon name="grid" /></NIcon>
+              </button>
+              <button
+                type="button"
+                class="preset__view-btn"
+                :class="{ 'preset__view-btn--active': view === 'table' }"
+                :aria-pressed="view === 'table'"
+                :aria-label="t('pages.preset.tableView')"
+                @click="view = 'table'"
+              >
+                <NIcon :size="15"><AppIcon name="list" /></NIcon>
+              </button>
+            </div>
+
+            <NSelect
+              v-model:value="sortKey"
+              class="preset__sort-select"
+              :options="sortOptions"
+              :aria-label="t('pages.preset.sortLabel')"
+            />
+            <NButton
+              size="small"
+              secondary
+              class="preset__icon-btn"
+              :aria-label="t('pages.preset.sortLabel')"
+              @click="sortDesc = !sortDesc"
+            >
+              <template #icon>
+                <NIcon :size="15"><AppIcon :name="sortDesc ? 'sortDesc' : 'sortAsc'" /></NIcon>
+              </template>
+            </NButton>
+
+            <span class="preset__selected">
+              {{ t('pages.preset.selectedCount', { n: selectedIds.length }) }}
+            </span>
+          </div>
+
+          <div class="preset__head-row">
+            <span class="preset__total vt-num">{{ t('pages.preset.totalCount', { n: filtered.length }) }}</span>
+            <NPagination
+              v-if="filtered.length > 0"
+              v-model:page="page"
+              v-model:page-size="pageSize"
+              class="preset__pager"
+              :item-count="filtered.length"
+              :page-sizes="[20, 50, 60, 100]"
+              :page-slot="7"
+              show-size-picker
+              size="small"
+            />
+            <span class="preset__jump">
+              {{ t('pages.preset.pageJump') }}
+              <NInput
+                :value="pageJump === null ? '' : String(pageJump)"
+                size="small"
+                class="preset__jump-input"
+                :aria-label="t('pages.preset.pageJump')"
+                @update:value="(raw: string) => jumpToPage(Number(raw) || null)"
+              />
+            </span>
+          </div>
+        </Panel>
 
         <Panel class="preset__body" padded>
           <Skeleton v-if="scanning && rows.length === 0" variant="grid" :count="12" />
@@ -672,15 +825,24 @@ async function openRoot(): Promise<void> {
               :bordered="false"
               @update:checked-row-keys="onSelectionChange"
             />
-            <!-- 预设卡片网格：6 / 5 / 4 三级断点 -->
+            <!-- 预设卡片网格（原版 181×243：缩略图 179×179 + 底部 62） -->
             <div v-else class="preset__grid">
               <article
                 v-for="item in paged"
                 :key="item.id"
                 class="preset__card"
+                :class="{ 'preset__card--selected': selectedIds.includes(item.id) }"
                 tabindex="0"
               >
                 <div class="preset__thumb">
+                  <!-- 原版卡片左上角勾选框 -->
+                  <span class="preset__card-check" @click.stop>
+                    <NCheckbox
+                      :checked="selectedIds.includes(item.id)"
+                      :aria-label="item.name"
+                      @update:checked="toggleCard(item.id)"
+                    />
+                  </span>
                   <img
                     v-if="item.thumbnail"
                     class="preset__thumb-img"
@@ -691,10 +853,15 @@ async function openRoot(): Promise<void> {
                   <span v-else class="preset__thumb-empty">
                     <NIcon size="22"><AppIcon name="preset" /></NIcon>
                   </span>
-                  <span class="preset__thumb-type">{{ categoryLabel(item.category) }}</span>
+                  <span
+                    class="preset__thumb-type"
+                    :style="{ background: categoryColor(item.category) }"
+                  >
+                    {{ categoryLabel(item.category) }}
+                  </span>
                 </div>
                 <div class="preset__card-meta">
-                  <span class="preset__card-name">{{ item.name }}</span>
+                  <span class="preset__card-name" :title="item.name">{{ item.name }}</span>
                   <span class="preset__card-detail">
                     <DepsMissingPopover
                       v-if="item.missingDeps > 0"
@@ -741,28 +908,6 @@ async function openRoot(): Promise<void> {
               </NButton>
             </template>
           </EmptyState>
-        </Panel>
-
-        <Panel class="preset__footer">
-          <div class="preset__footer-inner">
-            <span class="preset__summary">
-              {{
-                selectedIds.length > 0
-                  ? t('pages.preset.selectedSummary', { n: selectedIds.length })
-                  : t('pages.preset.noSelection')
-              }}
-            </span>
-            <NPagination
-              v-if="filtered.length > 0"
-              v-model:page="page"
-              v-model:page-size="pageSize"
-              :item-count="filtered.length"
-              :page-sizes="[20, 50, 60, 100]"
-              show-size-picker
-              size="small"
-              class="preset__pager"
-            />
-          </div>
         </Panel>
       </section>
     </div>
@@ -834,22 +979,21 @@ async function openRoot(): Promise<void> {
   width: 200px;
 }
 
-.preset__root-path {
+.preset__top-spacer {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--vt-font-size-base);
-  color: var(--vt-text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-  opacity: 0.5;
-  transition: opacity 0.2s ease-out;
 }
 
-.preset__root-path:hover {
-  opacity: 0.8;
+.preset__icon-btn {
+  width: 46px;
 }
+
+/* 原版黄色提醒：需要更新（数据库 N / 本地 M） */
+.preset__pending {
+  font-size: var(--vt-font-size-md);
+  color: var(--vt-warning);
+}
+
+
 
 /* 操作条：卡片内 12px 16px 内边距、两行、行间距 12px */
 .preset__actions {
@@ -870,18 +1014,29 @@ async function openRoot(): Promise<void> {
   align-items: center;
 }
 
-/* 原版预设搜索框：胶囊圆角 16px、宽 280px */
+/* 原版搜索：208 输入 + 46 方形按钮连体 */
 .preset__search {
-  width: 280px;
-  max-width: 100%;
+  display: flex;
+  flex: none;
+  width: 254px;
 }
 
 .preset__search :deep(.n-input) {
-  border-radius: var(--vt-radius-pill);
+  flex: 1;
+  min-width: 0;
 }
 
-.preset__dir-filter {
-  width: 180px;
+.preset__search :deep(.n-input .n-input__border),
+.preset__search :deep(.n-input .n-input__state-border) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.preset__search-btn {
+  flex: none;
+  width: 46px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
 }
 
 .preset__spacer {
@@ -903,61 +1058,46 @@ async function openRoot(): Promise<void> {
   overflow: auto;
 }
 
-.preset__sidebar-inner {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-1);
-  padding: var(--vt-space-4);
-}
-
-.preset__sidebar-head {
-  display: flex;
-  gap: var(--vt-space-2);
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: var(--vt-space-1);
-}
-
-.preset__sidebar-title {
-  font-size: var(--vt-font-size-lg);
-  font-weight: 500;
-  color: var(--vt-text-primary);
-}
-
 .preset__type-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
+  padding: var(--vt-space-2) 0;
 }
 
-/* 原版 type-item：min-height 38px、padding 0 12px、圆角 4px、非活动 opacity .72 */
+/* 原版 n-menu-item：42 高、图标 18 + 名称、选中薄荷底 */
 .preset__type-item {
   display: flex;
   gap: var(--vt-space-2);
   align-items: center;
-  justify-content: space-between;
-  min-height: 38px;
-  padding: 0 var(--vt-space-3);
+  height: 42px;
+  padding: 0 20px;
   font: inherit;
+  font-size: var(--vt-font-size-base);
   color: var(--vt-text-primary);
   text-align: left;
   cursor: pointer;
   background: transparent;
   border: 0;
-  border-radius: var(--vt-radius-sm);
-  opacity: 0.72;
-  transition: opacity 0.15s ease, background-color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.preset__type-icon {
+  flex: none;
+  color: var(--vt-text-secondary);
+}
+
+.preset__type-item--active .preset__type-icon {
+  color: inherit;
 }
 
 .preset__type-item:hover {
-  opacity: 1;
   background: var(--vt-bg-hover);
 }
 
 .preset__type-item--active {
   color: var(--vt-primary-text);
   background: color-mix(in srgb, var(--vt-primary) 13%, transparent);
-  opacity: 1;
 }
 
 .preset__type-label {
@@ -967,15 +1107,7 @@ async function openRoot(): Promise<void> {
   white-space: nowrap;
 }
 
-.preset__type-count {
-  flex-shrink: 0;
-  font-size: var(--vt-font-size-sm);
-  color: var(--vt-text-tertiary);
-}
 
-.preset__type-item--active .preset__type-count {
-  color: inherit;
-}
 
 .preset__main {
   display: flex;
@@ -984,6 +1116,89 @@ async function openRoot(): Promise<void> {
   gap: var(--vt-space-3);
   min-width: 0;
   min-height: 0;
+}
+
+/* 头卡（原版 772×96）：行1 视图分段 + 排序 + 升降序 + 已选择；行2 计数 + 分页 + 跳至 */
+.preset__head {
+  flex: none;
+}
+
+.preset__head-row {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+  padding: 10px 16px;
+}
+
+.preset__head-row + .preset__head-row {
+  padding-top: 0;
+}
+
+.preset__views {
+  display: inline-flex;
+  overflow: hidden;
+  background: var(--vt-bg-elevated);
+  border: 1px solid var(--vt-border);
+  border-radius: var(--vt-radius-sm);
+}
+
+.preset__view-btn {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  height: 28px;
+  padding: 0 9px;
+  font: inherit;
+  font-size: var(--vt-font-size-md);
+  color: var(--vt-text-secondary);
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  border-left: 1px solid var(--vt-border);
+}
+
+.preset__view-btn:first-child {
+  border-left: none;
+}
+
+.preset__view-btn--active {
+  color: var(--vt-primary-text);
+  background: color-mix(in srgb, var(--vt-primary) 16%, transparent);
+}
+
+.preset__sort-select {
+  width: 125px;
+}
+
+.preset__selected {
+  display: inline-flex;
+  gap: 4px;
+  align-items: baseline;
+  margin-left: auto;
+  font-size: var(--vt-font-size-md);
+}
+
+.preset__selected-num {
+  color: var(--vt-primary-text);
+}
+
+.preset__total {
+  font-size: var(--vt-font-size-md);
+}
+
+.preset__pager {
+  margin-left: var(--vt-space-2);
+}
+
+.preset__jump {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: var(--vt-font-size-md);
+}
+
+.preset__jump-input {
+  width: 56px;
 }
 
 /* 工具行：信息卡片 · 创建时间 ↓ · 已选择 N · N 条 */
@@ -1016,10 +1231,10 @@ async function openRoot(): Promise<void> {
   overflow: auto;
 }
 
-/* 原版 preset-card-grid：6 列、gap 20px 16px */
+/* 原版 preset-card-grid：右列 772 宽下 4 列 181px、gap 20/16 */
 .preset__grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(120px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 20px 16px;
 }
 
@@ -1041,6 +1256,18 @@ async function openRoot(): Promise<void> {
 .preset__card:focus-visible {
   outline: 2px solid var(--vt-primary);
   outline-offset: 2px;
+}
+
+/* 卡片勾选框：左上 8px（原版同款） */
+.preset__card-check {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 3;
+}
+
+.preset__card--selected {
+  border-color: var(--vt-primary);
 }
 
 /* 原版 mock-thumbnail：padding-top 100%、圆角 4px 4px 0 0 */
@@ -1069,25 +1296,25 @@ async function openRoot(): Promise<void> {
   color: rgb(255 255 255 / 45%);
 }
 
-/* 类型标签：右上、半透明底 + backdrop blur（原版 mock-type-tag） */
+/* 类型标签（原版实测）：右上 6px、高 22、12px/600 白字、实心分类色、圆角 2 */
 .preset__thumb-type {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 6px;
+  right: 6px;
   z-index: 3;
-  padding: 2px 6px;
-  font-size: var(--vt-font-size-xs);
+  padding: 0 7px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 22px;
   color: #fff;
-  background: rgb(20 20 24 / 55%);
-  border-radius: var(--vt-radius-sm);
-  backdrop-filter: blur(4px);
+  border-radius: 2px;
 }
 
-/* 原版 mock-card-meta：padding 9px、gap 5px */
+/* 原版 card 底部 62 高：名称 14 + 详情 12、padding 9 */
 .preset__card-meta {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   padding: 9px;
 }
 
@@ -1125,7 +1352,7 @@ async function openRoot(): Promise<void> {
   margin: 0;
   overflow: hidden;
   font-size: var(--vt-font-size-lg);
-  font-weight: 600;
+  font-weight: 400;
   color: var(--vt-text-primary);
   text-overflow: ellipsis;
   white-space: nowrap;

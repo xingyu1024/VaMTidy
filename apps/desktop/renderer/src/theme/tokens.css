@@ -1,3 +1,16 @@
+/* 原版内嵌字体（asar `@font-face` 两条同形）：标题/强调用 ExtraBold，其余 Regular */
+@font-face {
+  font-family: 'AlibabaPuHuiTi-3-Regular';
+  src: url('../assets/fonts/AlibabaPuHuiTi-3-55-Regular.ttf') format('truetype');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'AlibabaPuHuiTi-3-ExtraBold';
+  src: url('../assets/fonts/AlibabaPuHuiTi-3-95-ExtraBold.ttf') format('truetype');
+  font-display: swap;
+}
+
 /* 设计令牌 —— 深色为默认，浅色覆盖在 [data-theme='light']。
  *
  * 取值依据：vambox 1.2.2 渲染层实测（docs/parity/ui-ux-design.md §1.1 / U10 取证）。
@@ -96,7 +109,8 @@
   --vt-page-padding: 24px;
 
   /* ── 字体（原版内嵌 AlibabaPuHuiTi-3） ── */
-  --vt-font-family: 'Alibaba PuHuiTi 3', 'AlibabaPuHuiTi-3-Regular', 'MiSans', 'Microsoft YaHei', system-ui, sans-serif;
+  --vt-font-family: 'AlibabaPuHuiTi-3-Regular', 'Alibaba PuHuiTi 3', 'MiSans', 'Microsoft YaHei', system-ui, sans-serif;
+  --vt-font-family-bold: 'AlibabaPuHuiTi-3-ExtraBold', 'AlibabaPuHuiTi-3-Regular', 'Microsoft YaHei', system-ui, sans-serif;
   --vt-font-mono: 'Cascadia Code', 'Consolas', 'Monaco', monospace;
   /* 保留 1..5 原序号含义以兼容既有页面 */
   --vt-font-size-xs: 10px;
@@ -273,4 +287,15 @@ body {
   100% {
     transform: translateX(400%);
   }
+}
+
+/* 无图模式（原版「基础设置」第一项）：所有缩略图统一模糊，避免敏感内容直显。
+   开关由设置页写 `document.documentElement.dataset.noImage`，这里只做呈现。 */
+html[data-no-image='on'] img,
+html[data-no-image='on'] .var-card__thumb,
+html[data-no-image='on'] .var-info-card__thumb,
+html[data-no-image='on'] .collection-card__thumb,
+html[data-no-image='on'] .clothing__card-thumb,
+html[data-no-image='on'] .preset__thumb {
+  filter: blur(12px);
 }

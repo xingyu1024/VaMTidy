@@ -2,7 +2,7 @@ import { stat } from 'node:fs/promises'
 import { join, basename } from 'node:path'
 import type { VarMeta, VarPackageInfo } from '@vamtidy/contracts'
 import { CHANNEL } from '@vamtidy/contracts'
-import { parseVarFileName } from '@vamtidy/vam-formats'
+import { parseVarFileName, pickMetaCreateTime, resolveVarCategories } from '@vamtidy/vam-formats'
 import { handle } from './router'
 import { createLogger } from '../log'
 import { getVamManifestCache, readZipEntry, readZipEntriesCached } from '../services/vam-index'
@@ -38,7 +38,7 @@ export function parseJsonText(text: string): unknown {
 /** 命中包内 meta.json 并解析。 */
 export async function readVarMeta(filePath: string): Promise<VarMeta | null> {
   const manifest = await getVamManifestCache().get(filePath)
-  const metaEntry = manifest.entries.find((e) => e.path.toLowerCase().endsWith('meta.json'))
+  const metaEntry = findMetaEntry(manifest)
   if (!metaEntry) return null
 
   try {
@@ -50,6 +50,11 @@ export async function readVarMeta(filePath: string): Promise<VarMeta | null> {
   }
 }
 
+/** 清单里的 meta.json 条目（原版「创建时间」= 该条目的 zip 修改时间）。 */
+function findMetaEntry(manifest: { entries: { path: string; size: number; crc: number; time?: number }[] }) {
+  return manifest.entries.find((e) => e.path.toLowerCase().endsWith('meta.json'))
+}
+
 export async function describeVar(filePath: string): Promise<VarPackageInfo | null> {
   const id = parseVarFileName(filePath)
   if (!id) return null
@@ -57,15 +62,34 @@ export async function describeVar(filePath: string): Promise<VarPackageInfo | nu
   const meta = await readVarMeta(filePath)
   // 没有 meta.json 的包不是可解析的 VaM 包：返回 null，让索引写 Failed 并保留文件名。
   if (!meta) return null
+  const contentTypes = meta.contentList ?? []
+  // 展示类型由条目路径判定（原版列表的类型标签）；中央目录已缓存，命中时不重开 zip。
+  // `categoryList` 是全部命中类型（原版抽屉头部多标签），首项即列表主标签。
+  let categories: string[]
+  try {
+    const entries = await readZipEntriesCached(filePath)
+    categories = resolveVarCategories(contentTypes, entries.map((entry) => entry.name))
+  } catch {
+    categories = resolveVarCategories(contentTypes)
+  }
+  const dependenciesCount =
+    meta.dependencies && typeof meta.dependencies === 'object'
+      ? Object.keys(meta.dependencies).length
+      : 0
   return {
     ...id,
     filePath,
     fileName: basename(filePath),
     size: s.size,
     mtime: s.mtimeMs,
-    contentTypes: meta.contentList ?? [],
+    contentTypes,
     isSymlink: s.isSymbolicLink(),
-    isAddon: filePath.toLowerCase().includes('addonpackages')
+    isAddon: filePath.toLowerCase().includes('addonpackages'),
+    category: categories[0],
+    categoryList: categories,
+    dependenciesCount,
+    // 原版「创建时间」列 = 包内 meta.json 条目的 zip 时间；拿不到时退回文件 mtime
+    createTime: pickMetaCreateTime(await getVamManifestCache().get(filePath), s.mtimeMs)
   }
 }
 

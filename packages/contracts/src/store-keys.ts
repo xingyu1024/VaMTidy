@@ -19,6 +19,8 @@ export const STORE_KEY = {
   statusBarGray: 'ui.statusBarGray',
   /** 界面语言 */
   locale: 'ui.locale',
+  /** 无图模式：模糊所有缩略图（原版「基础设置」第一项） */
+  noImageMode: 'ui.noImageMode',
   /** 侧栏折叠、表格列宽等界面记忆 */
   uiState: 'ui.state',
   /** 网络线路偏好（自主实现，仅记录用户选择） */

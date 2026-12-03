@@ -653,7 +653,7 @@ preload 只暴露 3 条订阅（`download.percent` / `finished` / `skipped`）�
 - `push.fs.copyFilesProgress` 由分类执行（`ipc/classify.ts`）发出；
   `push.fs.watcherEvents` 由文件监听（`ipc/watcher.ts`）发出。
 - `push.session.expired` 已从契约删除，`PUSH_COUNT` 17 → 16（D-27）；
-  契约里 16 条推送均有发送点，preload 订阅与主进程发送逐条对应。
+  契约里 17 条推送均有发送点（新增服饰扫描进度），preload 订阅与主进程发送逐条对应。
 
 ---
 

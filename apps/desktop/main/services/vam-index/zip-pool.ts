@@ -10,6 +10,8 @@ interface ZipEntryLike {
   compressedSize: number
   size: number
   offset: number
+  /** node-stream-zip 的 DOS 时间（毫秒数；实测返回 number 而非 Date） */
+  time?: number
 }
 
 export interface ZipArchive {
@@ -26,6 +28,8 @@ interface ZipHandle {
   ready: Promise<ZipArchive>
   closeTimer?: NodeJS.Timeout
   closing: boolean
+  /** 最后一次取用/归还的时间戳；池满时据此挑选最久未用的空闲句柄先关 */
+  lastUsed: number
 }
 
 interface Waiter {
@@ -72,6 +76,7 @@ export class PooledEntryReader implements EntryReader {
       size: entry.size,
       crc: entry.crc,
       offset: entry.offset,
+      time: typeof entry.time === 'number' && Number.isFinite(entry.time) ? entry.time : undefined,
       isDir: entry.isDirectory
     }))
   }
@@ -108,8 +113,10 @@ export class ZipPool {
   private readonly openZip: OpenZip
 
   constructor(options: { maxHandles?: number; idleMs?: number; openZip?: OpenZip } = {}) {
-    this.maxHandles = options.maxHandles ?? 8
-    this.idleMs = options.idleMs ?? 2000
+    // 与原版 1.2.2 一致：30 个句柄 / 30 s 空闲。8/2 s 会让批量扫描在
+    // 块边界反复关闭再打开 ZIP（实测 80 包串行 10.2 s vs 流式 0.4 s）。
+    this.maxHandles = options.maxHandles ?? 30
+    this.idleMs = options.idleMs ?? 30_000
     this.openZip = options.openZip ?? defaultOpenZip
   }
 
@@ -119,10 +126,16 @@ export class ZipPool {
     const key = pathKey(path)
     const existing = this.handles.get(key)
     if (existing && !existing.closing) {
-      if (existing.closeTimer) clearTimeout(existing.closeTimer)
+      clearTimeout(existing.closeTimer)
       existing.refs += 1
+      existing.lastUsed = Date.now()
       return this.wrap(existing, signal)
     }
+    // 池满时先关最久未用的空闲句柄。只等 idleMs 定时器不够：顺序访问
+    // （逐包读缩略图 / 依赖补全）下所有句柄 refs 都已归 0 但定时器未到期，
+    // 第 maxHandles+1 次 acquire 会排到第一个定时器到期才继续 —— 实测
+    // 30 句柄 / 30 s 的配置在 80 包串行里卡了两次 30 s。
+    if (this.handles.size >= this.maxHandles) this.evictIdle()
     if (this.handles.size >= this.maxHandles) {
       return new Promise<EntryReader>((resolvePromise, rejectPromise) => {
         const waiter: Waiter = {
@@ -165,7 +178,8 @@ export class ZipPool {
       path,
       refs: 1,
       ready: this.openZip(path),
-      closing: false
+      closing: false,
+      lastUsed: Date.now()
     }
     this.handles.set(pathKey(path), handle)
     try {
@@ -198,21 +212,32 @@ export class ZipPool {
   private releaseHandle(handle: ZipHandle): void {
     if (handle.closing) return
     handle.refs = Math.max(0, handle.refs - 1)
+    handle.lastUsed = Date.now()
     if (handle.refs > 0) return
 
     if (this.waiters.length > 0 && this.handles.size >= this.maxHandles) {
       void this.closeHandle(handle)
       return
     }
-    if (handle.closeTimer) clearTimeout(handle.closeTimer)
+    clearTimeout(handle.closeTimer)
     handle.closeTimer = setTimeout(() => void this.closeHandle(handle), this.idleMs)
     handle.closeTimer.unref?.()
+  }
+
+  /** 池满时立即关掉最久未用的空闲句柄；全被占用就留给调用方排队。 */
+  private evictIdle(): void {
+    let victim: ZipHandle | null = null
+    for (const handle of this.handles.values()) {
+      if (handle.closing || handle.refs > 0) continue
+      if (!victim || handle.lastUsed < victim.lastUsed) victim = handle
+    }
+    if (victim) void this.closeHandle(victim)
   }
 
   private async closeHandle(handle: ZipHandle): Promise<void> {
     if (handle.closing) return
     handle.closing = true
-    if (handle.closeTimer) clearTimeout(handle.closeTimer)
+    clearTimeout(handle.closeTimer)
     if (this.handles.get(pathKey(handle.path)) === handle) this.handles.delete(pathKey(handle.path))
     try {
       const zip = await handle.ready

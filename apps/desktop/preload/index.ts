@@ -21,6 +21,11 @@ import {
   type LlmCallResult,
   type PrefKind,
   type ClothingInsights,
+  type ClothingScanCandidate,
+  type ClothingScanProgress,
+  type ClothingScanRequest,
+  type ClothingScanResult,
+  type UnindexedClothingVar,
   type ClothingVariantPageRequest,
   type ClothingVariantPageResult,
   type ClothingLooseResult,
@@ -204,7 +209,15 @@ const api = {
   },
   clothing: {
     parse: (varPath: string, gameRoot: string) => invoke(CHANNEL.clothingParse, varPath, gameRoot),
-    prepareIndex: (gameRoot: string) => invoke(CHANNEL.clothingPrepareIndex, gameRoot),
+    /** 候选来自 VAR 索引，主进程只比对 size+mtime，不遍历磁盘。 */
+    prepareIndex: (candidates: ClothingScanCandidate[]) =>
+      invoke<UnindexedClothingVar[]>(CHANNEL.clothingPrepareIndex, candidates),
+    /** 批量扫描：主进程内限并发，整批只写一次索引。 */
+    scanBatch: (request: ClothingScanRequest) =>
+      invoke<ClothingScanResult>(CHANNEL.clothingScanBatch, request),
+    /** 服饰批量扫描进度；返回取消订阅函数。 */
+    onScanProgress: (cb: (progress: ClothingScanProgress) => void) =>
+      subscribe<ClothingScanProgress>(PUSH.clothingScanProgress, cb),
     getCache: () => invoke(CHANNEL.clothingGetCache),
     setCache: (value: unknown) => invoke(CHANNEL.clothingSetCache, value),
     clearCache: () => invoke(CHANNEL.clothingClearCache),

@@ -56,7 +56,7 @@ async function openSweepAndScan(page: Page): Promise<void> {
     window.location.hash = '#/resources/sweep'
   })
   await expect(page).toHaveURL(/#\/resources\/sweep$/)
-  await page.getByRole('button', { name: '开始清理', exact: true }).first().click()
+  await page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
   await expect(page.locator('.sweep__morph').first()).toBeVisible()
 }
 

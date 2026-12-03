@@ -78,7 +78,7 @@ const hasMore = computed(() => props.total > shown.value.length)
 .deps-missing__head {
   margin: 0;
   font-size: var(--vt-font-size-sm);
-  font-weight: 600;
+  font-weight: 400;
   color: var(--vt-text-primary);
 }
 

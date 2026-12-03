@@ -31,6 +31,10 @@ function isManifest(value: unknown): value is VarManifest {
         typeof entry?.path === 'string' &&
         typeof entry?.size === 'number' &&
         typeof entry?.crc === 'number'
+    ) &&
+    // 旧版清单没有条目时间（「创建时间」列需要 meta.json 的 zip 时间）：视为过期重建
+    candidate.entries.some(
+      (entry) => entry.path.toLowerCase().endsWith('meta.json') && typeof entry.time === 'number'
     )
   )
 }
@@ -114,7 +118,12 @@ export class VarManifestCache {
       const listed = await reader.list()
       entries = listed
         .filter((entry) => !entry.isDir)
-        .map((entry) => ({ path: entry.name, size: entry.size, crc: entry.crc }))
+        .map((entry) => ({
+          path: entry.name,
+          size: entry.size,
+          crc: entry.crc,
+          ...(entry.time === undefined ? {} : { time: entry.time })
+        }))
     } finally {
       this.options.pool.release(reader)
     }

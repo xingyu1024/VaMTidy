@@ -35,6 +35,20 @@ export interface VarPackageInfo extends VarPackageId {
   isSymlink: boolean
   /** 是否来自 addon 目录 */
   isAddon: boolean
+  /**
+   * 展示类型（vambox 1.2.2 列表的类型标签）：`looks` / `clothes` / `hair` /
+   * `scene` / `plugin` / `pose` / `assets` / `other`。
+   * 由包内条目路径判定，读不到条目时退回 `contentTypes`。
+   */
+  category?: string
+  /** 包内命中的全部类型（原版 `categoryList`，首项为主标签） */
+  categoryList?: string[]
+  /** 包声明的依赖数量（meta.json `dependencies` 键数） */
+  dependenciesCount?: number
+  /** 被多少个已入库预设引用（原版「被需要」列；0 表示没有预设用到它） */
+  requiredBy?: number
+  /** 原版「创建时间」列：取文件创建时间，拿不到时回落 mtime */
+  createTime?: number
 }
 
 export interface VarMeta {
@@ -332,6 +346,42 @@ export interface ClothingCacheMeta {
 export interface UnindexedClothingVar {
   varPath: string
   fileName: string
+}
+
+/**
+ * 服饰扫描候选（来自 VAR 索引，不再打开 ZIP 判断）。
+ *
+ * `fileSize` / `fileMtimeMs` 取 `basePackageTable` 已入库的值；未知时为 0，
+ * 主进程会把它当作「索引未命中」直接列入待扫描。
+ */
+export interface ClothingScanCandidate {
+  varPath: string
+  fileSize?: number
+  fileMtimeMs?: number
+}
+
+/** `clothing.scanBatch` 请求：整批在主进程内限并发完成，只写一次索引。 */
+export interface ClothingScanRequest {
+  paths: string[]
+  gameRoot?: string
+}
+
+/** `push.clothing.scanProgress`：服饰批量扫描进度。 */
+export interface ClothingScanProgress {
+  done: number
+  total: number
+  current: string
+  failed: number
+}
+
+export interface ClothingScanFailure {
+  path: string
+  message: string
+}
+
+export interface ClothingScanResult {
+  scanned: number
+  failed: ClothingScanFailure[]
 }
 
 /**

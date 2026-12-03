@@ -16,7 +16,7 @@
 | 运行时 | **Electron 35.7.5**（Chromium 134） |
 | 渲染框架 | Vue 3.5.25 · **Naive UI** · Pinia 2.3.1 · vue-router 4.6.3 · vue-i18n 10.0.8 |
 | 图表 | **不引入**。原版 1.2.2 用 ECharts 6.0.0 + vue-echarts 8.0.1 + @echarts-x/custom-word-cloud 1.0.1，本仓统计页是 KPI 卡 + 环形进度 + 占比条自绘，源码里对这三者 **0 引用**（性能计划 P6，实测省 62.1 MB 安装体积）；要做原版那种图表时再装 |
-| 数据 | **Dexie 4.2.1 + IndexedDB**（5 个库，结构与 1.2.2 同构，说明 4）· **electron-store 11.0.2**（主进程配置）· localStorage（剩余少量 UI 状态）· 主进程文件缓存（`cache/manifests`、`clothing-index.json`） |
+| 数据 | **Dexie 4.2.1 + IndexedDB**（5 个库，结构与 1.2.2 同构，说明 4）· **electron-store 11.0.2**（主进程配置）· localStorage（剩余少量 UI 状态）· 主进程文件缓存（`var-manifests/`、`clothing-index.json`；**不能叫 `cache/`**，Windows 下与 Chromium `Cache` 同目录） |
 | 文件 / 网络 | chokidar 4.0.3 · node-stream-zip 1.15.0 · axios 1.13.2 · electron-log 5.4.3 |
 | 工具 | mitt 3.0.1 · nanoid 5.1.6 |
 | 桥接 | @electron-toolkit/preload 3.0.2 · @electron-toolkit/utils 3.0.0 |
@@ -34,7 +34,7 @@
    `db-schema.test.ts` 逐字守护。VAR 列表、预设、合集、方案一律从库里查——
    不要再写 `files.slice(0, 500)` 这类现场解析（曾导致大库少列）。
    服饰索引与 VAR 中央目录缓存仍走主进程文件（`clothing-index.json`、
-   `cache/manifests`），见 `docs/parity/deviations.md` D-11。
+   `var-manifests/`），见 `docs/parity/deviations.md` D-11。
 
 ## 目录
 
@@ -71,9 +71,9 @@ apps/desktop/renderer/src/    Vue 3 + Naive UI
   theme/                      tokens.css（深色默认 + 浅色覆盖）· naive.ts
 
 packages/contracts/           IPC 契约唯一事实源
-  src/channels.ts             183 个 handler + 16 个推送事件
+  src/channels.ts             184 个 handler + 17 个推送事件
   src/errors.ts               三段式错误码（14 个）
-  src/store-keys.ts           18 个自主命名配置键
+  src/store-keys.ts           19 个自主命名配置键
   src/routes.ts               3 分区 / 17 叶子菜单表
   src/types.ts                跨层域类型
 
@@ -134,7 +134,7 @@ pnpm dist:portable   # 便携版
 | asar 大小 | 152,380,631 B | 文件系统 |
 | asar 总文件数 | 7,062 | 遍历 asar 树 |
 | `dist/` 应用层文件 | 99 | 同上 |
-| IPC handler | **182**（原版；本仓 183，+批量对比取消，D-21） | main bundle 内 `ipcMain["handle"]` 字面量 93 + 常量引用 46（去重后） |
+| IPC handler | **182**（原版；本仓 184，+批量对比取消/服饰批量扫描，D-21/D-49） | main bundle 内 `ipcMain["handle"]` 字面量 93 + 常量引用 46（去重后） |
 | 推送事件 | **17**（原版；本仓 16，删 `push.session.expired`，D-27） | preload 内 `ipcRenderer.on` |
 | 业务路由 | **17** 叶子 / 3 分区 | renderer 入口 chunk 的 `menuRouteConfig` |
 | shell 路由 | 5 | 同上（`/loading` `/hello` `/bootstrap-*`） |
@@ -142,7 +142,7 @@ pnpm dist:portable   # 便携版
 | 主进程 logger 域 | 16 | `createLogger("...")` 调用 |
 
 原版基线取自 asar 实测；本仓契约数由 `packages/contracts/tests/contracts.test.ts`
-断言守护（handler 183 / 推送 16）。
+断言守护（handler 184 / 推送 17）。
 
 ## 开发约定
 
@@ -175,9 +175,9 @@ pnpm dist:portable   # 便携版
 
 骨架已完成并可运行，界面已按 1.2.2 实测 CSS 全量重做（U10）：
 
-- **契约**：183 通道 / 16 推送 / 14 错误码 / 18 配置键 / 17 路由，全部有测试守护。
+- **契约**：184 通道 / 17 推送 / 14 错误码 / 18 配置键 / 17 路由，全部有测试守护。
 - **主进程**：18 个 ipc 模块（另有 `index.ts` 注册入口与 `router.ts` 封装），
-  183 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
+  184 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
 - **preload**：白名单桥，**只暴露 `api` 一个命名空间**（D-16；不再透传
   `electron`/`ipcRenderer`/`process.env`）。7 条契约测试守住「无裸字符串通道、
   无 electronAPI 透传」。
@@ -214,10 +214,63 @@ pnpm dist:portable   # 便携版
   合集卡片点击查看成员并逐个移除；关系落 `collectionItemTable`，重复加入幂等。
   Var 富筛选：按合集筛选 + 高级筛选（收藏/隐藏/异常/内容类型）+ 从预设选择 +
   带上依赖导出；导出走主进程目录选择器，源仍过库根守卫，目标允许库外。
+  Var 文件页三视图（U18，D-36）：图片/信息/列表切换、排序下拉 + 升降序、
+  头卡「共 N 个文件」+ 分页、左栏目录树 `[全部]`/`AddonPackages` 根 + 可折叠、
+  类型标签按包内条目路径判定并落 `basePackageTable.category`。
+  Var 表格与详情抽屉（U24，D-42）：表格按原版 6 列（勾选/缩略图/名称/类型/大小/状态），
+  点行/卡片打开右侧 480 宽详情抽屉（头卡 + 基本信息 + 合集标注 + 操作 + 包内图片 +
+  依赖关系六分区；查看内容/直接打开/打开位置/复制路径/加入合集/补全依赖/删除/重新扫描）。
+  服饰资源页（U25，D-43）：黄色提醒条、右贴「扫描全部服装」、181+46 连体搜索 +
+  女性服装 100 + 种类 150、标签筛选卡（16px 标题 + 原文按钮 + 卡底居中展开开关）、
+  220 宽来源树；原文为标签弹窗。
+  剩余五页（U26，D-44）：设置改原版三卡（基础设置含无图模式开关 + 精确依赖三态 +
+  日志、网络设置线路 A/B、数据管理四颗清空按钮）+ 通用与下载卡 + 恢复默认设置卡；
+  无图模式落 `ui.noImageMode`（19 键），启动写 `<html data-no-image>` 由 CSS 统一模糊缩略图；
+  游戏本体页接入 `system.checkNtfs` 显示绿色「NTFS 硬盘」标签；库目录 / 个性化 / 关于按实测核对。
+  launch 五页复核（U27，D-45）：按需启动补「已自动检查失效引用/已自动同步」徽章 + 卡头
+  图标按钮组 + 208+46 连体搜索；更新内容改原版「说明 + 22px 版本号 + GitHub 链接」
+  （无卡片，h1 视觉隐藏）；开始 / Hub 一致，统计页按合规本地全量开放（比原版会员限制态完整）。
+  二次复核（U28，D-46）：Var 目录树去掉多余计数（行高 30、每级缩进 24）；清理扫描按钮
+  文案回到「开始扫描」；收藏空态去掉多余刷新按钮；服饰自研动作收进「更多」下拉
+  （补 `common.more` 键，原先渲染成字面量）。
+  全页再对拍（U29，D-47）：Var 默认列表视图、搜索/视图按钮按原版几何；合集首启种子改为与
+  1.2.2 同形（「系统内置」system 组含 S/A 级精选·最近发布·收藏夹 + 「示例合集」user 组，
+  `utils/collectionSeed.ts`，动态成员按 `dynamicRuleTable` 计算）；服饰搜索行补齐并默认
+  「女性服装」；清理「开始自动选择」扫描前可点；按需启动改扁平两栏（列头在卡外、
+  「未分组」卡常驻、分组头按组全选、时间下拉 + 独立搜索按钮）。根因：Demand / Clothing /
+  Sweep 三页 `NIcon`/`AppIcon`/`NSelect` 未导入，Vue 静默渲染成空元素；新增契约测试
+  `template-imports.test.ts` 与 `i18n-keys.test.ts` 守护（后者一次抓出 13 个缺键）。
+  Var 列表三处修正：「创建时间」改读 zip 内 `meta.json` 条目时间（原版口径，此前取文件
+  birthtime 导致排序错位；清单条目新增 `time`，旧索引按 `metaTimeZip` 标记升级后重解析一次）；
+  列表补齐为原版 8 列；抽屉「依赖关系」打开即查 `packageDependencyTable`（此前挂在
+  `update:show` 上永不触发），三段折叠面板可展开包名列表。
+  字体与控件（U30）：内嵌原版两份 AlibabaPuHuiTi（Regular / ExtraBold），正文 Regular、
+  页面大标题 ExtraBold，51 处合成粗体降为 400；类型 tag 12/600 实色、抽屉多标签
+  `categoryTypes`（原版 `categoryList` 语义）；依赖列表改 `n-list` 风格（分隔线 + hover +
+  「拥有/缺失」状态 tag）。
+  合集标注页（U19，D-37）：分组卡纵向堆叠（标题行 新建合集/重命名/删除/折叠）、
+  图片视图 6 列 150×188 卡（封面+勾选+类型标签+「···」菜单+计数徽章+名称条）、
+  列表视图五列、点卡进详情子视图（头卡+工具卡+成员区，可添加/批量移除）；
+  合集补 `description`/`type`/`customThumbnail`/`createdAt`/`exclusive` 非索引字段。
+  下载页（U20，D-38）：四标签对齐——包依赖大卡空态 + 「不确定哪些包缺少依赖」内嵌卡；
+  指定包下载改左右双栏（Hub 搜索卡 + 结果行「文件名/作者/许可证/大小」+ 添加、
+  右「准备下载（N）」卡清空/下载所选/逐条移除）；从本地导入改三步编号卡
+  （来源 → 配置扫描 → 确认并导入）；检索缺失依赖改工具条（开始扫描/扫描范围/
+  已选 N 个库目录）+ 大空态。
+  游戏预设页（U21，D-39）：标题行含库根下拉/管理/「需要更新」提醒/扫描预设/刷新；
+  两行操作条（搜索 208+46 连体、按目录筛选、仅看缺失依赖；全选/反选/清空 …… 导出/删除）；
+  200 宽类型侧栏（图标 + 名称 + 计数、42 高菜单项）；独立头卡（视图分段/排序/升降序/
+  已选择 + 计数/分页/跳至）；卡片 181×243、左上勾选、实心分类色标签。
+  收藏和隐藏页（U22，D-40）：标题行（库根下拉 + 管理）+ 独立筛选行（200 宽多选）+
+  结果卡（左「总数 N」右分页/页大小/「跳至」）；「全选」直接勾选当前筛选结果。
+  清理页（U23，D-41）：重复包改「扫描条 + 筛选卡 + 结果卡」三段（筛选差异计数、
+  修改容差/选择规则弹窗、自动选择入规则弹窗）；不被需要的包改单卡三步
+  （扫描目录/被需要来源/预设依赖 + 开始计算）；旧版本改左结果 + 右「准备删除」
+  两栏（一键选择/删除全部）；整理变形补双视图 + Morph 数量阈值 + 白名单计数。
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **443 条单测/契约测试绿、66 条 E2E 绿**、三段构建成功（2026-12-02）。
+  **464 条单测/契约测试绿、65 条 E2E 绿**、三段构建成功（2026-12-03）。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、

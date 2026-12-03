@@ -95,7 +95,7 @@ interface VarManifest {
 
 缓存键：`sha256(filePath)`；失效条件：`fileSize` 或 `fileMtimeMs` 变化。
 存储：**不落 electron-store**（条目数量级可达数万，会把 config.json 撑爆）。
-落 `userData/cache/manifests/<hash>.json`，单文件上限 8 MB，超过则不缓存
+落 `userData/var-manifests/<hash>.json`，单文件上限 8 MB，超过则不缓存
 （该 VAR 条目异常多，直接现算）。总容量上限 256 MB，LRU 淘汰。
 
 读取进度：单次 `readZipEntries` 是 O(条目数)，万级条目约几十毫秒；
