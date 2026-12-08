@@ -3,17 +3,20 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
+  NAlert,
   NButton,
   NCheckbox,
   NInput,
   NInputNumber,
   NModal,
+  NPagination,
   NRadioButton,
   NRadioGroup,
   NSelect,
   NTabPane,
   NTabs,
   NTag,
+  NTooltip,
   useDialog,
   useMessage,
   NIcon
@@ -34,7 +37,10 @@ import type {
 } from '@vamtidy/vam-formats'
 import {
   collectDuplicateDeletionPaths,
-  setDuplicateKeeper
+  setDuplicateKeeper,
+  VAR_CATEGORY_COLORS,
+  VAR_CATEGORY_ORDER,
+  type VarCategory
 } from '@vamtidy/vam-formats'
 import PageTitle from '../../components/common/PageTitle.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
@@ -44,14 +50,22 @@ import EmptyState from '../../components/common/EmptyState.vue'
 import TaskProgress from '../../components/common/TaskProgress.vue'
 import VarDiffModal from '../../components/sweep/VarDiffModal.vue'
 import BatchDiffPanel from '../../components/sweep/BatchDiffPanel.vue'
+import VarDetailDrawer, {
+  type VarRow as DrawerVarRow
+} from '../../components/var/VarDetailDrawer.vue'
 import { useAppStore } from '../../stores/app'
 import { useLibraryStore } from '../../stores/library'
 import { api } from '../../api'
 import {
-  findStaleVersions,
+  findOldVersionGroups,
   findUnusedPackages,
+  forgetPackagesByPath,
+  queryDependentsOf,
+  queryPackageDependencies,
   queryPackages,
-  type StaleVersionEntry,
+  stemOf,
+  type OldVersionGroup,
+  type OldVersionRow,
   type UnusedPackageEntry
 } from '../../db/repositories'
 import {
@@ -60,6 +74,7 @@ import {
   type ClassifyScanProgress
 } from '../../utils/classify-plan'
 import { formatBytes } from '../../utils/format'
+import { mapConcurrent } from '../../utils/concurrency'
 
 /**
  * 清理工具（原版 sweep）。
@@ -90,43 +105,258 @@ const activeTab = ref<'duplicate' | 'unused' | 'old' | 'morph' | 'classify'>('du
 const scanned = ref(false)
 const deleting = ref(false)
 
+/** 扫描范围：原版可多选库目录；默认全部库根，清空则回落到活动库根。 */
+const selectedScanRoots = ref<string[]>([...appStore.gameRoots])
+const showScanScope = ref(false)
+
+/** 旧版本标签的「扫描选项」：扫描范围 + 被需要来源（原版 ScanOptionsModal）。 */
+const showOldScanOptions = ref(false)
+const oldSourceRoots = ref<string[]>([...appStore.gameRoots])
+
+const effectiveScanRoots = computed<string[]>(() => {
+  const roots = selectedScanRoots.value.filter(Boolean)
+  if (roots.length > 0) return roots
+  return appStore.activeGameRoot ? [appStore.activeGameRoot] : []
+})
+
+const effectiveOldSourceRoots = computed<string[] | undefined>(() => {
+  const roots = oldSourceRoots.value.filter(Boolean)
+  return roots.length > 0 ? roots : undefined
+})
+
+function toggleOldSourceRoot(root: string, on: boolean): void {
+  const next = new Set(oldSourceRoots.value)
+  if (on) next.add(root)
+  else next.delete(root)
+  oldSourceRoots.value = [...next]
+}
+
+function selectAllOldSourceRoots(on: boolean): void {
+  oldSourceRoots.value = on ? [...appStore.gameRoots] : []
+}
+
+function toggleScanRoot(root: string, on: boolean): void {
+  const next = new Set(selectedScanRoots.value)
+  if (on) next.add(root)
+  else next.delete(root)
+  selectedScanRoots.value = [...next]
+}
+
+function selectAllScanRoots(on: boolean): void {
+  selectedScanRoots.value = on ? [...appStore.gameRoots] : []
+}
+
 /** 旧版本 / 不被需要两个标签的数据（A4）：纯查询，不触发磁盘扫描。 */
-const stale = ref<StaleVersionEntry[]>([])
+const oldGroups = ref<OldVersionGroup[]>([])
 const unused = ref<UnusedPackageEntry[]>([])
-const staleLoading = ref(false)
+const oldLoading = ref(false)
+const oldComputing = ref(false)
 const unusedLoading = ref(false)
+/** 原版「考虑预设依赖关系」：默认关闭，打开后预设引用的包也算「被需要」。 */
+const unusedConsiderPreset = ref(false)
 
-const unusedBytes = computed(() => unused.value.reduce((sum, row) => sum + row.size, 0))
+/**
+ * 旧版本标签（原版 ListView）：列表展示同包的全部版本，勾选后才进入
+ * 右侧「准备删除」。`oldSelected` 存文件路径，按文件名排序（与原版一致）。
+ */
+const oldSelected = ref<string[]>([])
+const oldRowByPath = computed(() => {
+  const map = new Map<string, OldVersionRow>()
+  for (const group of oldGroups.value) {
+    for (const row of group.versions) map.set(row.filePath, row)
+  }
+  return map
+})
+const oldSelectedBytes = computed(() =>
+  oldSelected.value.reduce((sum, path) => sum + (oldRowByPath.value.get(path)?.size ?? 0), 0)
+)
 
-/** 旧版本标签：左侧勾选要删除的文件（原版「准备删除」区）。 */
-const staleSelected = ref<string[]>([])
+/** 旧版本列表缩略图：每个包取最后一个版本（原版按 filename 排序后取末项）。 */
+const oldThumbs = ref<Record<string, string>>({})
+const oldThumbVersion = ref(0)
+let oldLoadToken = 0
 
-function toggleStale(filePath: string): void {
-  staleSelected.value = staleSelected.value.includes(filePath)
-    ? staleSelected.value.filter((path) => path !== filePath)
-    : [...staleSelected.value, filePath]
+function oldThumbOf(key: string): string | undefined {
+  void oldThumbVersion.value
+  return oldThumbs.value[key]
 }
 
-/** 原版「一键选择」：每个旧版本组勾选除最新之外的全部。 */
-function selectAllStale(): void {
-  const next = new Set(staleSelected.value)
-  for (const entry of stale.value) for (const row of entry.stale) next.add(row.filePath)
-  staleSelected.value = [...next]
+async function loadOldThumbs(groups: OldVersionGroup[], token: number): Promise<void> {
+  const next: Record<string, string> = {}
+  const requests = groups
+    .map((group) => ({ key: group.key, filePath: group.versions[group.versions.length - 1]?.filePath }))
+    .filter((entry): entry is { key: string; filePath: string } => Boolean(entry.filePath))
+  await mapConcurrent(requests, 4, async (entry) => {
+    if (token !== oldLoadToken) return
+    try {
+      const res = (await api.var.thumbnail(entry.filePath)) as {
+        base64: string
+        mime: string
+      } | null
+      if (res) next[entry.key] = `data:${res.mime};base64,${res.base64}`
+    } catch {
+      // 单张失败保留占位
+    }
+  })
+  if (token === oldLoadToken) {
+    oldThumbs.value = next
+    oldThumbVersion.value += 1
+  }
 }
 
-async function deleteStaleSelected(): Promise<void> {
-  if (staleSelected.value.length === 0) return
+function basename(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path
+}
+
+function compareVersionAsc(a: string, b: string): number {
+  const left = Number(a)
+  const right = Number(b)
+  if (Number.isFinite(left) && Number.isFinite(right)) return left - right
+  return a.localeCompare(b)
+}
+
+function sortOldSelection(paths: Iterable<string>): string[] {
+  return [...new Set(paths)].sort((a, b) => basename(a).localeCompare(basename(b)))
+}
+
+function toggleOld(filePath: string): void {
+  oldSelected.value = oldSelected.value.includes(filePath)
+    ? oldSelected.value.filter((path) => path !== filePath)
+    : sortOldSelection([...oldSelected.value, filePath])
+}
+
+function selectOldGroup(group: OldVersionGroup): void {
+  oldSelected.value = sortOldSelection([
+    ...oldSelected.value,
+    ...group.versions.map((row) => row.filePath)
+  ])
+}
+
+/** 原版「反选」：组内已勾选的取消，未勾选的加上。 */
+function invertOldGroup(group: OldVersionGroup): void {
+  const next = new Set(oldSelected.value)
+  for (const row of group.versions) {
+    if (next.has(row.filePath)) next.delete(row.filePath)
+    else next.add(row.filePath)
+  }
+  oldSelected.value = sortOldSelection(next)
+}
+
+function removeOldSelection(filePath: string): void {
+  oldSelected.value = oldSelected.value.filter((path) => path !== filePath)
+}
+
+function clearOldSelection(): void {
+  oldSelected.value = []
+  message.success(t('pages.sweep.oldCancelledAll'))
+}
+
+/**
+ * 原版「一键选择」：勾选「被需要数量」为 0 的包。
+ * 若一组内所有版本都没被需要，则保留版本号最大的一个（不删最新）。
+ * 「选择规则」里的排除目录不参与自动选择。
+ */
+function pickOldOne(): void {
+  if (oldComputing.value) {
+    message.warning(t('pages.sweep.oldComputingWait'))
+    return
+  }
+  const next = new Set<string>()
+  for (const group of oldGroups.value) {
+    let candidates = group.versions.filter((row) => row.dependentCount === 0)
+    if (oldExcludeDirs.value.length > 0) {
+      candidates = candidates.filter((row) => underDir(row.filePath, oldExcludeDirs.value) < 0)
+    }
+    if (candidates.length > 0 && candidates.length === group.versions.length) {
+      const sorted = [...candidates].sort((a, b) => compareVersionAsc(a.version, b.version))
+      sorted.pop()
+      candidates = sorted
+    }
+    for (const row of candidates) next.add(row.filePath)
+  }
+  oldSelected.value = sortOldSelection(next)
+  message.success(
+    oldExcludeDirs.value.length > 0
+      ? t('pages.sweep.oldSelectedExcluded', { n: oldSelected.value.length })
+      : t('pages.sweep.oldSelected', { n: oldSelected.value.length })
+  )
+}
+
+// ── 选择规则：不参与一键选择的排除目录（原版 sweep-oldversion-excludeDir） ──
+const OLD_EXCLUDE_KEY = 'vamtidy.sweep.oldExcludeDirs'
+
+function loadOldExcludeDirs(): string[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(OLD_EXCLUDE_KEY) ?? '[]') as unknown
+    return Array.isArray(parsed)
+      ? parsed.filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+      : []
+  } catch {
+    return []
+  }
+}
+
+const oldExcludeDirs = ref<string[]>(loadOldExcludeDirs())
+const showOldRules = ref(false)
+
+function persistOldExcludeDirs(): void {
+  try {
+    localStorage.setItem(OLD_EXCLUDE_KEY, JSON.stringify(oldExcludeDirs.value))
+  } catch {
+    // 配额满 / 隐私模式：规则丢失不影响清理本身
+  }
+}
+
+async function addOldExcludeDir(): Promise<void> {
+  try {
+    const dir = (await api.path.selectFolder()) as string | null
+    if (!dir || oldExcludeDirs.value.includes(dir)) return
+    oldExcludeDirs.value = [...oldExcludeDirs.value, dir]
+    persistOldExcludeDirs()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+function removeOldExcludeDir(index: number): void {
+  oldExcludeDirs.value = oldExcludeDirs.value.filter((_, current) => current !== index)
+  persistOldExcludeDirs()
+}
+
+// ── 删除 / 移动「准备删除」里的文件 ────────────────────────────────
+function confirmDeleteOld(): void {
+  if (oldSelected.value.length === 0) return
+  dialog.warning({
+    title: t('pages.sweep.confirmDeleteTitle'),
+    content: t('pages.sweep.confirmDeleteBody', {
+      files: oldSelected.value.length,
+      size: formatBytes(oldSelectedBytes.value)
+    }),
+    positiveText: t('common.delete'),
+    negativeText: t('common.cancel'),
+    onPositiveClick: () => performDeleteOld()
+  })
+}
+
+async function performDeleteOld(): Promise<void> {
   deleting.value = true
   try {
-    const result = (await api.fs.deleteFilesDetailed(staleSelected.value)) as {
+    const result = (await api.fs.deleteFilesDetailed([...oldSelected.value])) as {
       path: string
       ok: boolean
       missing?: boolean
+      reason?: string
     }[]
-    const removed = result.filter((row) => row.ok || row.missing).length
-    message.success(t('pages.sweep.deleted', { n: removed }))
-    staleSelected.value = []
-    await loadStale()
+    const removedPaths = result.filter((row) => row.ok || row.missing).map((row) => row.path)
+    const failed = result.filter((row) => !row.ok && !row.missing)
+    await forgetPackagesByPath(removedPaths)
+    if (failed.length > 0) {
+      message.error(t('pages.sweep.deletePartial', { deleted: removedPaths.length, failed: failed.length }))
+    } else {
+      message.success(t('pages.sweep.oldDeleted', { n: removedPaths.length }))
+    }
+    oldSelected.value = []
+    await loadOldVersions()
     await appStore.refreshDatabaseCount()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
@@ -135,9 +365,71 @@ async function deleteStaleSelected(): Promise<void> {
   }
 }
 
+const showOldMove = ref(false)
+const oldMoving = ref(false)
+const oldMoveTarget = ref('')
+
+function openOldMove(): void {
+  if (oldSelected.value.length === 0) return
+  oldMoveTarget.value =
+    appStore.gameRoots.find((root) => root !== appStore.activeGameRoot) ??
+    appStore.gameRoots[0] ??
+    ''
+  showOldMove.value = true
+}
+
+async function confirmOldMove(): Promise<void> {
+  if (!oldMoveTarget.value || oldSelected.value.length === 0) return
+  oldMoving.value = true
+  try {
+    const target = `${oldMoveTarget.value.replace(/[\\/]+$/, '')}\\AddonPackages`
+    const selected = [...oldSelected.value]
+    const items = selected.map((from) => ({ from, to: `${target}\\${basename(from)}` }))
+    const result = (await api.fs.moveFiles(items)) as {
+      done: number
+      skipped: number
+      failed: { path: string; reason: string }[]
+    }
+    const failed = new Set(result.failed.map((row) => row.path))
+    await forgetPackagesByPath(selected.filter((path) => !failed.has(path)))
+    if (result.failed.length > 0) {
+      message.warning(
+        t('pages.sweep.oldMovePartial', { done: result.done, failed: result.failed.length })
+      )
+    } else {
+      message.success(t('pages.sweep.oldMoveSuccess', { n: result.done }))
+    }
+    showOldMove.value = false
+    oldSelected.value = []
+    await loadOldVersions()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    oldMoving.value = false
+  }
+}
+
 /** 不被需要的包：原版「扫描目录」与「被需要来源」两组多选（默认当前库根）。 */
-const unusedScanRoots = ref<string[]>([])
-const unusedSourceRoots = ref<string[]>([])
+const unusedScanRoots = ref<string[]>([...appStore.gameRoots])
+const unusedSourceRoots = ref<string[]>([...appStore.gameRoots])
+
+
+watch(
+  () => appStore.gameRoots,
+  (roots) => {
+    const present = new Set(roots)
+    const kept = selectedScanRoots.value.filter((root) => present.has(root))
+    selectedScanRoots.value = kept.length > 0 ? kept : [...roots]
+    // 不被需要的包两步各自维护勾选；新增库根时同步补上，避免默认漏扫
+    const syncUnused = (value: string[]): string[] => {
+      const keptUnused = value.filter((root) => present.has(root))
+      return keptUnused.length > 0 || roots.length === 0 ? keptUnused : [...roots]
+    }
+    unusedScanRoots.value = syncUnused(unusedScanRoots.value)
+    unusedSourceRoots.value = syncUnused(unusedSourceRoots.value)
+  },
+  { deep: true }
+)
 
 function rootName(path: string): string {
   const parts = path.replace(/\\/g, '/').split('/').filter(Boolean)
@@ -160,26 +452,440 @@ function selectAllSourceRoots(on: boolean): void {
   unusedSourceRoots.value = on ? [...appStore.gameRoots] : []
 }
 
-async function loadStale(): Promise<void> {
-  staleLoading.value = true
+async function loadOldVersions(): Promise<void> {
+  oldLoading.value = true
+  oldComputing.value = true
+  const token = ++oldLoadToken
   try {
-    stale.value = await findStaleVersions(appStore.activeGameRoot || undefined)
+    const groups = await findOldVersionGroups(
+      effectiveScanRoots.value.length > 0 ? effectiveScanRoots.value : undefined,
+      effectiveOldSourceRoots.value
+    )
+    if (token !== oldLoadToken) return
+    oldGroups.value = groups
+    oldSelected.value = []
+    oldComputing.value = false
+    oldLoading.value = false
+    void loadOldThumbs(groups, token)
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
-    staleLoading.value = false
+    if (token === oldLoadToken) {
+      oldLoading.value = false
+      oldComputing.value = false
+    }
   }
 }
 
 async function loadUnused(): Promise<void> {
   unusedLoading.value = true
   try {
-    unused.value = await findUnusedPackages(appStore.activeGameRoot || undefined)
+    const roots =
+      unusedScanRoots.value.length > 0
+        ? unusedScanRoots.value
+        : effectiveScanRoots.value.length > 0
+          ? effectiveScanRoots.value
+          : undefined
+    unused.value = await findUnusedPackages(
+      roots,
+      unusedSourceRoots.value,
+      unusedConsiderPreset.value
+    )
+    message.success(t('pages.sweep.unusedFound', { n: unused.value.length }))
+    unusedSelected.value = []
+    unusedPage.value = 1
+    unusedThumbs.value = {}
+    void loadUnusedThumbs()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
     unusedLoading.value = false
   }
+}
+
+// ── 不被需要的包：结果列表（原版 ListView） ─────────────────────
+// 搜索 / 类型 / 目录筛选 + 20/页分页 + 当前页全选 + 批量移走 / 删除 + 详情抽屉。
+
+const unusedSearchText = ref('')
+const unusedSearchDraft = ref('')
+const showUnusedSearch = ref(false)
+const unusedCategories = ref<string[]>([])
+const unusedFolders = ref<string[]>([])
+const unusedPage = ref(1)
+const unusedPageSize = ref(20)
+const unusedSelected = ref<string[]>([])
+const unusedThumbs = ref<Record<string, string>>({})
+const unusedThumbVersion = ref(0)
+let unusedThumbToken = 0
+const showUnusedDelete = ref(false)
+const unusedDeleting = ref(false)
+const showUnusedMove = ref(false)
+const unusedMoving = ref(false)
+const unusedMoveTarget = ref('')
+
+const unusedByPath = computed(() => new Map(unused.value.map((row) => [row.filePath, row])))
+const unusedSelectedSet = computed(() => new Set(unusedSelected.value))
+const unusedSelectedBytes = computed(() =>
+  unusedSelected.value.reduce((sum, path) => sum + (unusedByPath.value.get(path)?.size ?? 0), 0)
+)
+
+function normalizeUnusedCategory(category: string | undefined): string {
+  const key = (category ?? '').toLowerCase()
+  return key in VAR_CATEGORY_COLORS ? key : 'other'
+}
+
+const unusedCategoryOptions = computed(() => {
+  const set = new Set<string>()
+  for (const row of unused.value) set.add(normalizeUnusedCategory(row.category))
+  return [...set]
+    .sort(
+      (a, b) =>
+        VAR_CATEGORY_ORDER.indexOf(a as VarCategory) -
+        VAR_CATEGORY_ORDER.indexOf(b as VarCategory)
+    )
+    .map((value) => ({ label: t(`pages.varfile.categories.${value}`), value }))
+})
+
+/** 库根下的 AddonPackages 根 + 每个包的祖先目录，作为目录筛选选项。 */
+function addonRootOf(filePath: string): { root: string; rel: string } | null {
+  const normalized = filePath.replace(/\//g, '\\')
+  const marker = '\\addonpackages\\'
+  const index = normalized.toLowerCase().indexOf(marker)
+  if (index < 0) return null
+  return {
+    root: normalized.slice(0, index + marker.length - 1),
+    rel: normalized.slice(index + marker.length)
+  }
+}
+
+function folderLabel(folder: string): string {
+  const found = addonRootOf(`${folder}\\placeholder.var`)
+  if (!found) return folder
+  const gameRoot = folder.slice(0, folder.length - found.root.length).replace(/[\\/]+$/, '')
+  const rel = folder.slice(found.root.length).replace(/^\\/, '')
+  const prefix = gameRoot ? `${rootName(gameRoot)} / ` : ''
+  return `${prefix}${rel || 'AddonPackages'}`
+}
+
+const unusedFolderOptions = computed(() => {
+  const set = new Set<string>()
+  for (const row of unused.value) {
+    const found = addonRootOf(row.filePath)
+    if (!found) {
+      const index = row.filePath.replace(/\//g, '\\').lastIndexOf('\\')
+      if (index > 0) set.add(row.filePath.slice(0, index))
+      continue
+    }
+    set.add(found.root)
+    const parts = found.rel.split('\\')
+    parts.pop()
+    let current = found.root
+    for (const part of parts) {
+      current = `${current}\\${part}`
+      set.add(current)
+    }
+  }
+  return [...set]
+    .sort((a, b) => a.localeCompare(b))
+    .map((value) => ({ label: folderLabel(value), value }))
+})
+
+const unusedHasFilter = computed(
+  () =>
+    unusedSearchText.value.trim() !== '' ||
+    unusedCategories.value.length > 0 ||
+    unusedFolders.value.length > 0
+)
+
+const unusedFiltered = computed(() => {
+  let rows = unused.value
+  const search = unusedSearchText.value.trim().toLowerCase()
+  if (search) rows = rows.filter((row) => row.fileName.toLowerCase().includes(search))
+  if (unusedCategories.value.length > 0) {
+    rows = rows.filter((row) =>
+      unusedCategories.value.includes(normalizeUnusedCategory(row.category))
+    )
+  }
+  if (unusedFolders.value.length > 0) {
+    rows = rows.filter((row) => underDir(row.filePath, unusedFolders.value) >= 0)
+  }
+  return rows
+})
+
+const unusedPageCount = computed(() =>
+  Math.max(1, Math.ceil(unusedFiltered.value.length / unusedPageSize.value))
+)
+const unusedPageRows = computed(() => {
+  const start = (unusedPage.value - 1) * unusedPageSize.value
+  return unusedFiltered.value.slice(start, start + unusedPageSize.value)
+})
+const unusedPageSelectedCount = computed(
+  () => unusedPageRows.value.filter((row) => unusedSelectedSet.value.has(row.filePath)).length
+)
+const unusedPageAllSelected = computed(
+  () =>
+    unusedPageRows.value.length > 0 &&
+    unusedPageSelectedCount.value === unusedPageRows.value.length
+)
+const unusedPageIndeterminate = computed(
+  () =>
+    unusedPageSelectedCount.value > 0 &&
+    unusedPageSelectedCount.value < unusedPageRows.value.length
+)
+
+watch([unusedSearchText, unusedCategories, unusedFolders, unusedPageSize], () => {
+  unusedPage.value = 1
+})
+watch(unusedPageCount, (count) => {
+  if (unusedPage.value > count) unusedPage.value = count
+})
+watch(unusedPageRows, () => void loadUnusedThumbs(), { immediate: true })
+
+function unusedThumbOf(filePath: string): string | undefined {
+  void unusedThumbVersion.value
+  return unusedThumbs.value[filePath]
+}
+
+async function loadUnusedThumbs(): Promise<void> {
+  const token = ++unusedThumbToken
+  const next = { ...unusedThumbs.value }
+  const pending = unusedPageRows.value.filter((row) => !next[row.filePath])
+  await mapConcurrent(pending, 5, async (row) => {
+    if (token !== unusedThumbToken) return
+    try {
+      const res = (await api.var.thumbnail(row.filePath)) as {
+        base64: string
+        mime: string
+      } | null
+      if (res) next[row.filePath] = `data:${res.mime};base64,${res.base64}`
+    } catch {
+      // 单张失败保留占位
+    }
+  })
+  if (token === unusedThumbToken) {
+    unusedThumbs.value = next
+    unusedThumbVersion.value += 1
+  }
+}
+
+function categoryColor(category: string | undefined): string {
+  return (
+    VAR_CATEGORY_COLORS[normalizeUnusedCategory(category) as VarCategory] ??
+    VAR_CATEGORY_COLORS.other
+  )
+}
+
+function setUnusedSelection(filePath: string, on: boolean): void {
+  const next = new Set(unusedSelected.value)
+  if (on) next.add(filePath)
+  else next.delete(filePath)
+  unusedSelected.value = [...next]
+}
+
+function toggleUnusedPage(on: boolean): void {
+  const next = new Set(unusedSelected.value)
+  for (const row of unusedPageRows.value) {
+    if (on) next.add(row.filePath)
+    else next.delete(row.filePath)
+  }
+  unusedSelected.value = [...next]
+}
+
+/** 原版「全选当前结果」：只在有筛选条件时可用，避免一键选中整个库。 */
+function selectAllUnusedResults(): void {
+  if (!unusedHasFilter.value) return
+  unusedSelected.value = unusedFiltered.value.map((row) => row.filePath)
+}
+
+function clearUnusedSelection(): void {
+  unusedSelected.value = []
+}
+
+function invertUnusedSelection(): void {
+  const next = new Set(unusedSelected.value)
+  for (const row of unusedFiltered.value) {
+    if (next.has(row.filePath)) next.delete(row.filePath)
+    else next.add(row.filePath)
+  }
+  unusedSelected.value = [...next]
+}
+
+function openUnusedSearch(): void {
+  unusedSearchDraft.value = unusedSearchText.value
+  showUnusedSearch.value = true
+}
+
+function applyUnusedSearch(): void {
+  unusedSearchText.value = unusedSearchDraft.value.trim()
+  showUnusedSearch.value = false
+}
+
+function clearUnusedSearch(): void {
+  unusedSearchText.value = ''
+  unusedSearchDraft.value = ''
+}
+
+function openUnusedDelete(): void {
+  if (unusedSelected.value.length === 0) return
+  showUnusedDelete.value = true
+}
+
+async function confirmUnusedDelete(): Promise<void> {
+  if (unusedSelected.value.length === 0) return
+  unusedDeleting.value = true
+  try {
+    const result = (await api.fs.deleteFilesDetailed([...unusedSelected.value])) as {
+      path: string
+      ok: boolean
+      missing?: boolean
+      reason?: string
+    }[]
+    const removed = result.filter((row) => row.ok || row.missing).map((row) => row.path)
+    const failed = result.filter((row) => !row.ok && !row.missing)
+    await forgetPackagesByPath(removed)
+    showUnusedDelete.value = false
+    unusedSelected.value = []
+    if (failed.length > 0) {
+      message.error(t('pages.sweep.deletePartial', { deleted: removed.length, failed: failed.length }))
+    } else {
+      message.success(t('pages.sweep.unusedDeleted', { n: removed.length }))
+    }
+    await loadUnused()
+    await appStore.refreshDatabaseCount()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    unusedDeleting.value = false
+  }
+}
+
+function openUnusedMove(): void {
+  if (unusedSelected.value.length === 0) return
+  unusedMoveTarget.value =
+    appStore.gameRoots.find((root) => root !== appStore.activeGameRoot) ??
+    appStore.gameRoots[0] ??
+    ''
+  showUnusedMove.value = true
+}
+
+async function confirmUnusedMove(): Promise<void> {
+  if (!unusedMoveTarget.value || unusedSelected.value.length === 0) return
+  unusedMoving.value = true
+  try {
+    const target = `${unusedMoveTarget.value.replace(/[\\/]+$/, '')}\\AddonPackages`
+    const selected = [...unusedSelected.value]
+    const items = selected.map((from) => ({ from, to: `${target}\\${basename(from)}` }))
+    const result = (await api.fs.moveFiles(items)) as {
+      done: number
+      skipped: number
+      failed: { path: string; reason: string }[]
+    }
+    const failed = new Set(result.failed.map((row) => row.path))
+    await forgetPackagesByPath(selected.filter((path) => !failed.has(path)))
+    showUnusedMove.value = false
+    unusedSelected.value = []
+    if (result.failed.length > 0) {
+      message.warning(
+        t('pages.sweep.oldMovePartial', { done: result.done, failed: result.failed.length })
+      )
+    } else {
+      message.success(t('pages.sweep.oldMoveSuccess', { n: result.done }))
+    }
+    await loadUnused()
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    unusedMoving.value = false
+  }
+}
+
+// ── 详情抽屉：复用 VAR 文件详情，依赖按需查 ─────────────────────
+const unusedDrawerOpen = ref(false)
+const unusedDrawerRow = ref<DrawerVarRow | null>(null)
+const unusedDrawerDeps = ref<string[]>([])
+const unusedDrawerDependents = ref<string[]>([])
+const unusedDrawerDepsLoading = ref(false)
+const unusedDrawerOwned = ref<Set<string>>(new Set())
+const unusedDrawerThumb = ref<string | undefined>(undefined)
+
+function toDrawerRow(row: UnusedPackageEntry): DrawerVarRow {
+  return {
+    creator: row.creator,
+    packageName: row.packageName,
+    version: row.version,
+    isLatest: row.isLatest,
+    filePath: row.filePath,
+    fileName: row.fileName,
+    size: row.size,
+    mtime: row.mtime,
+    contentTypes: row.contentTypes,
+    isSymlink: false,
+    isAddon: true,
+    category: normalizeUnusedCategory(row.category),
+    categoryList: [
+      ...new Set(
+        (row.categoryList ?? (row.category ? [row.category] : [])).map((value) =>
+          normalizeUnusedCategory(value)
+        )
+      )
+    ],
+    dependenciesCount: row.dependenciesCount,
+    requiredBy: row.requiredBy,
+    createTime: row.createTime,
+    parsingStatus: row.parsingStatus
+  }
+}
+
+async function openUnusedDrawer(row: UnusedPackageEntry): Promise<void> {
+  unusedDrawerRow.value = toDrawerRow(row)
+  unusedDrawerThumb.value = unusedThumbOf(row.filePath)
+  unusedDrawerDeps.value = []
+  unusedDrawerDependents.value = []
+  unusedDrawerDepsLoading.value = true
+  unusedDrawerOpen.value = true
+  try {
+    const [deps, dependents, all] = await Promise.all([
+      queryPackageDependencies([row.fileName]),
+      queryDependentsOf(row.fileName),
+      queryPackages()
+    ])
+    unusedDrawerDeps.value = deps.get(stemOf(row.fileName)) ?? []
+    unusedDrawerDependents.value = dependents
+    unusedDrawerOwned.value = new Set(
+      all.map((pkg) => stemOf(pkg.fileName).toLowerCase())
+    )
+  } catch {
+    unusedDrawerDeps.value = []
+    unusedDrawerDependents.value = []
+  } finally {
+    unusedDrawerDepsLoading.value = false
+  }
+}
+
+async function deleteFromUnusedDrawer(row: DrawerVarRow): Promise<void> {
+  try {
+    const result = (await api.fs.deleteFilesDetailed([row.filePath])) as {
+      ok: boolean
+      missing?: boolean
+    }[]
+    if (result.some((entry) => entry.ok || entry.missing)) {
+      await forgetPackagesByPath([row.filePath])
+      unusedDrawerOpen.value = false
+      await loadUnused()
+      message.success(t('pages.sweep.unusedDeleted', { n: 1 }))
+    }
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+async function rescanFromUnusedDrawer(): Promise<void> {
+  unusedDrawerOpen.value = false
+  await loadUnused()
+}
+
+function onUnusedAddToCollection(): void {
+  message.info(t('pages.sweep.unusedCollectionHint'))
 }
 
 // ── 变形分析（A6） ────────────────────────────────────────────────
@@ -195,9 +901,69 @@ interface MorphRow {
 }
 
 /** 原版变形标签是双视图（变形数量 / 重复变形）+ 数量阈值 + 白名单。 */
+const MORPH_THRESHOLD_KEY = 'vamtidy.sweep.morphThreshold'
+const MORPH_WHITELIST_KEY = 'vamtidy.sweep.morphWhitelist'
+
+function loadMorphThreshold(): number {
+  const parsed = Number(localStorage.getItem(MORPH_THRESHOLD_KEY))
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 300
+}
+
+function loadMorphWhitelist(): string[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(MORPH_WHITELIST_KEY) ?? '[]') as unknown
+    return Array.isArray(parsed)
+      ? parsed.filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+      : []
+  } catch {
+    return []
+  }
+}
+
 const morphView = ref<'count' | 'duplicate'>('count')
-const morphThreshold = ref(300)
-const morphWhitelist = ref<string[]>([])
+const morphThreshold = ref(loadMorphThreshold())
+const morphWhitelist = ref<string[]>(loadMorphWhitelist())
+const showWhitelist = ref(false)
+const whitelistInput = ref('')
+
+watch(morphThreshold, (value) => {
+  try {
+    localStorage.setItem(MORPH_THRESHOLD_KEY, String(value ?? 0))
+  } catch {
+    // 配额满/隐私模式：阈值丢失不影响扫描
+  }
+})
+
+function persistMorphWhitelist(): void {
+  try {
+    localStorage.setItem(MORPH_WHITELIST_KEY, JSON.stringify(morphWhitelist.value))
+  } catch {
+    // 同上
+  }
+}
+
+function addWhitelistEntry(): void {
+  const value = whitelistInput.value.trim().toLowerCase()
+  if (!value) return
+  if (!morphWhitelist.value.includes(value)) {
+    morphWhitelist.value = [...morphWhitelist.value, value]
+    persistMorphWhitelist()
+  }
+  whitelistInput.value = ''
+}
+
+function removeWhitelistEntry(value: string): void {
+  morphWhitelist.value = morphWhitelist.value.filter((entry) => entry !== value)
+  persistMorphWhitelist()
+}
+
+function isWhitelistedMorph(key: string): boolean {
+  const lower = key.toLowerCase()
+  const name = lower.split('/').pop() ?? lower
+  return morphWhitelist.value.some(
+    (entry) => entry === lower || entry === name || lower.endsWith(`/${entry}`)
+  )
+}
 
 const filteredMorphRows = computed(() =>
   morphRows.value.filter((row) => row.summary.morphCount >= morphThreshold.value)
@@ -221,16 +987,31 @@ function toggleMorph(varPath: string): void {
     : [...expandedMorph.value, varPath]
 }
 
+async function listMorphCandidates(): Promise<{ varPath: string; fileName: string }[]> {
+  const roots = effectiveScanRoots.value
+  if (roots.length === 0) return []
+  const lists = await Promise.all(
+    roots.map((root) =>
+      api.var.listMorphPackages(root).catch(() => {
+        message.error(t('pages.sweep.morphRootFailed', { root: rootName(root) }))
+        return [] as { varPath: string; fileName: string }[]
+      })
+    )
+  )
+  const byPath = new Map<string, { varPath: string; fileName: string }>()
+  for (const list of lists) for (const row of list) if (!byPath.has(row.varPath)) byPath.set(row.varPath, row)
+  return [...byPath.values()].sort((a, b) => a.fileName.localeCompare(b.fileName))
+}
+
 async function runMorphScan(): Promise<void> {
-  const root = appStore.activeGameRoot
-  if (!root) return
+  if (effectiveScanRoots.value.length === 0) {
+    message.warning(t('pages.sweep.needRoot'))
+    return
+  }
   morphRunning.value = true
   try {
     // 复用清单缓存列出候选包（与服饰索引同一条 walk）
-    const candidates = (await api.var.listMorphPackages(root)) as {
-      varPath: string
-      fileName: string
-    }[]
+    const candidates = await listMorphCandidates()
     if (candidates.length === 0) {
       morphRows.value = []
       return
@@ -275,6 +1056,173 @@ async function runMorphScan(): Promise<void> {
   } finally {
     morphRunning.value = false
     morphProgress.value = null
+  }
+}
+
+// ── 重复变形（原版 useMorphDupScan + hashMorphVmb 语义） ─────────────
+
+type MorphDupType = 'identical' | 'conflict'
+type MorphDupGender = 'female' | 'male' | 'other'
+
+interface MorphDupOccurrence {
+  varPath: string
+  fileName: string
+  key: string
+  crc: number
+  size: number
+  gender: MorphDupGender
+}
+
+interface MorphDupGroup {
+  key: string
+  /** 同一相对路径出现多次：内容相同 / 同名冲突 */
+  type: MorphDupType
+  gender: MorphDupGender
+  occurrences: MorphDupOccurrence[]
+  totalSize: number
+}
+
+const morphDupGroups = ref<MorphDupGroup[]>([])
+const morphDupRunning = ref(false)
+const morphDupProgress = ref<{ done: number; total: number; current: string } | null>(null)
+const morphDupType = ref<'all' | MorphDupType>('all')
+const morphDupGender = ref<'all' | MorphDupGender>('all')
+const morphDupSearch = ref('')
+const morphDupQuery = ref('')
+const expandedDupGroups = ref<string[]>([])
+let morphDupSearchTimer: ReturnType<typeof setTimeout> | null = null
+
+watch(morphDupSearch, (value) => {
+  if (morphDupSearchTimer) clearTimeout(morphDupSearchTimer)
+  morphDupSearchTimer = setTimeout(() => {
+    morphDupQuery.value = value.trim().toLowerCase()
+  }, 300)
+})
+
+const morphDupPercent = computed(() => {
+  const progress = morphDupProgress.value
+  if (!progress || progress.total === 0) return null
+  return Math.round((progress.done / progress.total) * 100)
+})
+
+const filteredMorphDupGroups = computed(() => {
+  const query = morphDupQuery.value
+  return morphDupGroups.value.filter((group) => {
+    if (morphDupType.value !== 'all' && group.type !== morphDupType.value) return false
+    if (morphDupGender.value !== 'all' && group.gender !== morphDupGender.value) return false
+    if (!query) return true
+    return (
+      group.key.toLowerCase().includes(query) ||
+      group.occurrences.some((occurrence) => occurrence.fileName.toLowerCase().includes(query))
+    )
+  })
+})
+
+const morphDupTypeOptions = computed(() => [
+  {
+    label: `${t('pages.sweep.morphDupAllTypes')} (${morphDupGroups.value.length})`,
+    value: 'all'
+  },
+  {
+    label: `${t('pages.sweep.morphDupIdentical')} (${morphDupGroups.value.filter((group) => group.type === 'identical').length})`,
+    value: 'identical'
+  },
+  {
+    label: `${t('pages.sweep.morphDupConflict')} (${morphDupGroups.value.filter((group) => group.type === 'conflict').length})`,
+    value: 'conflict'
+  }
+])
+
+const morphDupGenderOptions = computed(() => [
+  { label: t('pages.sweep.morphDupAllGenders'), value: 'all' },
+  { label: t('pages.sweep.morphDupFemale'), value: 'female' },
+  { label: t('pages.sweep.morphDupMale'), value: 'male' },
+  { label: t('pages.sweep.morphDupOther'), value: 'other' }
+])
+
+function morphGenderOf(key: string): MorphDupGender {
+  const lower = key.toLowerCase()
+  if (lower.startsWith('female')) return 'female'
+  if (lower.startsWith('male')) return 'male'
+  return 'other'
+}
+
+function toggleDupGroup(key: string): void {
+  expandedDupGroups.value = expandedDupGroups.value.includes(key)
+    ? expandedDupGroups.value.filter((entry) => entry !== key)
+    : [...expandedDupGroups.value, key]
+}
+
+/**
+ * 重复变形扫描：逐个包读 `.vmb` 的中央目录 CRC32/size，按相对 key 分组。
+ * CRC32 + size 相同即内容相同（zip 条目 CRC 就是内容校验），不同则是同名冲突；
+ * 这与原版「先用指纹分组、再按需 hash」的判定一致，但不必读 28k 个 `.vmb` 内容。
+ */
+async function runMorphDupScan(): Promise<void> {
+  if (effectiveScanRoots.value.length === 0) {
+    message.warning(t('pages.sweep.needRoot'))
+    return
+  }
+  morphDupRunning.value = true
+  morphDupGroups.value = []
+  expandedDupGroups.value = []
+  try {
+    const candidates = await listMorphCandidates()
+    if (candidates.length === 0) return
+    morphDupProgress.value = { done: 0, total: candidates.length, current: candidates[0]?.fileName ?? '' }
+    const byKey = new Map<string, MorphDupOccurrence[]>()
+    let done = 0
+    await mapConcurrent(candidates, 6, async (candidate) => {
+      try {
+        const scan = await api.var.scanMorphFingerprints(candidate.varPath)
+        if (scan.ok) {
+          for (const morph of scan.morphs) {
+            if (isWhitelistedMorph(morph.key)) continue
+            const bucket = byKey.get(morph.key) ?? []
+            bucket.push({
+              varPath: candidate.varPath,
+              fileName: candidate.fileName,
+              key: morph.key,
+              crc: morph.crc,
+              size: morph.size,
+              gender: morphGenderOf(morph.key)
+            })
+            byKey.set(morph.key, bucket)
+          }
+        }
+      } catch {
+        // 单个坏包跳过
+      } finally {
+        done += 1
+        morphDupProgress.value = {
+          done,
+          total: candidates.length,
+          current: candidate.fileName
+        }
+      }
+    })
+
+    const groups: MorphDupGroup[] = []
+    for (const [key, occurrences] of byKey) {
+      if (occurrences.length < 2) continue
+      const variants = new Set(occurrences.map((row) => `${row.crc}:${row.size}`))
+      groups.push({
+        key,
+        type: variants.size > 1 ? 'conflict' : 'identical',
+        gender: morphGenderOf(key),
+        occurrences: [...occurrences].sort((a, b) => a.fileName.localeCompare(b.fileName)),
+        totalSize: occurrences.reduce((sum, row) => sum + row.size, 0)
+      })
+    }
+    morphDupGroups.value = groups.sort((a, b) => {
+      if (a.type !== b.type) return a.type === 'conflict' ? -1 : 1
+      return a.key.localeCompare(b.key)
+    })
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    morphDupRunning.value = false
+    morphDupProgress.value = null
   }
 }
 
@@ -570,6 +1518,8 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   classifyController?.abort()
+  if (morphDupSearchTimer) clearTimeout(morphDupSearchTimer)
+  morphDupSearchTimer = null
   stopTransferProgress?.()
   stopTransferProgress = null
 })
@@ -674,8 +1624,6 @@ function confirmUndoClassify(): void {
 }
 
 watch(activeTab, (tab) => {
-  if (tab === 'old' && stale.value.length === 0 && !staleLoading.value) void loadStale()
-  if (tab === 'unused' && unused.value.length === 0 && !unusedLoading.value) void loadUnused()
   if (tab === 'classify') void loadClassifyLedger()
 })
 
@@ -913,10 +1861,16 @@ function fileSize(file: LibraryVarFile): string {
 async function startScan(): Promise<void> {
   const root = appStore.activeGameRoot
   if (!root) return
+  const roots = effectiveScanRoots.value
+  if (roots.length === 0) {
+    message.warning(t('pages.sweep.needRoot'))
+    return
+  }
   selectedIds.value = []
   expandedIds.value = []
   try {
-    const result = await libraryStore.scan(
+    const result = await libraryStore.scanRoots(
+      roots,
       root,
       {
         includeOldVersions: scanOldVersions.value,
@@ -1002,6 +1956,9 @@ watch(
     scanned.value = false
     showDiff.value = false
     diffGroup.value = null
+    oldGroups.value = []
+    oldSelected.value = []
+    oldThumbs.value = {}
   }
 )
 </script>
@@ -1043,10 +2000,10 @@ watch(
             <template #icon><NIcon :size="15"><AppIcon name="search" /></NIcon></template>
             {{ t('pages.sweep.scanStart') }}
           </NButton>
-          <NButton class="sweep__scan-scope" :disabled="!hasRoot">
+          <NButton class="sweep__scan-scope" :disabled="!hasRoot" @click="showScanScope = true">
             {{ t('pages.sweep.scanScope') }}
             {{ t('pages.sweep.scopeSelectedPrefix') }}
-            <span class="sweep__scope-num vt-num">{{ appStore.gameRoots.length || 0 }}</span>
+            <span class="sweep__scope-num vt-num">{{ effectiveScanRoots.length }}</span>
             {{ t('pages.sweep.scopeSelectedSuffix') }}
           </NButton>
         </div>
@@ -1337,19 +2294,19 @@ watch(
           <NButton
             type="primary"
             class="sweep__scan-start"
-            :loading="staleLoading"
+            :loading="oldLoading"
             :disabled="!hasRoot"
-            @click="loadStale"
+            @click="loadOldVersions"
           >
             <template #icon><NIcon :size="15"><AppIcon name="search" /></NIcon></template>
             {{ t('pages.sweep.scanStart') }}
           </NButton>
-          <NButton class="sweep__scan-scope" :disabled="!hasRoot">
-            {{ t('pages.sweep.scanScope') }}
+          <NButton class="sweep__scan-scope" :disabled="!hasRoot" @click="showOldScanOptions = true">
+            {{ t('pages.sweep.scanOptions') }}
           </NButton>
           <span class="sweep__scope-inline">
             {{ t('pages.sweep.scopeSelectedPrefix') }}
-            <span class="vt-num">{{ appStore.gameRoots.length || 0 }}</span>
+            <span class="vt-num">{{ effectiveScanRoots.length }}</span>
             {{ t('pages.sweep.scopeSelectedSuffix') }}
           </span>
         </div>
@@ -1360,66 +2317,98 @@ watch(
         <Panel class="sweep__old-left">
           <div class="sweep__old-head">
             <span class="sweep__old-title">
-              {{ t('pages.sweep.oldScanResult', { n: stale.length }) }}
+              {{ t('pages.sweep.oldScanResult', { n: oldGroups.length }) }}
             </span>
             <div class="sweep__old-head-actions">
-              <NButton size="small" secondary @click="showRules = true">
+              <NButton size="small" secondary @click="showOldRules = true">
                 {{ t('pages.sweep.selectRules') }}
               </NButton>
-              <NButton size="small" secondary :disabled="stale.length === 0" @click="selectAllStale">
-                {{ t('pages.sweep.oldPickOne') }}
-              </NButton>
+              <NTooltip trigger="hover" :disabled="oldGroups.length === 0">
+                <template #trigger>
+                  <NButton
+                    size="small"
+                    secondary
+                    :disabled="oldGroups.length === 0"
+                    @click="pickOldOne"
+                  >
+                    {{ t('pages.sweep.oldPickOne') }}
+                  </NButton>
+                </template>
+                {{ t('pages.sweep.oldPickOneHint') }}
+              </NTooltip>
             </div>
           </div>
 
           <div class="sweep__old-body">
-            <div v-if="stale.length > 0" class="sweep__list">
-              <div v-for="entry in stale" :key="entry.stale[0].fileName" class="sweep__morph">
-                <div class="sweep__morph-row">
-                  <NCheckbox
-                    :checked="staleSelected.includes(entry.stale[0].filePath)"
-                    class="sweep__morph-check"
-                    :aria-label="entry.stale[0].fileName"
-                    @update:checked="toggleStale(entry.stale[0].filePath)"
+            <template v-if="oldGroups.length > 0">
+              <NAlert type="info" :bordered="false" class="sweep__old-info">
+                {{ t('pages.sweep.oldInfo') }}
+              </NAlert>
+
+              <Panel v-for="group in oldGroups" :key="group.key" class="sweep__old-group">
+                <div class="sweep__old-group-head">
+                  <img
+                    v-if="oldThumbOf(group.key)"
+                    :src="oldThumbOf(group.key)"
+                    class="sweep__old-thumb"
+                    alt=""
                   />
-                  <span class="sweep__morph-main">
-                    <span class="sweep__morph-title">
-                      <NTag size="small" :bordered="false" type="warning">
-                        {{ t('pages.sweep.oldTag') }}
-                      </NTag>
-                      <span class="sweep__morph-filename">
-                        {{ entry.stale[0].creator }}.{{ entry.stale[0].packageName }}
-                      </span>
-                    </span>
-                    <span class="sweep__morph-path">
-                      {{ t('pages.sweep.oldVersions', { list: entry.versions.join(' / ') }) }}
-                    </span>
+                  <span v-else class="sweep__old-thumb sweep__old-thumb--empty">
+                    <NIcon :size="28"><AppIcon name="cube" /></NIcon>
                   </span>
-                  <div class="sweep__morph-size vt-num">
-                    {{ formatBytes(entry.stale.reduce((sum, row) => sum + row.size, 0)) }}
+                  <div class="sweep__old-group-main">
+                    <div class="sweep__old-group-title-row">
+                      <span class="sweep__old-group-title" :title="group.key">{{ group.key }}</span>
+                      <div class="sweep__old-group-actions">
+                        <NButton size="small" @click="selectOldGroup(group)">
+                          {{ t('pages.sweep.oldSelectAll') }}
+                        </NButton>
+                        <NButton size="small" @click="invertOldGroup(group)">
+                          {{ t('pages.sweep.oldInvert') }}
+                        </NButton>
+                      </div>
+                    </div>
+
+                    <div class="sweep__old-rows">
+                      <div
+                        v-for="row in group.versions"
+                        :key="row.filePath"
+                        class="sweep__old-row"
+                      >
+                        <NCheckbox
+                          :checked="oldSelected.includes(row.filePath)"
+                          :aria-label="row.fileName"
+                          @update:checked="toggleOld(row.filePath)"
+                        />
+                        <span class="sweep__old-row-name" :title="row.fileName">
+                          {{ row.fileName }}
+                        </span>
+                        <NTag v-if="oldComputing" size="small" type="info" :bordered="false">
+                          {{ t('pages.sweep.oldWaiting') }}
+                        </NTag>
+                        <template v-else>
+                          <NTag
+                            size="small"
+                            :bordered="false"
+                            :type="row.dependentCount === 0 ? 'warning' : undefined"
+                          >
+                            {{ t('pages.sweep.oldDependentCount', { n: row.dependentCount }) }}
+                          </NTag>
+                          <NTag
+                            v-if="row.dependentCount === 0"
+                            size="small"
+                            type="warning"
+                            :bordered="false"
+                          >
+                            {{ t('pages.sweep.oldNotNeeded') }}
+                          </NTag>
+                        </template>
+                      </div>
+                    </div>
                   </div>
                 </div>
-                <div class="sweep__occurrences">
-                  <button
-                    v-for="row in entry.stale"
-                    :key="row.filePath"
-                    type="button"
-                    class="sweep__occ"
-                    :class="{ 'sweep__occ--keeper': staleSelected.includes(row.filePath) }"
-                    :aria-pressed="staleSelected.includes(row.filePath)"
-                    @click="toggleStale(row.filePath)"
-                  >
-                    <span class="sweep__occ-main">
-                      <span class="sweep__occ-name">{{ row.fileName }}</span>
-                      <span class="sweep__occ-path">{{ row.filePath }}</span>
-                    </span>
-                    <span class="sweep__occ-meta">
-                      <span class="sweep__occ-size vt-num">{{ formatBytes(row.size) }}</span>
-                    </span>
-                  </button>
-                </div>
-              </div>
-            </div>
+              </Panel>
+            </template>
 
             <div v-else-if="!hasRoot" class="sweep__empty">
               <EmptyState
@@ -1449,32 +2438,34 @@ watch(
         <Panel class="sweep__old-right">
           <div class="sweep__old-head">
             <span class="sweep__old-title">
-              {{ t('pages.sweep.oldPrepared', { n: staleSelected.length }) }}
+              {{ t('pages.sweep.oldPrepared', { n: oldSelected.length }) }}
             </span>
           </div>
           <div class="sweep__old-actions">
-            <NButton size="small" :disabled="staleSelected.length === 0" @click="staleSelected = []">
+            <NButton size="small" :disabled="oldSelected.length === 0" @click="clearOldSelection">
               {{ t('pages.sweep.oldCancelAll') }}
             </NButton>
             <NButton
               size="small"
               type="error"
-              :disabled="staleSelected.length === 0"
+              :disabled="oldSelected.length === 0"
               :loading="deleting"
-              @click="deleteStaleSelected"
+              @click="confirmDeleteOld"
             >
               {{ t('pages.sweep.oldDeleteAll') }}
             </NButton>
-            <NButton size="small" disabled>{{ t('pages.sweep.oldMove') }}</NButton>
+            <NButton size="small" :disabled="oldSelected.length === 0" @click="openOldMove">
+              {{ t('pages.sweep.oldMove') }}
+            </NButton>
           </div>
 
           <div class="sweep__old-body">
-            <div v-if="staleSelected.length > 0" class="sweep__list">
-              <div v-for="path in staleSelected" :key="path" class="sweep__occ">
-                <span class="sweep__occ-main">
-                  <span class="sweep__occ-name">{{ path.split(/[\\/]/).pop() }}</span>
-                  <span class="sweep__occ-path">{{ path }}</span>
-                </span>
+            <div v-if="oldSelected.length > 0" class="sweep__old-prepared">
+              <div v-for="path in oldSelected" :key="path" class="sweep__old-prepared-row">
+                <span class="sweep__old-prepared-name" :title="path">{{ basename(path) }}</span>
+                <NButton size="tiny" @click="removeOldSelection(path)">
+                  {{ t('pages.sweep.oldRemove') }}
+                </NButton>
               </div>
             </div>
             <div v-else class="sweep__empty-hero sweep__empty-hero--compact">
@@ -1486,117 +2477,283 @@ watch(
       </div>
     </template>
 
-    <!-- ── 整理不被需要的包（原版：单卡「扫描选项」三步 + 开始计算） ── -->
+    <!-- ── 整理不被需要的包（原版：扫描选项卡 + 扫描结果列表） ── -->
     <template v-else-if="activeTab === 'unused'">
-      <Panel class="sweep__unused" padded>
-        <h3 class="sweep__panel-title">{{ t('pages.sweep.scanOptions') }}</h3>
+      <div class="sweep__unused-tab">
+        <Panel class="sweep__unused-options" padded>
+          <h3 class="sweep__panel-title">{{ t('pages.sweep.scanOptions') }}</h3>
 
-        <div class="sweep__step">
-          <p class="sweep__step-title">
-            <span class="sweep__step-num">1</span>
-            {{ t('pages.sweep.unusedStep1') }}
-            <span class="sweep__step-meta">
-              {{ t('pages.sweep.scopeSelectedPrefix') }}
-              <span class="sweep__scope-num vt-num">{{ appStore.gameRoots.length || 0 }}</span>
-              {{ t('pages.sweep.scopeSelectedSuffix') }}
-            </span>
-          </p>
-          <div class="sweep__step-box">
-            <div class="sweep__step-box-head">
-              <span class="sweep__hint">{{ t('pages.sweep.unusedStep1Hint') }}</span>
-              <div class="sweep__step-box-actions">
-                <NButton size="small" @click="selectAllRoots(true)">
-                  {{ t('pages.sweep.selectAllShort') }}
-                </NButton>
-                <NButton size="small" @click="selectAllRoots(false)">
-                  {{ t('pages.sweep.selectNoneShort') }}
-                </NButton>
+          <div class="sweep__step">
+            <p class="sweep__step-title">
+              <span class="sweep__step-num">1</span>
+              {{ t('pages.sweep.unusedStep1') }}
+              <span class="sweep__step-meta">
+                {{ t('pages.sweep.scopeSelectedPrefix') }}
+                <span class="sweep__scope-num vt-num">{{ appStore.gameRoots.length || 0 }}</span>
+                {{ t('pages.sweep.scopeSelectedSuffix') }}
+              </span>
+            </p>
+            <div class="sweep__step-box">
+              <div class="sweep__step-box-head">
+                <span class="sweep__hint">{{ t('pages.sweep.unusedStep1Hint') }}</span>
+                <div class="sweep__step-box-actions">
+                  <NButton size="small" @click="selectAllRoots(true)">
+                    {{ t('pages.sweep.selectAllShort') }}
+                  </NButton>
+                  <NButton size="small" @click="selectAllRoots(false)">
+                    {{ t('pages.sweep.selectNoneShort') }}
+                  </NButton>
+                </div>
               </div>
+              <NCheckbox
+                v-for="root in appStore.gameRoots"
+                :key="root"
+                :checked="unusedScanRoots.includes(root)"
+                @update:checked="(on: boolean) => toggleRoot('scan', root, on)"
+              >
+                {{ rootName(root) }}
+              </NCheckbox>
             </div>
-            <NCheckbox
-              v-for="root in appStore.gameRoots"
-              :key="root"
-              :checked="unusedScanRoots.includes(root)"
-              @update:checked="(on: boolean) => toggleRoot('scan', root, on)"
-            >
-              {{ rootName(root) }}
+          </div>
+
+          <div class="sweep__step">
+            <p class="sweep__step-title">
+              <span class="sweep__step-num">2</span>
+              {{ t('pages.sweep.unusedStep2') }}
+              <span class="sweep__step-meta">
+                {{ t('pages.sweep.scopeSelectedPrefix') }}
+                <span class="sweep__scope-num vt-num">{{ unusedSourceRoots.length }}</span>
+                {{ t('pages.sweep.scopeSelectedSuffix') }}
+              </span>
+            </p>
+            <div class="sweep__step-box">
+              <div class="sweep__step-box-head">
+                <span class="sweep__hint">{{ t('pages.sweep.unusedStep2Hint') }}</span>
+                <div class="sweep__step-box-actions">
+                  <NButton size="small" @click="selectAllSourceRoots(true)">
+                    {{ t('pages.sweep.selectAllShort') }}
+                  </NButton>
+                  <NButton size="small" @click="selectAllSourceRoots(false)">
+                    {{ t('pages.sweep.selectNoneShort') }}
+                  </NButton>
+                </div>
+              </div>
+              <NCheckbox
+                v-for="root in appStore.gameRoots"
+                :key="root"
+                :checked="unusedSourceRoots.includes(root)"
+                @update:checked="(on: boolean) => toggleRoot('source', root, on)"
+              >
+                {{ rootName(root) }}
+              </NCheckbox>
+            </div>
+          </div>
+
+          <div class="sweep__step">
+            <p class="sweep__step-title">
+              <span class="sweep__step-num">3</span>
+              {{ t('pages.sweep.unusedStep3') }}
+            </p>
+            <NCheckbox v-model:checked="unusedConsiderPreset">
+              {{ t('pages.sweep.unusedStep3Hint') }}
             </NCheckbox>
           </div>
-        </div>
 
-        <div class="sweep__step">
-          <p class="sweep__step-title">
-            <span class="sweep__step-num">2</span>
-            {{ t('pages.sweep.unusedStep2') }}
-            <span class="sweep__step-meta">
-              {{ t('pages.sweep.scopeSelectedPrefix') }}
-              <span class="sweep__scope-num vt-num">{{ unusedSourceRoots.length }}</span>
-              {{ t('pages.sweep.scopeSelectedSuffix') }}
-            </span>
-          </p>
-          <div class="sweep__step-box">
-            <div class="sweep__step-box-head">
-              <span class="sweep__hint">{{ t('pages.sweep.unusedStep2Hint') }}</span>
-              <div class="sweep__step-box-actions">
-                <NButton size="small" @click="selectAllSourceRoots(true)">
-                  {{ t('pages.sweep.selectAllShort') }}
-                </NButton>
-                <NButton size="small" @click="selectAllSourceRoots(false)">
-                  {{ t('pages.sweep.selectNoneShort') }}
-                </NButton>
+          <div class="sweep__step-actions">
+            <NButton
+              type="primary"
+              :loading="unusedLoading"
+              :disabled="!hasRoot"
+              @click="loadUnused"
+            >
+              {{ t('pages.sweep.startCalc') }}
+            </NButton>
+          </div>
+        </Panel>
+
+        <!-- 扫描结果（原版 ListView）：筛选 + 分页 + 勾选 + 批量移走/删除 -->
+        <Panel v-if="unused.length > 0" class="sweep__unused-results">
+          <div class="sweep__unused-head">
+            <div class="sweep__unused-head-left">
+              <span class="sweep__unused-title">
+                {{ t('pages.sweep.unusedResultTitle') }}
+              </span>
+              <div class="sweep__unused-select-actions">
+                <NTooltip trigger="hover">
+                  <template #trigger>
+                    <NButton
+                      size="small"
+                      :disabled="!unusedHasFilter"
+                      @click="selectAllUnusedResults"
+                    >
+                      {{ t('pages.sweep.unusedSelectAllResults') }}
+                    </NButton>
+                  </template>
+                  {{
+                    unusedHasFilter
+                      ? t('pages.sweep.unusedSelectAllTooltip')
+                      : t('pages.sweep.unusedSelectAllDisabledTooltip')
+                  }}
+                </NTooltip>
+                <NTooltip trigger="hover">
+                  <template #trigger>
+                    <NButton size="small" @click="invertUnusedSelection">
+                      {{ t('pages.sweep.unusedInvert') }}
+                    </NButton>
+                  </template>
+                  {{ t('pages.sweep.unusedInvertTooltip') }}
+                </NTooltip>
+                <NTooltip trigger="hover">
+                  <template #trigger>
+                    <NButton size="small" @click="clearUnusedSelection">
+                      {{ t('pages.sweep.unusedDeselectAll') }}
+                    </NButton>
+                  </template>
+                  {{ t('pages.sweep.unusedDeselectAllTooltip') }}
+                </NTooltip>
               </div>
             </div>
-            <NCheckbox
-              v-for="root in appStore.gameRoots"
-              :key="root"
-              :checked="unusedSourceRoots.includes(root)"
-              @update:checked="(on: boolean) => toggleRoot('source', root, on)"
-            >
-              {{ rootName(root) }}
-            </NCheckbox>
-          </div>
-        </div>
-
-        <div class="sweep__step">
-          <p class="sweep__step-title">
-            <span class="sweep__step-num">3</span>
-            {{ t('pages.sweep.unusedStep3') }}
-          </p>
-          <NCheckbox v-model:checked="checkDependencies">
-            {{ t('pages.sweep.unusedStep3Hint') }}
-          </NCheckbox>
-        </div>
-
-        <div class="sweep__step-actions">
-          <NButton
-            type="primary"
-            :loading="unusedLoading"
-            :disabled="!hasRoot"
-            @click="loadUnused"
-          >
-            {{ t('pages.sweep.startCalc') }}
-          </NButton>
-        </div>
-
-        <div v-if="unused.length > 0" class="sweep__unused-result">
-          <div class="sweep__old-head">
-            <span class="sweep__old-title">
-              {{ t('pages.sweep.unusedCount', { n: unused.length, size: formatBytes(unusedBytes) }) }}
-            </span>
-          </div>
-          <div class="sweep__list">
-            <div v-for="row in unused" :key="row.filePath" class="sweep__occ">
-              <span class="sweep__occ-main">
-                <span class="sweep__occ-name">{{ row.fileName }}</span>
-                <span class="sweep__occ-path">{{ row.filePath }}</span>
-              </span>
-              <span class="sweep__occ-meta">
-                <span class="sweep__occ-size vt-num">{{ formatBytes(row.size) }}</span>
-              </span>
+            <div class="sweep__unused-head-actions">
+              <NButton
+                size="small"
+                :disabled="unusedSelected.length === 0 || unusedLoading"
+                @click="openUnusedMove"
+              >
+                {{ t('pages.sweep.unusedMoveSelected', { n: unusedSelected.length }) }}
+              </NButton>
+              <NButton
+                size="small"
+                type="primary"
+                :disabled="unusedSelected.length === 0 || unusedLoading"
+                @click="openUnusedDelete"
+              >
+                {{ t('pages.sweep.unusedDeleteSelected', { n: unusedSelected.length }) }}
+              </NButton>
             </div>
           </div>
-        </div>
-      </Panel>
+
+          <div class="sweep__unused-filters">
+            <NButton v-if="!unusedSearchText" size="small" @click="openUnusedSearch">
+              {{ t('pages.sweep.unusedSearch') }}
+            </NButton>
+            <NButton
+              v-else
+              size="small"
+              secondary
+              type="primary"
+              @click="clearUnusedSearch"
+            >
+              {{ t('pages.sweep.unusedSearchActive', { text: unusedSearchText }) }}
+            </NButton>
+            <NSelect
+              v-model:value="unusedCategories"
+              class="sweep__unused-category"
+              multiple
+              clearable
+              :options="unusedCategoryOptions"
+              :placeholder="t('pages.sweep.unusedFilterCategory')"
+            />
+            <NSelect
+              v-model:value="unusedFolders"
+              class="sweep__unused-folder"
+              multiple
+              clearable
+              filterable
+              :options="unusedFolderOptions"
+              :placeholder="t('pages.sweep.unusedFilterFolder')"
+            />
+          </div>
+
+          <div class="sweep__unused-summary">
+            <span class="sweep__unused-count">
+              {{ t('pages.sweep.unusedFound', { n: unused.length }) }}
+              <span v-if="unusedHasFilter">
+                {{ t('pages.sweep.unusedFiltered', { n: unusedFiltered.length }) }}
+              </span>
+            </span>
+            <span class="sweep__unused-selected">
+              {{ t('pages.sweep.unusedSelectedCount', { n: unusedSelected.length }) }}
+            </span>
+            <NPagination
+              v-model:page="unusedPage"
+              v-model:page-size="unusedPageSize"
+              :page-count="unusedPageCount"
+              :page-sizes="[20, 50, 100]"
+              show-quick-jumper
+              show-size-picker
+            />
+          </div>
+
+          <div class="sweep__unused-list">
+            <div v-if="unusedPageRows.length > 0" class="sweep__unused-page-select">
+              <NCheckbox
+                :checked="unusedPageAllSelected"
+                :indeterminate="unusedPageIndeterminate"
+                @update:checked="toggleUnusedPage"
+              >
+                {{ t('pages.sweep.unusedSelectPage') }}
+              </NCheckbox>
+            </div>
+
+            <div v-for="row in unusedPageRows" :key="row.filePath" class="sweep__unused-row">
+              <NCheckbox
+                :checked="unusedSelectedSet.has(row.filePath)"
+                size="large"
+                :aria-label="row.fileName"
+                @update:checked="(on: boolean) => setUnusedSelection(row.filePath, on)"
+              />
+              <img
+                v-if="unusedThumbOf(row.filePath)"
+                :src="unusedThumbOf(row.filePath)"
+                class="sweep__unused-thumb"
+                alt=""
+              />
+              <span v-else class="sweep__unused-thumb sweep__unused-thumb--empty">
+                <NIcon :size="24"><AppIcon name="cube" /></NIcon>
+              </span>
+              <div class="sweep__unused-row-main">
+                <div class="sweep__unused-row-title">
+                  <NTag
+                    size="small"
+                    :bordered="false"
+                    :color="{ color: categoryColor(row.category), textColor: '#fff' }"
+                    class="sweep__unused-category-tag"
+                  >
+                    {{ t(`pages.varfile.categories.${normalizeUnusedCategory(row.category)}`) }}
+                  </NTag>
+                  <strong class="sweep__unused-row-name" :title="row.fileName">
+                    {{ row.fileName }}
+                  </strong>
+                </div>
+                <span class="sweep__unused-row-path" :title="row.filePath">
+                  {{ row.filePath }}
+                </span>
+              </div>
+              <NButton size="small" @click="openUnusedDrawer(row)">
+                {{ t('pages.sweep.unusedDetail') }}
+              </NButton>
+            </div>
+
+            <div v-if="unusedPageRows.length === 0" class="sweep__unused-empty">
+              <EmptyState
+                :description="t('pages.sweep.unusedEmptyFiltered')"
+                :hint="t('pages.sweep.unusedEmptyFilteredHint')"
+              />
+            </div>
+          </div>
+
+          <div v-if="unusedPageRows.length > 0" class="sweep__unused-pagination">
+            <NPagination
+              v-model:page="unusedPage"
+              v-model:page-size="unusedPageSize"
+              :page-count="unusedPageCount"
+              :page-sizes="[20, 50, 100]"
+              show-quick-jumper
+              show-size-picker
+            />
+          </div>
+        </Panel>
+      </div>
     </template>
 
     <!-- ── 整理变形（原版：双视图分段 + 扫描选项卡（阈值/开始扫描/白名单）+ 空态） ── -->
@@ -1624,7 +2781,7 @@ watch(
         </button>
       </div>
 
-      <Panel class="sweep__morph-options">
+      <Panel v-if="morphView === 'count'" class="sweep__morph-options">
         <div class="sweep__morph-options-inner">
           <h3 class="sweep__panel-title">{{ t('pages.sweep.scanOptions') }}</h3>
           <div class="sweep__morph-threshold-row">
@@ -1647,12 +2804,12 @@ watch(
             >
               {{ t('pages.sweep.scanStart') }}
             </NButton>
-            <NButton secondary>{{ t('pages.sweep.morphWhitelist', { n: morphWhitelist.length }) }}</NButton>
+            <NButton secondary @click="showWhitelist = true">{{ t('pages.sweep.morphWhitelist', { n: morphWhitelist.length }) }}</NButton>
           </div>
         </div>
       </Panel>
 
-      <Panel class="sweep__result" padded>
+      <Panel v-if="morphView === 'count'" class="sweep__result" padded>
         <TaskProgress
           v-if="morphRunning && morphProgress"
           :percent="morphPercent"
@@ -1720,6 +2877,134 @@ watch(
           <p class="sweep__empty-hint">{{ t('pages.sweep.morphEmptyHint2') }}</p>
         </div>
       </Panel>
+
+      <template v-if="morphView === 'duplicate'">
+        <div class="sweep__scanbar">
+          <div class="sweep__scanbar-group">
+            <NButton
+              type="primary"
+              class="sweep__scan-start"
+              :loading="morphDupRunning"
+              :disabled="!hasRoot"
+              @click="runMorphDupScan"
+            >
+              <template #icon><NIcon :size="15"><AppIcon name="search" /></NIcon></template>
+              {{ t('pages.sweep.scanStart') }}
+            </NButton>
+            <NButton
+              class="sweep__scan-scope"
+              :disabled="!hasRoot"
+              @click="showScanScope = true"
+            >
+              {{ t('pages.sweep.scanScope') }}
+              {{ t('pages.sweep.scopeSelectedPrefix') }}
+              <span class="sweep__scope-num vt-num">{{ effectiveScanRoots.length }}</span>
+              {{ t('pages.sweep.scopeSelectedSuffix') }}
+            </NButton>
+          </div>
+          <div class="sweep__scanbar-spacer" />
+          <NInput
+            v-model:value="morphDupSearch"
+            class="sweep__dup-search"
+            clearable
+            :placeholder="t('pages.sweep.morphDupSearch')"
+          />
+          <NSelect
+            v-model:value="morphDupType"
+            class="sweep__dup-filter"
+            :options="morphDupTypeOptions"
+          />
+          <NSelect
+            v-model:value="morphDupGender"
+            class="sweep__dup-filter"
+            :options="morphDupGenderOptions"
+          />
+        </div>
+
+        <Panel class="sweep__result" padded>
+          <TaskProgress
+            v-if="morphDupRunning && morphDupProgress"
+            :percent="morphDupPercent"
+            :done="morphDupProgress.done"
+            :total="morphDupProgress.total"
+            :current="morphDupProgress.current"
+            :label="t('pages.sweep.morphDupScanning')"
+            :stoppable="false"
+          />
+
+          <div v-else-if="filteredMorphDupGroups.length > 0" class="sweep__list">
+            <div v-for="group in filteredMorphDupGroups" :key="group.key" class="sweep__morph">
+              <div class="sweep__morph-row">
+                <button type="button" class="sweep__morph-main" @click="toggleDupGroup(group.key)">
+                  <span class="sweep__morph-title">
+                    <NTag
+                      size="small"
+                      :bordered="false"
+                      :type="group.type === 'identical' ? 'default' : 'warning'"
+                    >
+                      {{
+                        group.type === 'identical'
+                          ? t('pages.sweep.morphDupIdentical')
+                          : t('pages.sweep.morphDupConflict')
+                      }}
+                    </NTag>
+                    <span class="sweep__morph-filename">{{ group.key }}</span>
+                  </span>
+                  <span class="sweep__morph-path">
+                    {{ t('pages.sweep.morphDupGroupMeta', { n: group.occurrences.length }) }}
+                  </span>
+                </button>
+                <div class="sweep__morph-count">
+                  <div class="sweep__morph-count-num vt-num">{{ group.occurrences.length }}</div>
+                  <div class="sweep__morph-count-label">{{ t('pages.sweep.morphDupCopies') }}</div>
+                </div>
+                <div class="sweep__morph-size vt-num">{{ formatBytes(group.totalSize) }}</div>
+              </div>
+
+              <div v-if="expandedDupGroups.includes(group.key)" class="sweep__occurrences">
+                <div
+                  v-for="occurrence in group.occurrences"
+                  :key="`${occurrence.varPath}::${occurrence.key}`"
+                  class="sweep__occ"
+                >
+                  <span class="sweep__occ-main">
+                    <span class="sweep__occ-name">{{ occurrence.fileName }}</span>
+                    <span class="sweep__occ-path">{{ occurrence.varPath }}</span>
+                  </span>
+                  <span class="sweep__occ-meta">
+                    <NTag size="small" :bordered="false">
+                      {{ t(`pages.sweep.morphDupGenders.${occurrence.gender}`) }}
+                    </NTag>
+                    <span class="sweep__occ-size vt-num">{{ formatBytes(occurrence.size) }}</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div v-else-if="!hasRoot" class="sweep__empty">
+            <EmptyState
+              :description="t('pages.sweep.needRoot')"
+              :hint="t('pages.sweep.needRootHint')"
+            >
+              <template #action>
+                <NButton type="primary" @click="router.push('/resources/libraryDir')">
+                  {{ t('pages.sweep.goLibrary') }}
+                </NButton>
+              </template>
+            </EmptyState>
+          </div>
+
+          <div v-else class="sweep__empty-hero">
+            <span class="sweep__empty-icon">
+              <NIcon :size="32"><AppIcon name="leaf" /></NIcon>
+            </span>
+            <h2 class="sweep__empty-title">{{ t('pages.sweep.morphDupEmptyTitle') }}</h2>
+            <p class="sweep__empty-hint">{{ t('pages.sweep.morphDupEmptyHint1') }}</p>
+            <p class="sweep__empty-hint">{{ t('pages.sweep.morphDupEmptyHint2') }}</p>
+          </div>
+        </Panel>
+      </template>
     </template>
 
     <!-- 按类型整理（K-3/K-4）：只读分析 + 方案预览；执行移动由 K-5 接入 -->
@@ -1919,11 +3204,322 @@ watch(
     <EmptyState v-else :description="t('pages.sweep.tabNotReady')" />
 
     <!-- 批量差异筛选（alignment-plan B6）：一次对比所选组并按状态筛 -->
-    <Panel v-if="groups.length > 0" class="sweep__batch">
+    <Panel v-if="activeTab === 'duplicate' && groups.length > 0" class="sweep__batch">
       <BatchDiffPanel :groups="groups" />
     </Panel>
 
     <VarDiffModal v-model:show="showDiff" :files="diffGroup?.files ?? []" />
+
+    <NModal
+      v-model:show="showScanScope"
+      preset="card"
+      :title="t('pages.sweep.scopeTitle')"
+      style="width: 460px"
+    >
+      <div class="sweep__scope-modal">
+        <p class="sweep__hint">{{ t('pages.sweep.scopeHint') }}</p>
+        <div class="sweep__scope-actions">
+          <NButton size="small" @click="selectAllScanRoots(true)">
+            {{ t('pages.sweep.selectAllShort') }}
+          </NButton>
+          <NButton size="small" @click="selectAllScanRoots(false)">
+            {{ t('pages.sweep.selectNoneShort') }}
+          </NButton>
+        </div>
+        <div v-if="appStore.gameRoots.length > 0" class="sweep__scope-list">
+          <NCheckbox
+            v-for="root in appStore.gameRoots"
+            :key="root"
+            :checked="selectedScanRoots.includes(root)"
+            @update:checked="(on: boolean) => toggleScanRoot(root, on)"
+          >
+            <span class="sweep__scope-root" :title="root">{{ rootName(root) }}</span>
+            <span class="sweep__scope-path">{{ root }}</span>
+          </NCheckbox>
+        </div>
+        <p v-else class="sweep__hint">{{ t('pages.sweep.scopeEmpty') }}</p>
+      </div>
+      <template #footer>
+        <div class="sweep__tolerance-footer">
+          <NButton size="small" type="primary" @click="showScanScope = false">
+            {{ t('pages.sweep.scopeApply') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 旧版本「扫描选项」：扫描范围 + 被需要来源（原版 ScanOptionsModal） -->
+    <NModal
+      v-model:show="showOldScanOptions"
+      preset="card"
+      :title="t('pages.sweep.scanOptions')"
+      style="width: 600px"
+    >
+      <div class="sweep__old-option">
+        <p class="sweep__old-option-title">{{ t('pages.sweep.oldScanRangeTitle') }}</p>
+        <p class="sweep__hint">{{ t('pages.sweep.oldScanRangeHint') }}</p>
+        <div class="sweep__scope-actions">
+          <NButton size="small" @click="selectAllScanRoots(true)">
+            {{ t('pages.sweep.selectAllShort') }}
+          </NButton>
+          <NButton size="small" @click="selectAllScanRoots(false)">
+            {{ t('pages.sweep.selectNoneShort') }}
+          </NButton>
+        </div>
+        <div v-if="appStore.gameRoots.length > 0" class="sweep__scope-list">
+          <NCheckbox
+            v-for="root in appStore.gameRoots"
+            :key="root"
+            :checked="selectedScanRoots.includes(root)"
+            @update:checked="(on: boolean) => toggleScanRoot(root, on)"
+          >
+            <span class="sweep__scope-root" :title="root">{{ rootName(root) }}</span>
+            <span class="sweep__scope-path">{{ root }}</span>
+          </NCheckbox>
+        </div>
+        <p v-else class="sweep__hint">{{ t('pages.sweep.scopeEmpty') }}</p>
+      </div>
+
+      <div class="sweep__old-option">
+        <p class="sweep__old-option-title">{{ t('pages.sweep.oldSourceRangeTitle') }}</p>
+        <p class="sweep__hint">{{ t('pages.sweep.oldSourceRangeHint') }}</p>
+        <div class="sweep__scope-actions">
+          <NButton size="small" @click="selectAllOldSourceRoots(true)">
+            {{ t('pages.sweep.selectAllShort') }}
+          </NButton>
+          <NButton size="small" @click="selectAllOldSourceRoots(false)">
+            {{ t('pages.sweep.selectNoneShort') }}
+          </NButton>
+        </div>
+        <div v-if="appStore.gameRoots.length > 0" class="sweep__scope-list">
+          <NCheckbox
+            v-for="root in appStore.gameRoots"
+            :key="root"
+            :checked="oldSourceRoots.includes(root)"
+            @update:checked="(on: boolean) => toggleOldSourceRoot(root, on)"
+          >
+            <span class="sweep__scope-root" :title="root">{{ rootName(root) }}</span>
+            <span class="sweep__scope-path">{{ root }}</span>
+          </NCheckbox>
+        </div>
+        <p v-else class="sweep__hint">{{ t('pages.sweep.scopeEmpty') }}</p>
+      </div>
+
+      <template #footer>
+        <div class="sweep__tolerance-footer">
+          <NButton size="small" type="primary" @click="showOldScanOptions = false">
+            {{ t('pages.sweep.oldRulesClose') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 旧版本「选择规则」：一键选择时排除的目录 -->
+    <NModal
+      v-model:show="showOldRules"
+      preset="card"
+      :title="t('pages.sweep.selectRules')"
+      style="width: 600px"
+    >
+      <div class="sweep__old-rules">
+        <p class="sweep__old-option-title">{{ t('pages.sweep.oldRulesTitle') }}</p>
+        <p v-if="oldExcludeDirs.length === 0" class="sweep__hint">
+          {{ t('pages.sweep.oldRulesEmpty') }}
+        </p>
+        <div v-else class="sweep__old-rules-list">
+          <div v-for="(dir, index) in oldExcludeDirs" :key="dir" class="sweep__old-rules-row">
+            <span class="sweep__old-rules-path" :title="dir">{{ dir }}</span>
+            <NButton size="small" @click="removeOldExcludeDir(index)">
+              {{ t('pages.sweep.oldRulesRemove') }}
+            </NButton>
+          </div>
+        </div>
+        <NButton size="small" @click="addOldExcludeDir">
+          + {{ t('pages.sweep.oldRulesAdd') }}
+        </NButton>
+      </div>
+      <template #footer>
+        <div class="sweep__tolerance-footer">
+          <NButton size="small" type="primary" @click="pickOldOne(); showOldRules = false">
+            {{ t('pages.sweep.oldPickOne') }}
+          </NButton>
+          <NButton size="small" @click="showOldRules = false">
+            {{ t('pages.sweep.oldRulesClose') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 旧版本「移动」：把准备删除的包移到另一个库根 -->
+    <NModal
+      v-model:show="showOldMove"
+      preset="card"
+      :title="t('pages.sweep.oldMove')"
+      style="width: 460px"
+    >
+      <p class="sweep__hint">{{ t('pages.sweep.oldMoveHint') }}</p>
+      <NSelect
+        v-model:value="oldMoveTarget"
+        :options="appStore.gameRoots.map((root) => ({ label: root, value: root }))"
+        :placeholder="t('pages.sweep.oldMoveTarget')"
+      />
+      <template #footer>
+        <div class="sweep__tolerance-footer">
+          <NButton size="small" @click="showOldMove = false">{{ t('common.cancel') }}</NButton>
+          <NButton
+            size="small"
+            type="primary"
+            :loading="oldMoving"
+            :disabled="!oldMoveTarget"
+            @click="confirmOldMove"
+          >
+            {{ t('common.confirm') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 不被需要的包：搜索 / 删除 / 移走 / 详情 -->
+    <NModal
+      v-model:show="showUnusedSearch"
+      preset="card"
+      :title="t('pages.sweep.unusedSearchTitle')"
+      style="width: 400px"
+    >
+      <NInput
+        v-model:value="unusedSearchDraft"
+        :placeholder="t('pages.sweep.unusedSearchPlaceholder')"
+        clearable
+        @keyup.enter="applyUnusedSearch"
+      />
+      <template #footer>
+        <div class="sweep__tolerance-footer">
+          <NButton size="small" @click="showUnusedSearch = false">
+            {{ t('common.cancel') }}
+          </NButton>
+          <NButton size="small" type="primary" @click="applyUnusedSearch">
+            {{ t('pages.sweep.unusedSearch') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <NModal
+      v-model:show="showUnusedDelete"
+      preset="card"
+      :title="t('pages.sweep.unusedDeleteTitle')"
+      style="width: 500px"
+      :mask-closable="false"
+    >
+      <NAlert
+        v-if="unusedSelected.length === unused.length && !unusedHasFilter"
+        type="error"
+        :bordered="false"
+        :title="t('pages.sweep.unusedDeleteWarningTitle')"
+        class="sweep__unused-delete-warning"
+      >
+        {{ t('pages.sweep.unusedDeleteWarning') }}
+      </NAlert>
+      <p class="sweep__hint">
+        {{ t('pages.sweep.unusedDeleteConfirm', { n: unusedSelected.length }) }}
+      </p>
+      <p class="sweep__hint">
+        {{ t('pages.sweep.unusedSelectedCount', { n: unusedSelected.length }) }} ·
+        {{ formatBytes(unusedSelectedBytes) }}
+      </p>
+      <template #footer>
+        <div class="sweep__tolerance-footer">
+          <NButton size="small" :disabled="unusedDeleting" @click="showUnusedDelete = false">
+            {{ t('common.cancel') }}
+          </NButton>
+          <NButton
+            size="small"
+            type="primary"
+            :loading="unusedDeleting"
+            @click="confirmUnusedDelete"
+          >
+            {{ t('pages.sweep.unusedDeleteConfirmAction') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <NModal
+      v-model:show="showUnusedMove"
+      preset="card"
+      :title="t('pages.sweep.unusedMoveTitle')"
+      style="width: 460px"
+    >
+      <p class="sweep__hint">{{ t('pages.sweep.unusedMoveHint') }}</p>
+      <NSelect
+        v-model:value="unusedMoveTarget"
+        :options="appStore.gameRoots.map((root) => ({ label: root, value: root }))"
+        :placeholder="t('pages.sweep.unusedMoveTarget')"
+      />
+      <template #footer>
+        <div class="sweep__tolerance-footer">
+          <NButton size="small" @click="showUnusedMove = false">
+            {{ t('common.cancel') }}
+          </NButton>
+          <NButton
+            size="small"
+            type="primary"
+            :loading="unusedMoving"
+            :disabled="!unusedMoveTarget"
+            @click="confirmUnusedMove"
+          >
+            {{ t('pages.sweep.unusedMoveConfirm') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <VarDetailDrawer
+      v-model:show="unusedDrawerOpen"
+      :row="unusedDrawerRow"
+      :collections="[]"
+      :category-list="unusedDrawerRow?.categoryList ?? []"
+      :owned-packages="unusedDrawerOwned"
+      :dependencies="unusedDrawerDeps"
+      :deps-loading="unusedDrawerDepsLoading"
+      :dependents="unusedDrawerDependents"
+      :required-by-presets="unusedDrawerRow?.requiredBy ?? 0"
+      :thumbnail="unusedDrawerThumb"
+      @delete="deleteFromUnusedDrawer"
+      @rescan="rescanFromUnusedDrawer"
+      @add-to-collection="onUnusedAddToCollection"
+      @update:show="(value: boolean) => (unusedDrawerOpen = value)"
+    />
+
+    <NModal
+      v-model:show="showWhitelist"
+      preset="card"
+      :title="t('pages.sweep.whitelistTitle')"
+      style="width: 460px"
+    >
+      <div class="sweep__rules">
+        <p class="sweep__hint">{{ t('pages.sweep.whitelistHint') }}</p>
+        <div class="sweep__whitelist-add">
+          <NInput
+            v-model:value="whitelistInput"
+            :placeholder="t('pages.sweep.whitelistPlaceholder')"
+            @keyup.enter="addWhitelistEntry"
+          />
+          <NButton size="small" type="primary" @click="addWhitelistEntry">
+            {{ t('pages.sweep.whitelistAdd') }}
+          </NButton>
+        </div>
+        <div v-if="morphWhitelist.length > 0" class="sweep__whitelist-list">
+          <div v-for="entry in morphWhitelist" :key="entry" class="sweep__whitelist-row">
+            <span class="sweep__whitelist-name" :title="entry">{{ entry }}</span>
+            <NButton size="tiny" secondary @click="removeWhitelistEntry(entry)">
+              {{ t('common.delete') }}
+            </NButton>
+          </div>
+        </div>
+        <p v-else class="sweep__hint">{{ t('pages.sweep.whitelistEmpty') }}</p>
+      </div>
+    </NModal>
   </div>
 </template>
 
@@ -2485,15 +4081,356 @@ watch(
 }
 
 .sweep__old-body {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: var(--vt-space-3);
   padding: 0 16px 16px;
   overflow: auto;
 }
 
-/* 不被需要的包：单卡三步 */
-.sweep__unused {
+.sweep__old-info {
+  flex: none;
+}
+
+/* 原版 ListView：每个包一张内嵌卡，83×83 缩略图 + 名称/全选/反选 + 版本行 */
+.sweep__old-group {
+  flex: none;
+}
+
+.sweep__old-group-head {
+  display: flex;
+  gap: var(--vt-space-4);
+  align-items: flex-start;
+  padding: var(--vt-space-4);
+}
+
+.sweep__old-thumb {
+  flex: none;
+  width: 83px;
+  height: 83px;
+  object-fit: cover;
+  background: var(--vt-bg-elevated);
+  border: 1px solid var(--vt-divider);
+  border-radius: var(--vt-radius-sm);
+}
+
+.sweep__old-thumb--empty {
+  display: grid;
+  place-items: center;
+  color: var(--vt-text-tertiary);
+}
+
+.sweep__old-group-main {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: var(--vt-space-2);
+  min-width: 0;
+}
+
+.sweep__old-group-title-row {
+  display: flex;
+  gap: var(--vt-space-3);
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.sweep__old-group-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sweep__old-group-actions {
+  display: flex;
+  flex: none;
+  gap: var(--vt-space-2);
+}
+
+.sweep__old-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.sweep__old-row {
+  display: flex;
+  gap: var(--vt-space-3);
+  align-items: center;
+  min-width: 0;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--vt-divider);
+}
+
+.sweep__old-row:last-child {
+  border-bottom: none;
+}
+
+.sweep__old-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--vt-font-size-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sweep__old-prepared {
+  display: flex;
+  flex-direction: column;
+}
+
+.sweep__old-prepared-row {
+  display: flex;
+  gap: var(--vt-space-3);
+  align-items: center;
+  min-width: 0;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--vt-divider);
+}
+
+.sweep__old-prepared-row:last-child {
+  border-bottom: none;
+}
+
+.sweep__old-prepared-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--vt-font-size-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 旧版本扫描选项 / 选择规则弹窗 */
+.sweep__old-option {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-2);
+  padding-bottom: var(--vt-space-4);
+  margin-bottom: var(--vt-space-4);
+  border-bottom: 1px dashed var(--vt-divider);
+}
+
+.sweep__old-option:last-child {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: none;
+}
+
+.sweep__old-option-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.sweep__old-rules {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+}
+
+.sweep__old-rules-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--vt-divider);
+  border-radius: var(--vt-radius-sm);
+}
+
+.sweep__old-rules-row {
+  display: flex;
+  gap: var(--vt-space-3);
+  align-items: center;
+  min-width: 0;
+  padding: 6px var(--vt-space-3);
+  border-bottom: 1px solid var(--vt-divider);
+}
+
+.sweep__old-rules-row:last-child {
+  border-bottom: none;
+}
+
+.sweep__old-rules-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--vt-font-size-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 不被需要的包：扫描选项卡 + 结果列表（原版 ListView） */
+.sweep__unused-tab {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--vt-space-4);
+  min-height: 0;
   overflow: auto;
+}
+
+.sweep__unused-options {
+  flex: none;
+}
+
+.sweep__unused-results {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+}
+
+.sweep__unused-head {
+  display: flex;
+  gap: var(--vt-space-4);
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--vt-space-3) var(--vt-space-4);
+}
+
+.sweep__unused-head-left {
+  display: flex;
+  gap: var(--vt-space-4);
+  align-items: center;
+  min-width: 0;
+}
+
+.sweep__unused-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.sweep__unused-select-actions,
+.sweep__unused-head-actions {
+  display: flex;
+  flex: none;
+  gap: var(--vt-space-2);
+}
+
+.sweep__unused-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-2);
+  align-items: center;
+  padding: 0 var(--vt-space-4) var(--vt-space-3);
+}
+
+.sweep__unused-category {
+  width: 160px;
+}
+
+.sweep__unused-folder {
+  width: 240px;
+}
+
+.sweep__unused-summary {
+  display: flex;
+  gap: var(--vt-space-4);
+  align-items: center;
+  padding: 0 var(--vt-space-4) var(--vt-space-3);
+  font-size: var(--vt-font-size-md);
+  color: var(--vt-text-secondary);
+}
+
+.sweep__unused-summary :deep(.n-pagination) {
+  margin-left: auto;
+}
+
+.sweep__unused-list {
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--vt-space-4) var(--vt-space-4);
+}
+
+.sweep__unused-page-select {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--vt-divider);
+}
+
+.sweep__unused-row {
+  display: flex;
+  gap: var(--vt-space-3);
+  align-items: center;
+  min-width: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--vt-divider);
+}
+
+.sweep__unused-row:last-child {
+  border-bottom: none;
+}
+
+.sweep__unused-thumb {
+  flex: none;
+  width: 60px;
+  height: 60px;
+  object-fit: cover;
+  background: var(--vt-bg-elevated);
+  border: 1px solid var(--vt-divider);
+  border-radius: var(--vt-radius-sm);
+}
+
+.sweep__unused-thumb--empty {
+  display: grid;
+  place-items: center;
+  color: var(--vt-text-tertiary);
+}
+
+.sweep__unused-row-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sweep__unused-row-title {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.sweep__unused-category-tag {
+  flex: none;
+  font-weight: 600;
+  border-radius: 2px;
+}
+
+.sweep__unused-row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--vt-font-size-lg);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sweep__unused-row-path {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--vt-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sweep__unused-pagination {
+  display: flex;
+  justify-content: center;
+  padding: 0 var(--vt-space-4) var(--vt-space-4);
+}
+
+.sweep__unused-empty {
+  padding: 24px 0;
+}
+
+.sweep__unused-delete-warning {
+  margin-bottom: var(--vt-space-3);
 }
 
 .sweep__step {
@@ -2552,13 +4489,6 @@ watch(
 
 .sweep__step-actions {
   display: flex;
-  gap: var(--vt-space-2);
-  padding-top: var(--vt-space-3);
-}
-
-.sweep__unused-result {
-  display: flex;
-  flex-direction: column;
   gap: var(--vt-space-2);
   padding-top: var(--vt-space-3);
 }
@@ -2646,4 +4576,79 @@ watch(
   flex-direction: column;
   gap: var(--vt-space-3);
 }
+
+/* 扫描范围 / 白名单弹窗 */
+.sweep__scope-modal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+}
+
+.sweep__scope-actions {
+  display: flex;
+  gap: var(--vt-space-2);
+}
+
+.sweep__scope-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-2);
+  max-height: 300px;
+  overflow: auto;
+}
+
+.sweep__scope-root {
+  font-weight: 500;
+}
+
+.sweep__scope-path {
+  margin-left: 8px;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--vt-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sweep__whitelist-add {
+  display: flex;
+  gap: var(--vt-space-2);
+}
+
+.sweep__whitelist-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 260px;
+  overflow: auto;
+}
+
+.sweep__whitelist-row {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--vt-divider);
+}
+
+.sweep__whitelist-row:last-child {
+  border-bottom: 0;
+}
+
+.sweep__whitelist-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sweep__dup-search {
+  width: 208px;
+}
+
+.sweep__dup-filter {
+  width: 160px;
+}
+
 </style>

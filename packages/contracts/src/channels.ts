@@ -197,6 +197,7 @@ export const CHANNEL = {
   varGetAllImages: 'var.getAllImages',
   varScanMorphFingerprints: 'var.scanMorphFingerprints',
   varHashMorphVmb: 'var.hashMorphVmb',
+  varListMorphPackages: 'var.listMorphPackages',
 
   // ── 预设文件 ──────────────────────────────────────────────────────
   presetGetThumbnail: 'preset.getThumbnail',

@@ -874,6 +874,7 @@ const drawerCollections = computed(() => {
 /** 抽屉里的依赖清单：按需从依赖会话取，缓存到当前行。 */
 const drawerDeps = ref<string[]>([])
 const drawerDepsFor = ref('')
+const drawerDepsLoading = ref(false)
 const drawerDependents = ref<string[]>([])
 /** 当前库里已安装的包名集合（抽屉依赖行「拥有 / 缺失」判定，主干小写）。 */
 const ownedPackageNames = computed(
@@ -891,6 +892,7 @@ function openDrawer(pkg: VarPackageInfo): void {
   drawerDeps.value = []
   drawerDependents.value = []
   drawerDepsFor.value = ''
+  drawerDepsLoading.value = true
   void loadDrawerDeps()
 }
 
@@ -908,8 +910,11 @@ async function loadDrawerDeps(): Promise<void> {
     drawerDeps.value = depsMap.get(stemOf(row.fileName)) ?? []
     drawerDependents.value = dependents
   } catch {
+    if (drawerRow.value !== row) return
     drawerDeps.value = []
     drawerDependents.value = []
+  } finally {
+    if (drawerRow.value === row) drawerDepsLoading.value = false
   }
 }
 
@@ -941,11 +946,6 @@ async function rescanFromDrawer(row: VarRow): Promise<void> {
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   }
-}
-
-function completeDepsFromDrawer(row: VarRow): void {
-  drawerOpen.value = false
-  void router.push({ path: '/resources/download', query: { var: row.fileName } })
 }
 
 async function scan(force = false): Promise<void> {
@@ -1541,13 +1541,13 @@ watch(
       :category-list="drawerRow?.categoryList ?? []"
       :owned-packages="ownedPackageNames"
       :dependencies="drawerDeps"
+      :deps-loading="drawerDepsLoading"
       :dependents="drawerDependents"
       :required-by-presets="drawerRow?.requiredBy ?? 0"
       :thumbnail="drawerRow ? thumbOf(drawerRow.filePath) : undefined"
       @delete="deleteFromDrawer"
       @add-to-collection="(row: VarRow) => { drawerOpen = false; openCollectionPickerFor(row) }"
       @rescan="rescanFromDrawer"
-      @complete-deps="completeDepsFromDrawer"
       @update:show="(value: boolean) => (drawerOpen = value)"
     />
   </section>

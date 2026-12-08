@@ -9,6 +9,7 @@ import { getVamManifestCache, readZipEntry, readZipEntriesCached } from '../serv
 import { pickThumbnailEntry } from '../services/thumbnails'
 import { readVarThumbnail } from '../services/thumbnails/var-thumbnail'
 import { listMorphPackages } from '../services/morph/scan'
+import { hashMorphVmb, scanMorphFingerprints } from '../services/morph/duplicates'
 
 export { readZipEntries } from '../services/vam-index'
 
@@ -149,13 +150,19 @@ export function registerVarHandlers(): void {
   })
 
   /**
-   * 列出库根下含人物变形的 VAR（A6）。
+   * 变形重复检测（对齐原版 `MorphDuplicateService`）。
    *
-   * 只读中央目录条目名判断前缀，不解包、不读 `.vmi`/`.vmb` 内容。
-   * 全库实测 1,204/4,137 个包含变形。
+   * - `var.scanMorphFingerprints(varPath)`：只读中央目录，返回 `.vmb` 的 key/crc/size；
+   * - `var.hashMorphVmb(varPath,key)`：按需读取单条目并计算 SHA-1；
+   * - `var.listMorphPackages(root)`：列出库根下含人物变形的 VAR（A6 扫描入口）。
    */
-  handle(CHANNEL.varScanMorphFingerprints, (_e, root: string) => listMorphPackages(root))
-  handle(CHANNEL.varHashMorphVmb, () => null)
+  handle(CHANNEL.varScanMorphFingerprints, (_e, filePath: string) =>
+    scanMorphFingerprints(filePath)
+  )
+  handle(CHANNEL.varHashMorphVmb, (_e, filePath: string, key: string) =>
+    hashMorphVmb(filePath, key)
+  )
+  handle(CHANNEL.varListMorphPackages, (_e, root: string) => listMorphPackages(root))
 
   log.info('var 通道已注册')
 }

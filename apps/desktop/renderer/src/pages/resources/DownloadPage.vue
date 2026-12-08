@@ -7,9 +7,13 @@ import {
   NDataTable,
   NIcon,
   NInput,
+  NModal,
   NProgress,
   NSpin,
   NTag,
+  NRadio,
+  NRadioGroup,
+  useDialog,
   useMessage,
   type DataTableColumns
 } from 'naive-ui'
@@ -17,8 +21,10 @@ import PageTitle from '../../components/common/PageTitle.vue'
 import Panel from '../../components/common/Panel.vue'
 import TagTabs from '../../components/common/TagTabs.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
+import DownloadListModal from '../../components/common/DownloadListModal.vue'
 import { api, ApiError } from '../../api'
 import { queryPackages, queryPresets } from '../../db/repositories'
+import { matchDependencyFiles } from '../../utils/preset-dependencies'
 import { useAppStore } from '../../stores/app'
 
 /**
@@ -34,6 +40,7 @@ import { useAppStore } from '../../stores/app'
 
 const { t } = useI18n()
 const message = useMessage()
+const dialog = useDialog()
 const appStore = useAppStore()
 
 interface DownloadRow {
@@ -79,6 +86,8 @@ const hubSearching = ref(false)
 const hubSearched = ref(false)
 const hubResults = ref<HubResult[]>([])
 const prepared = ref<HubResult[]>([])
+const showPreparedModal = ref(false)
+const HUB_RESULTS_KEY = 'vamtidy.download.hubResults'
 
 /**
  * 从本地导入（原版三步：来源 / 配置扫描 / 确认并导入）。
@@ -92,13 +101,41 @@ interface LocalSource {
   name: string
 }
 const localSources = ref<LocalSource[]>([])
+const localPresetSources = ref<LocalSource[]>([])
+const localAllSources = computed(() => [...localSources.value, ...localPresetSources.value])
+const IMPORT_SCAN_PATH_KEY = 'vamtidy.download.importScanPath'
+const IMPORT_PATH_KEY = 'vamtidy.download.importPath'
+
 const scanPath = ref('')
 const importPath = ref('')
+const localScanFiles = ref<string[]>([])
+const localDependencyNames = ref<string[]>([])
+const localScanFound = computed(() => localScanFiles.value.length)
+const localDependencyTotal = computed(() => localDependencyNames.value.length)
+const localMatchedFiles = computed(() =>
+  matchDependencyFiles(localDependencyNames.value, localScanFiles.value)
+)
+const localMatchedCount = computed(() => localMatchedFiles.value.length)
+
+const showImportConfirm = ref(false)
+const importPhase = ref<'confirm' | 'progress' | 'done'>('confirm')
+const importOverwrite = ref<'skip' | 'overwrite'>('skip')
 const importing = ref(false)
-/** 扫描目录下与来源同名的包数（原版「在路径下找到 N 个包」）。 */
-const localScanFound = ref(0)
-/** 所选来源声明的依赖总数（原版「所选包的依赖总数」）。 */
-const localDependencyTotal = ref(0)
+const importCancelling = ref(false)
+const importProgress = ref<{ done: number; total: number; current: string } | null>(null)
+const importResult = ref<{ copied: number; skipped: number; failed: number }>({
+  copied: 0,
+  skipped: 0,
+  failed: 0
+})
+const importPairs = ref<{ from: string; to: string; exists: boolean }[]>([])
+
+const importPercent = computed(() => {
+  const progress = importProgress.value
+  if (!progress || progress.total === 0) return 0
+  return Math.round((progress.done / progress.total) * 100)
+})
+
 
 /** 检索缺失依赖（原版工具条：开始扫描 / 扫描范围 / 已选 N 个库目录）。 */
 const showScanScope = ref(false)
@@ -314,38 +351,104 @@ async function resolveUrls(names: string[]): Promise<string[] | null> {
  * `download.getInfo` 只认完整包名；勾「搜索最新版本」时把版本段去掉再查，
  * 由主进程取最新一条。查不到时保留空结果并提示，与原版「不在 VaMHub 上托管的包搜不到」一致。
  */
+function isValidPackageName(value: string): boolean {
+  const parts = value.split('.')
+  if (parts.length !== 3 || !parts[0] || !parts[1]) return false
+  const version = parts[2]
+  return version === 'latest' || /^\d+$/.test(version) || /^min\d+$/.test(version)
+}
+
+function persistHubResults(): void {
+  try {
+    localStorage.setItem(HUB_RESULTS_KEY, JSON.stringify(hubResults.value))
+  } catch {
+    // 配额满/隐私模式：搜索结果丢失不影响单次下载
+  }
+}
+
+function loadPersistedHubResults(): HubResult[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(HUB_RESULTS_KEY) ?? '[]') as unknown
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (item): item is HubResult =>
+        Boolean(item) &&
+        typeof (item as HubResult).filename === 'string' &&
+        typeof (item as HubResult).downloadUrl === 'string'
+    )
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 在 VaMHub 上按「作者.包名.版本」查询（原版搜索卡）。
+ *
+ * 原版只接受单个完整包名：去掉 `.var`；两段时补 `.latest`；第三段必须是
+ * `latest` / 数字 / `minN`；否则提示「包名称格式错误」。命中结果追加到
+ * 搜索历史（按文件名去重，最新在前），并持久化。
+ */
 async function hubSearch(): Promise<void> {
-  const keyword = hubKeyword.value.trim()
-  if (!keyword) return
-  const names = keyword.split(/[\n,;]+/).map((name) => name.trim()).filter(Boolean)
+  let keyword = hubKeyword.value.trim()
+  if (!keyword) {
+    message.warning(t('pages.download.packageNameRequired'))
+    return
+  }
+  keyword = keyword.replace(/\.var$/i, '')
+  if (keyword.split('.').length === 2) keyword = `${keyword}.latest`
+  if (!isValidPackageName(keyword)) {
+    message.error(t('pages.download.packageNameInvalid'))
+    return
+  }
   const query = hubLatestOnly.value
-    ? names.map((name) => {
-        const parts = name.split('.')
-        return parts.length >= 3 ? parts.slice(0, 2).join('.') : name
-      })
-    : names
+    ? `${keyword.split('.').slice(0, 2).join('.')}.latest`
+    : keyword
+
   hubSearching.value = true
   hubSearched.value = true
   try {
-    const infos = await api.download.info(query)
-    hubResults.value = (infos ?? [])
-      .filter((info) => info.downloadUrl && info.downloadUrl !== 'null')
-      .map((info) => ({
+    const infos = await api.download.info([query])
+    if (!infos) {
+      message.error(t('pages.download.packageInfoFailed'))
+      return
+    }
+    if (infos.length === 0) {
+      message.error(t('pages.download.packageNoResult'))
+      return
+    }
+    for (const info of infos) {
+      if (!info.downloadUrl || info.downloadUrl === 'null' || info.filename === 'null') continue
+      const next: HubResult = {
         filename: info.filename,
         fileSize: info.file_size,
         licenseType: info.licenseType,
         username: info.username,
         downloadUrl: info.downloadUrl
-      }))
+      }
+      const existing = hubResults.value.findIndex((item) => item.filename === next.filename)
+      if (existing >= 0) hubResults.value.splice(existing, 1)
+      hubResults.value.push(next)
+    }
+    persistHubResults()
     if (hubResults.value.length === 0) message.warning(t('pages.download.hubNoResult'))
   } catch (error) {
-    hubResults.value = []
-    message.error(
-      error instanceof Error ? error.message : t('pages.download.hubLookupFailed')
-    )
+    message.error(error instanceof Error ? error.message : t('pages.download.hubLookupFailed'))
   } finally {
     hubSearching.value = false
   }
+}
+
+function removeHubResult(item: HubResult): void {
+  const index = hubResults.value.findIndex((entry) => entry.filename === item.filename)
+  if (index < 0) return
+  hubResults.value.splice(index, 1)
+  persistHubResults()
+}
+
+function clearHubResults(): void {
+  hubResults.value = []
+  persistHubResults()
+  message.success(t('pages.download.clear'))
 }
 
 function isPrepared(filename: string): boolean {
@@ -369,23 +472,13 @@ function removePrepared(filename: string): void {
   prepared.value = prepared.value.filter((item) => item.filename !== filename)
 }
 
-/** 原版「下载所选」：把准备列表的 URL 交给进程内 HTTP 队列。 */
-function downloadPrepared(): void {
-  const urls = prepared.value.map((item) => item.downloadUrl)
-  if (urls.length === 0) return
-  startVarDownload(urls, t('pages.download.batchLabel', { n: urls.length }))
-}
+/** 原版显示最新搜索在前（内部仍按追加顺序持久化）。 */
+const hubResultsView = computed(() => [...hubResults.value].reverse())
 
-/** 原版「在浏览器中分批打开」：把准备列表交给外部浏览器批次器。 */
-async function browserSpecified(): Promise<void> {
-  const urls = prepared.value.map((item) => item.downloadUrl)
-  if (urls.length === 0) return
-  try {
-    const started = await api.download.start({ urls, intervalSeconds: 15, batchSize: 5 })
-    message.success(t('pages.download.browserStarted', { n: started.total }))
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
-  }
+/** 原版「下载所选」：打开下载清单，由用户选择内置/浏览器方式。 */
+function downloadPrepared(): void {
+  if (prepared.value.length === 0) return
+  showPreparedModal.value = true
 }
 
 async function browserPause(): Promise<void> {
@@ -482,7 +575,31 @@ async function analyzeMissingDeps(files: string[], root: string): Promise<void> 
   }
 }
 
-/** 选择来源（.var 或预设）：只登记，不复制。 */
+function normalizePathKey(value: string): string {
+  return value.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+const importUnderScan = computed(() => {
+  if (!scanPath.value || !importPath.value) return false
+  const scan = normalizePathKey(scanPath.value)
+  const target = normalizePathKey(importPath.value)
+  return target.startsWith(`${scan}/`)
+})
+
+function persistImportPaths(): void {
+  try {
+    localStorage.setItem(IMPORT_SCAN_PATH_KEY, scanPath.value)
+    localStorage.setItem(IMPORT_PATH_KEY, importPath.value)
+  } catch {
+    // 配额满/隐私模式：路径偏好丢失不影响本次导入
+  }
+}
+
+function sourceName(path: string): string {
+  return path.replace(/\\/g, '/').split('/').pop() ?? path
+}
+
+/** 选择来源（.var 或预设）：只登记，不复制；预设与包分开展示。 */
 async function pickLocalSource(kind: 'var' | 'preset'): Promise<void> {
   try {
     const filters =
@@ -494,9 +611,10 @@ async function pickLocalSource(kind: 'var' | 'preset'): Promise<void> {
           ]
     const picked = await api.path.selectFile(filters)
     if (!picked) return
-    const name = await api.path.basename(picked)
-    if (!localSources.value.some((item) => item.path === picked)) {
-      localSources.value = [...localSources.value, { path: picked, name }]
+    const name = sourceName(picked)
+    const list = kind === 'var' ? localSources : localPresetSources
+    if (!list.value.some((item) => item.path === picked)) {
+      list.value = [...list.value, { path: picked, name }]
     }
     await recountLocalDependencies()
   } catch (error) {
@@ -504,20 +622,21 @@ async function pickLocalSource(kind: 'var' | 'preset'): Promise<void> {
   }
 }
 
-function removeLocalSource(path: string): void {
-  localSources.value = localSources.value.filter((item) => item.path !== path)
+function removeLocalSource(path: string, kind: 'var' | 'preset'): void {
+  const list = kind === 'var' ? localSources : localPresetSources
+  list.value = list.value.filter((item) => item.path !== path)
   void recountLocalDependencies()
 }
 
-/** 用依赖会话数一遍所选来源声明的依赖数（原版「所选包的依赖总数」）。 */
+/** 用依赖会话解析所选包 / 预设声明的依赖（原版「所选包的依赖总数」）。 */
 async function recountLocalDependencies(): Promise<void> {
-  if (localSources.value.length === 0) {
-    localDependencyTotal.value = 0
+  const files = localAllSources.value.map((item) => item.path)
+  if (files.length === 0) {
+    localDependencyNames.value = []
     return
   }
   let sessionId = ''
   try {
-    const files = localSources.value.map((item) => item.path)
     const begun = await api.capsule.presetDepsBegin(files)
     sessionId = begun?.sessionId ?? ''
     if (!sessionId) return
@@ -530,22 +649,29 @@ async function recountLocalDependencies(): Promise<void> {
         // 单个来源解析失败跳过
       }
     }
-    localDependencyTotal.value = names.size
+    localDependencyNames.value = [...names].sort()
   } catch {
-    localDependencyTotal.value = 0
+    localDependencyNames.value = []
   } finally {
     if (sessionId) await api.capsule.presetDepsEnd(sessionId).catch(() => undefined)
   }
+}
+
+async function scanLocalPath(path: string): Promise<void> {
+  localScanFiles.value = (await api.fs.getAllFiles(path, ['var'])) as string[]
 }
 
 async function pickScanPath(): Promise<void> {
   try {
     const picked = await api.path.selectFolder()
     if (!picked) return
+    if (importPath.value && normalizePathKey(picked) === normalizePathKey(importPath.value)) {
+      message.error(t('pages.download.importSamePath'))
+      return
+    }
+    await scanLocalPath(picked)
     scanPath.value = picked
-    // 「在路径下找到 N 个包」：数目录下（含子目录）的 .var 文件
-    const files = (await api.fs.getAllFiles(picked, ['var'])) as string[]
-    localScanFound.value = files.length
+    persistImportPaths()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   }
@@ -554,59 +680,146 @@ async function pickScanPath(): Promise<void> {
 async function pickImportPath(): Promise<void> {
   try {
     const picked = await api.path.selectFolder()
-    if (picked) importPath.value = picked
+    if (!picked) return
+    if (scanPath.value && normalizePathKey(picked) === normalizePathKey(scanPath.value)) {
+      message.error(t('pages.download.importSamePath'))
+      return
+    }
+    importPath.value = picked
+    persistImportPaths()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   }
 }
 
-/** 原版「开始导入」：把来源里能匹配到的依赖从扫描目录复制到导入目录。 */
-async function runLocalImport(): Promise<void> {
-  if (localSources.value.length === 0 || !importPath.value) return
+/** 原版「开始导入」：先核对匹配结果，确认后才复制。 */
+async function openImportConfirm(): Promise<void> {
+  if (localAllSources.value.length === 0) {
+    message.warning(t('pages.download.importSelectSourceFirst'))
+    return
+  }
+  if (!scanPath.value || !importPath.value) {
+    message.warning(t('pages.download.importNeedPaths'))
+    return
+  }
   importing.value = true
   try {
-    // 先在扫描目录里按文件名找匹配的包（原版「在路径下找到」的同一批）
-    const pairs: { from: string; to: string }[] = []
-    const missing: string[] = []
-    if (scanPath.value) {
-      const scanned = (await api.fs.getAllFiles(scanPath.value, ['var'])) as string[]
-      const byName = new Map(scanned.map((file) => [file.split(/[\\/]/).pop()!.toLowerCase(), file]))
-      for (const source of localSources.value) {
-        const match = byName.get(source.name.toLowerCase())
-        if (!match) {
-          missing.push(source.name)
-          continue
-        }
-        const to = await api.path.join(importPath.value, source.name)
-        pairs.push({ from: match, to })
-      }
-    } else {
-      // 没设扫描目录：直接把来源本身复制到导入目录
-      for (const source of localSources.value) {
-        const to = await api.path.join(importPath.value, source.name)
-        pairs.push({ from: source.path, to })
-      }
-    }
-    if (pairs.length === 0) {
-      message.warning(t('pages.download.importNothing'))
+    await recountLocalDependencies()
+    if (localDependencyNames.value.length === 0) {
+      message.warning(t('pages.download.importNoDeps'))
       return
     }
-    const result = (await api.fs.copyFiles(pairs)) as {
-      done: number
-      aborted: boolean
-      failed: { reason: string }[]
+    if (localScanFiles.value.length === 0) await scanLocalPath(scanPath.value)
+    const matched = matchDependencyFiles(localDependencyNames.value, localScanFiles.value)
+    if (matched.length === 0) {
+      message.warning(t('pages.download.importNoMatches'))
+      return
     }
-    if (result.done > 0) {
-      message.success(t('pages.download.importDoneCount', { n: result.done }))
-      await refreshLibraryAfterDownload()
-    } else {
-      message.error(result.failed[0]?.reason ?? t('pages.download.importNothing'))
-    }
-    if (missing.length > 0) missingDeps.value = missing
+    const targetDir = importPath.value
+    const pairs = await Promise.all(
+      matched.map(async (from) => ({
+        from,
+        to: await api.path.join(targetDir, sourceName(from))
+      }))
+    )
+    const exists = (await api.fs.existsMany(pairs.map((pair) => pair.to))) as boolean[]
+    importPairs.value = pairs.map((pair, index) => ({ ...pair, exists: Boolean(exists[index]) }))
+    importOverwrite.value = 'skip'
+    importPhase.value = 'confirm'
+    importResult.value = { copied: 0, skipped: 0, failed: 0 }
+    showImportConfirm.value = true
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
     importing.value = false
+  }
+}
+
+function closeImportConfirm(): void {
+  if (importing.value) return
+  showImportConfirm.value = false
+  importPhase.value = 'confirm'
+}
+
+async function performImport(): Promise<void> {
+  if (importPairs.value.length === 0 || !importPath.value) return
+  importing.value = true
+  importPhase.value = 'progress'
+  importProgress.value = { done: 0, total: importPairs.value.length, current: '' }
+  const existing = importPairs.value.filter((pair) => pair.exists).length
+  const skipExisting = importOverwrite.value === 'skip'
+  const queue = skipExisting
+    ? importPairs.value.filter((pair) => !pair.exists)
+    : [...importPairs.value]
+  let copied = 0
+  let failed = 0
+  let aborted = false
+
+  try {
+    if (queue.length > 0) {
+      const result = (await api.fs.copyFiles(queue.map(({ from, to }) => ({ from, to })))) as {
+        done: number
+        aborted: boolean
+        failed: { reason: string }[]
+      }
+      copied = result.done
+      failed = result.failed.length
+      aborted = result.aborted === true
+    }
+    const skipped = skipExisting ? existing : 0
+    importResult.value = { copied, skipped, failed }
+    importProgress.value = { done: importPairs.value.length, total: importPairs.value.length, current: '' }
+    if (aborted) {
+      message.warning(t('pages.download.importCanceled', { copied, skipped }))
+    } else if (copied > 0) {
+      message.success(t('pages.download.importDoneCount', { n: copied }))
+      await refreshLibraryAfterDownload()
+    } else if (skipped > 0) {
+      message.info(t('pages.download.importAllSkipped', { n: skipped }))
+    } else {
+      message.error(t('pages.download.importNothing'))
+    }
+    importPhase.value = 'done'
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+    importPhase.value = 'done'
+  } finally {
+    importing.value = false
+    importProgress.value = null
+  }
+}
+
+async function cancelImport(): Promise<void> {
+  if (!importing.value || importCancelling.value) return
+  importCancelling.value = true
+  dialog.warning({
+    title: t('pages.download.importCancelTitle'),
+    content: t('pages.download.importCancelConfirm'),
+    positiveText: t('pages.download.importCancelAction'),
+    negativeText: t('pages.download.importContinue'),
+    onPositiveClick: async () => {
+      await api.fs.copyFilesAbort().catch(() => undefined)
+    }
+  })
+  importCancelling.value = false
+}
+
+async function openImportFolder(): Promise<void> {
+  if (!importPath.value) return
+  await api.path.openFolder(importPath.value).catch(() => undefined)
+}
+
+async function restoreImportPaths(): Promise<void> {
+  try {
+    const savedScan = localStorage.getItem(IMPORT_SCAN_PATH_KEY) ?? ''
+    const savedImport = localStorage.getItem(IMPORT_PATH_KEY) ?? ''
+    if (savedScan && (await api.fs.exists(savedScan))) {
+      await scanLocalPath(savedScan)
+      scanPath.value = savedScan
+    }
+    if (savedImport && (await api.fs.exists(savedImport))) importPath.value = savedImport
+  } catch {
+    // 路径失效时保持空状态，由用户重新选择
   }
 }
 
@@ -645,9 +858,20 @@ async function exportMissing(): Promise<void> {
 }
 
 onMounted(() => {
+  hubResults.value = loadPersistedHubResults()
+  if (hubResults.value.length > 0) hubSearched.value = true
   // 默认扫描范围 = 当前活动库根（原版「已选 1 个库目录」）
   if (appStore.activeGameRoot) scanScopeRoots.value = [appStore.activeGameRoot]
+  void restoreImportPaths()
   unsubscribers.push(
+    api.fs.onTransferProgress((progress) => {
+      if (!importing.value || progress.action !== 'copy') return
+      importProgress.value = {
+        done: progress.done,
+        total: progress.total,
+        current: progress.current
+      }
+    }),
     api.download.onFilename((filename) => {
       const row = ensureRow()
       row.fileName = filename
@@ -802,7 +1026,7 @@ onUnmounted(() => {
                 {{ t('pages.download.searchResults', { n: hubResults.length }) }}
               </span>
               <div class="download__hub-results-actions">
-                <NButton size="small" :disabled="hubResults.length === 0" @click="hubResults = []">
+                <NButton size="small" :disabled="hubResults.length === 0" @click="clearHubResults">
                   {{ t('pages.download.clear') }}
                 </NButton>
                 <NButton
@@ -818,7 +1042,7 @@ onUnmounted(() => {
             <NSpin :show="hubSearching">
               <div v-if="hubResults.length > 0" class="download__hub-list">
                 <article
-                  v-for="item in hubResults"
+                  v-for="item in hubResultsView"
                   :key="item.filename"
                   class="download__hub-row"
                 >
@@ -841,6 +1065,9 @@ onUnmounted(() => {
                     </div>
                   </div>
                   <div class="download__hub-row-actions">
+                    <NButton size="small" @click="removeHubResult(item)">
+                      {{ t('pages.download.remove') }}
+                    </NButton>
                     <NButton
                       size="small"
                       :disabled="isPrepared(item.filename)"
@@ -895,16 +1122,8 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <!-- 原版没有这一条：本仓保留「在浏览器中分批打开」的既有能力（D-30） -->
-        <div class="download__prepared-browser">
-          <NButton
-            size="tiny"
-            secondary
-            :disabled="prepared.length === 0"
-            @click="browserSpecified"
-          >
-            {{ t('pages.download.browserDownload') }}
-          </NButton>
+        <!-- 浏览器批次只显示进行中的控制条；下载方式在下载清单弹窗内选择（原版语义） -->
+        <div v-if="browserState" class="download__prepared-browser">
           <template v-if="browserState">
             <span class="download__browser-note">
               {{
@@ -948,6 +1167,8 @@ onUnmounted(() => {
           </p>
         </div>
       </Panel>
+
+      <DownloadListModal v-model:show="showPreparedModal" :packages="prepared" />
     </div>
 
     <!-- ── 从本地导入（原版三步编号卡）：
@@ -960,32 +1181,53 @@ onUnmounted(() => {
           <span class="download__step-sub">{{ t('pages.download.step1Sub') }}</span>
         </div>
         <div class="download__step-body">
-          <div v-if="localSources.length === 0" class="download__step-empty">
+          <div class="download__step-actions">
+            <NButton type="primary" size="small" @click="pickLocalSource('var')">
+              <template #icon><NIcon :size="15"><AppIcon name="add" /></NIcon></template>
+              {{ t('pages.download.addVar') }}
+            </NButton>
+            <NButton size="small" @click="pickLocalSource('preset')">
+              <template #icon><NIcon :size="15"><AppIcon name="add" /></NIcon></template>
+              {{ t('pages.download.fromPreset') }}
+            </NButton>
+          </div>
+
+          <div v-if="localAllSources.length === 0" class="download__step-empty">
             <span class="download__step-empty-icon">
               <NIcon :size="28"><AppIcon name="download" /></NIcon>
             </span>
             <p class="download__step-empty-title">{{ t('pages.download.step1EmptyTitle') }}</p>
             <p class="download__step-empty-hint">{{ t('pages.download.step1EmptyHint') }}</p>
-            <div class="download__step-empty-actions">
-              <NButton type="primary" @click="pickLocalSource('var')">
-                <template #icon><NIcon :size="15"><AppIcon name="add" /></NIcon></template>
-                {{ t('pages.download.addVar') }}
-              </NButton>
-              <NButton @click="pickLocalSource('preset')">
-                <template #icon><NIcon :size="15"><AppIcon name="add" /></NIcon></template>
-                {{ t('pages.download.fromPreset') }}
-              </NButton>
-            </div>
           </div>
 
-          <ul v-else class="download__source-list">
-            <li v-for="source in localSources" :key="source.path" class="download__source-row">
-              <span class="download__source-name" :title="source.path">{{ source.name }}</span>
-              <NButton size="tiny" @click="removeLocalSource(source.path)">
-                {{ t('pages.download.remove') }}
-              </NButton>
-            </li>
-          </ul>
+          <template v-else>
+            <div v-if="localSources.length > 0" class="download__source-group">
+              <h3 class="download__step-h3">{{ t('pages.download.selectedPackages') }}</h3>
+              <ul class="download__source-list">
+                <li v-for="source in localSources" :key="source.path" class="download__source-row">
+                  <span class="download__source-name" :title="source.path">{{ source.name }}</span>
+                  <NButton size="tiny" @click="removeLocalSource(source.path, 'var')">
+                    {{ t('pages.download.remove') }}
+                  </NButton>
+                </li>
+              </ul>
+            </div>
+            <div v-if="localPresetSources.length > 0" class="download__source-group">
+              <h3 class="download__step-h3">{{ t('pages.download.selectedPresets') }}</h3>
+              <ul class="download__source-list">
+                <li
+                  v-for="source in localPresetSources"
+                  :key="source.path"
+                  class="download__source-row"
+                >
+                  <span class="download__source-name" :title="source.path">{{ source.name }}</span>
+                  <NButton size="tiny" @click="removeLocalSource(source.path, 'preset')">
+                    {{ t('pages.download.remove') }}
+                  </NButton>
+                </li>
+              </ul>
+            </div>
+          </template>
         </div>
       </Panel>
 
@@ -999,6 +1241,8 @@ onUnmounted(() => {
           <p class="download__step-meta">
             {{ t('pages.download.step2Total') }}
             <span class="vt-num">{{ localDependencyTotal }}</span>
+            <span class="download__step-sep">·</span>
+            {{ t('pages.download.matchedDepsCount', { n: localMatchedCount }) }}
           </p>
 
           <div class="download__path-box">
@@ -1014,6 +1258,9 @@ onUnmounted(() => {
             </p>
           </div>
 
+          <p v-if="importUnderScan" class="download__path-warning">
+            {{ t('pages.download.importUnderScan') }}
+          </p>
           <p class="download__step-note">{{ t('pages.download.step2Usage') }}</p>
         </div>
       </Panel>
@@ -1039,9 +1286,14 @@ onUnmounted(() => {
           <div class="download__step-actions">
             <NButton
               type="primary"
-              :disabled="localSources.length === 0 || !importPath"
-              :loading="importing"
-              @click="runLocalImport"
+              :disabled="
+                localAllSources.length === 0 ||
+                !scanPath ||
+                !importPath ||
+                localMatchedCount === 0
+              "
+              :loading="importing && !showImportConfirm"
+              @click="openImportConfirm"
             >
               {{ t('pages.download.startImport') }}
             </NButton>
@@ -1050,8 +1302,95 @@ onUnmounted(() => {
       </Panel>
     </div>
 
+    <!-- 导入核对 / 进度 / 结果（原版确认窗口） -->
+    <NModal
+      v-model:show="showImportConfirm"
+      preset="card"
+      :title="
+        importPhase === 'confirm'
+          ? t('pages.download.importConfirmTitle')
+          : importPhase === 'progress'
+            ? t('pages.download.importProgressTitle')
+            : t('pages.download.importDoneTitle')
+      "
+      style="width: 560px"
+      :mask-closable="false"
+      :closable="!importing"
+      @update:show="(value: boolean) => !importing && (showImportConfirm = value)"
+    >
+      <div v-if="importPhase === 'confirm'" class="download__import-confirm">
+        <p class="download__step-note">
+          {{
+            t('pages.download.importConfirmBody', {
+              files: importPairs.length,
+              existing: importPairs.filter((pair) => pair.exists).length
+            })
+          }}
+        </p>
+        <div class="download__import-list">
+          <div v-for="pair in importPairs" :key="pair.to" class="download__import-row">
+            <span class="download__import-name" :title="pair.from">{{ sourceName(pair.from) }}</span>
+            <NTag v-if="pair.exists" size="small" :bordered="false" type="warning">
+              {{ t('pages.download.importExisting') }}
+            </NTag>
+          </div>
+        </div>
+        <NRadioGroup v-model:value="importOverwrite">
+          <NRadio value="skip">{{ t('pages.download.importSkipExisting') }}</NRadio>
+          <NRadio value="overwrite">{{ t('pages.download.importOverwrite') }}</NRadio>
+        </NRadioGroup>
+      </div>
+
+      <div v-else-if="importPhase === 'progress'" class="download__import-progress">
+        <NProgress type="line" :percentage="importPercent" :height="8" />
+        <p class="download__step-meta">
+          {{ t('pages.download.importProgress', {
+            done: importProgress?.done ?? 0,
+            total: importProgress?.total ?? importPairs.length
+          }) }}
+        </p>
+        <p v-if="importProgress?.current" class="download__path-value">
+          {{ sourceName(importProgress.current) }}
+        </p>
+      </div>
+
+      <div v-else class="download__import-done">
+        <p class="download__step-note">
+          {{ t('pages.download.importResult', {
+            copied: importResult.copied,
+            skipped: importResult.skipped,
+            failed: importResult.failed
+          }) }}
+        </p>
+      </div>
+
+      <template #footer>
+        <div class="download__tolerance-footer">
+          <template v-if="importPhase === 'confirm'">
+            <NButton size="small" @click="closeImportConfirm">{{ t('common.cancel') }}</NButton>
+            <NButton size="small" type="primary" @click="performImport">
+              {{ t('pages.download.importConfirmAction') }}
+            </NButton>
+          </template>
+          <template v-else-if="importPhase === 'progress'">
+            <NButton size="small" :loading="importCancelling" @click="cancelImport">
+              {{ t('pages.download.importCancel') }}
+            </NButton>
+          </template>
+          <template v-else>
+            <NButton size="small" @click="openImportFolder">
+              {{ t('pages.download.importOpenFolder') }}
+            </NButton>
+            <NButton size="small" type="primary" @click="closeImportConfirm">
+              {{ t('common.close') }}
+            </NButton>
+          </template>
+        </div>
+      </template>
+    </NModal>
+
     <!-- ── 检索缺失依赖（原版：工具条卡 + 大空态卡）── -->
-    <div v-else class="download__missing">
+    <div v-if="activeTab === 'missing'" class="download__missing">
       <Panel class="download__missing-toolbar">
         <div class="download__missing-toolbar-inner">
           <NButton type="primary" :loading="scanningDeps" @click="scanMissingDeps">
@@ -1765,6 +2104,65 @@ onUnmounted(() => {
 .download__path-meta {
   margin: 0;
   font-size: var(--vt-font-size-md);
+}
+
+/* 本地导入：来源分组 / 核对弹窗 */
+.download__source-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-2);
+}
+
+.download__step-sep {
+  margin: 0 6px;
+  color: var(--vt-text-tertiary);
+}
+
+.download__path-warning {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: var(--vt-font-size-md);
+  color: var(--vt-warning);
+  background: color-mix(in srgb, var(--vt-warning) 10%, transparent);
+  border-radius: var(--vt-radius-sm);
+}
+
+.download__import-confirm,
+.download__import-progress,
+.download__import-done {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+}
+
+.download__import-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--vt-divider);
+  border-radius: var(--vt-radius-sm);
+}
+
+.download__import-row {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--vt-divider);
+}
+
+.download__import-row:last-child {
+  border-bottom: 0;
+}
+
+.download__import-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ── 检索缺失依赖：工具条 + 大空态 ── */

@@ -31,6 +31,7 @@ import {
   type ClothingLooseResult,
   type HubPackageInfo,
   type MorphItem,
+  type MorphFingerprintScan,
   type MorphSummary,
   type SceneClothingRef,
   type ThumbnailResult,
@@ -160,10 +161,13 @@ const api = {
     allImages: (filePath: string) => invoke(CHANNEL.varGetAllImages, filePath),
     /** 列出库根下含人物变形的 VAR（A6）；只读中央目录条目名 */
     listMorphPackages: (root: string) =>
-      invoke<{ varPath: string; fileName: string }[]>(
-        CHANNEL.varScanMorphFingerprints,
-        root
-      )
+      invoke<{ varPath: string; fileName: string }[]>(CHANNEL.varListMorphPackages, root),
+    /** `.vmb` 指纹（key/crc/size）；只读中央目录 */
+    scanMorphFingerprints: (filePath: string) =>
+      invoke<MorphFingerprintScan>(CHANNEL.varScanMorphFingerprints, filePath),
+    /** 读取 `.vmb` 单条目并返回 SHA-1；缺失/坏包返回 null */
+    hashMorphVmb: (filePath: string, key: string) =>
+      invoke<string | null>(CHANNEL.varHashMorphVmb, filePath, key)
   },
   preset: {
     birthtime: (p: string) => invoke(CHANNEL.presetGetBirthtime, p),

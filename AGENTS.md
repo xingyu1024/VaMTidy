@@ -71,7 +71,7 @@ apps/desktop/renderer/src/    Vue 3 + Naive UI
   theme/                      tokens.css（深色默认 + 浅色覆盖）· naive.ts
 
 packages/contracts/           IPC 契约唯一事实源
-  src/channels.ts             184 个 handler + 17 个推送事件
+  src/channels.ts             185 个 handler + 17 个推送事件
   src/errors.ts               三段式错误码（14 个）
   src/store-keys.ts           19 个自主命名配置键
   src/routes.ts               3 分区 / 17 叶子菜单表
@@ -134,7 +134,7 @@ pnpm dist:portable   # 便携版
 | asar 大小 | 152,380,631 B | 文件系统 |
 | asar 总文件数 | 7,062 | 遍历 asar 树 |
 | `dist/` 应用层文件 | 99 | 同上 |
-| IPC handler | **182**（原版；本仓 184，+批量对比取消/服饰批量扫描，D-21/D-49） | main bundle 内 `ipcMain["handle"]` 字面量 93 + 常量引用 46（去重后） |
+| IPC handler | **182**（原版；本仓 185，+批量对比取消/服饰批量扫描/变形包列表，D-21/D-41/D-49） | main bundle 内 `ipcMain["handle"]` 字面量 93 + 常量引用 46（去重后） |
 | 推送事件 | **17**（原版；本仓 16，删 `push.session.expired`，D-27） | preload 内 `ipcRenderer.on` |
 | 业务路由 | **17** 叶子 / 3 分区 | renderer 入口 chunk 的 `menuRouteConfig` |
 | shell 路由 | 5 | 同上（`/loading` `/hello` `/bootstrap-*`） |
@@ -142,7 +142,7 @@ pnpm dist:portable   # 便携版
 | 主进程 logger 域 | 16 | `createLogger("...")` 调用 |
 
 原版基线取自 asar 实测；本仓契约数由 `packages/contracts/tests/contracts.test.ts`
-断言守护（handler 184 / 推送 17）。
+断言守护（handler 185 / 推送 17）。
 
 ## 开发约定
 
@@ -175,9 +175,9 @@ pnpm dist:portable   # 便携版
 
 骨架已完成并可运行，界面已按 1.2.2 实测 CSS 全量重做（U10）：
 
-- **契约**：184 通道 / 17 推送 / 14 错误码 / 18 配置键 / 17 路由，全部有测试守护。
+- **契约**：185 通道 / 17 推送 / 14 错误码 / 18 配置键 / 17 路由，全部有测试守护。
 - **主进程**：18 个 ipc 模块（另有 `index.ts` 注册入口与 `router.ts` 封装），
-  184 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
+  185 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
 - **preload**：白名单桥，**只暴露 `api` 一个命名空间**（D-16；不再透传
   `electron`/`ipcRenderer`/`process.env`）。7 条契约测试守住「无裸字符串通道、
   无 electronAPI 透传」。
@@ -266,7 +266,7 @@ pnpm dist:portable   # 便携版
   清理页（U23，D-41）：重复包改「扫描条 + 筛选卡 + 结果卡」三段（筛选差异计数、
   修改容差/选择规则弹窗、自动选择入规则弹窗）；不被需要的包改单卡三步
   （扫描目录/被需要来源/预设依赖 + 开始计算）；旧版本改左结果 + 右「准备删除」
-  两栏（一键选择/删除全部）；整理变形补双视图 + Morph 数量阈值 + 白名单计数。
+  两栏（一键选择/删除全部）；整理变形补双视图 + Morph 数量阈值 + 可编辑白名单 + 重复变形指纹分组。
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、

@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NDrawer, NDrawerContent, NIcon, useDialog, useMessage } from 'naive-ui'
 import AppIcon from '../common/AppIcon.vue'
+import DownloadListModal from '../common/DownloadListModal.vue'
 import { api } from '../../api'
 import type { VarPackageInfo } from '@vamtidy/contracts'
 
@@ -48,6 +49,8 @@ const props = defineProps<{
   ownedPackages?: ReadonlySet<string>
   /** 被哪些预设引用（页面统计） */
   requiredByPresets: number
+  /** 依赖清单仍在查询（按钮先禁用，避免误报「没有依赖」） */
+  depsLoading?: boolean
   thumbnail?: string
 }>()
 
@@ -90,7 +93,6 @@ const emit = defineEmits<{
   delete: [row: VarRow]
   addToCollection: [row: VarRow]
   rescan: [row: VarRow]
-  completeDeps: [row: VarRow]
 }>()
 
 const { t } = useI18n()
@@ -106,6 +108,7 @@ const imagesLoading = ref(false)
 const depsOpen = ref(false)
 const requiredOpen = ref(false)
 const presetOpen = ref(false)
+const completeOpen = ref(false)
 
 watch(
   () => props.row?.filePath,
@@ -117,10 +120,29 @@ watch(
     depsOpen.value = false
     requiredOpen.value = false
     presetOpen.value = false
+    completeOpen.value = false
+  }
+)
+
+watch(
+  () => props.show,
+  (show) => {
+    if (!show) completeOpen.value = false
   }
 )
 
 const statusOk = computed(() => props.row?.parsingStatus === 'Normal')
+const installedPackages = computed(() => props.ownedPackages ?? new Set<string>())
+
+/** 「补全依赖」：与 1.2.2 一致，没有依赖时直接提示，不打开下载清单。 */
+function requestCompleteDeps(): void {
+  if (props.depsLoading) return
+  if (props.dependencies.length === 0) {
+    message.warning(t('pages.varfile.drawerCompleteNoDeps'))
+    return
+  }
+  completeOpen.value = true
+}
 
 async function copyPath(): Promise<void> {
   if (!props.row) return
@@ -313,7 +335,7 @@ function confirmDelete(): void {
               <template #icon><NIcon :size="14"><AppIcon name="add" /></NIcon></template>
               {{ t('pages.varfile.addToCollection') }}
             </NButton>
-            <NButton size="small" @click="emit('completeDeps', row)">
+            <NButton size="small" :disabled="depsLoading" @click="requestCompleteDeps">
               {{ t('pages.varfile.drawerCompleteDeps') }}
             </NButton>
             <NButton size="small" type="error" @click="confirmDelete">
@@ -438,6 +460,13 @@ function confirmDelete(): void {
         </section>
       </div>
     </NDrawerContent>
+
+    <DownloadListModal
+      v-if="row"
+      v-model:show="completeOpen"
+      :dependencies="dependencies"
+      :installed="installedPackages"
+    />
   </NDrawer>
 </template>
 

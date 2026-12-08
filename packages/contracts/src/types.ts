@@ -331,6 +331,19 @@ export interface MorphItem {
   size: number
 }
 
+/** `.vmb` 指纹（中央目录 CRC32 + size），用于变形重复分组。 */
+export interface MorphFingerprint {
+  /** `Custom/Atom/Person/Morphs/` 之后的小写相对路径，去掉 `.vmb` */
+  key: string
+  crc: number
+  size: number
+}
+
+export interface MorphFingerprintScan {
+  ok: boolean
+  morphs: MorphFingerprint[]
+}
+
 export interface ClothingCacheMeta {
   schemaVersion: number
   scannedAt: number

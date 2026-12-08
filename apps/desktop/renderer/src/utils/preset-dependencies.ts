@@ -22,6 +22,149 @@ export function findMissingDependencies(
   return dependencies.filter((dependency) => !installed.has(dependencyPackageBaseName(dependency)))
 }
 
+interface PackageStem {
+  base: string
+  version: bigint | null
+  latest: boolean
+  min: bigint | null
+}
+
+/** `Creator.Pkg.12` / `.latest` / `.min30` → 基名 + 版本语义；未知后缀按纯基名处理。 */
+function parsePackageStem(value: string): PackageStem {
+  const stem = value
+    .replace(/\\/g, '/')
+    .split('/')
+    .pop()!
+    .replace(/\.var$/i, '')
+    .toLowerCase()
+  const parts = stem.split('.')
+  const last = parts[parts.length - 1] ?? ''
+  if (parts.length >= 2 && last === 'latest') {
+    // `Pkg.12.latest` 仍带版本号；`Pkg.latest` 只看是否存在
+    const before = parts.slice(0, -1)
+    const maybeVersion = before[before.length - 1] ?? ''
+    if (before.length >= 2 && /^\d+$/.test(maybeVersion)) {
+      return {
+        base: before.slice(0, -1).join('.'),
+        version: BigInt(maybeVersion),
+        latest: true,
+        min: null
+      }
+    }
+    return { base: before.join('.'), version: null, latest: true, min: null }
+  }
+  if (parts.length >= 2 && /^\d+$/.test(last)) {
+    return { base: parts.slice(0, -1).join('.'), version: BigInt(last), latest: false, min: null }
+  }
+  const minMatch = parts.length >= 2 ? /^min(\d+)$/.exec(last) : null
+  if (minMatch) {
+    return {
+      base: parts.slice(0, -1).join('.'),
+      version: null,
+      latest: false,
+      min: BigInt(minMatch[1])
+    }
+  }
+  return { base: stem, version: null, latest: false, min: null }
+}
+
+function installedMaxVersion(installed: ReadonlySet<string>, base: string): bigint | null {
+  let max: bigint | null = null
+  for (const entry of installed) {
+    const parsed = parsePackageStem(entry)
+    if (parsed.base !== base || parsed.version === null) continue
+    if (max === null || parsed.version > max) max = parsed.version
+  }
+  return max
+}
+
+/**
+ * 依赖是否被库内已安装包满足（抽屉「补全依赖」判定）。
+ *
+ * 版本语义：显式版本要求同包已安装版本 ≥ 要求版本；`.minN` 同理；`.latest`
+ * 或只有基名时只要同包存在即算满足。只看包基名会把 `Pkg.5` 判成已拥有，
+ * 让补全清单漏掉真正缺失的旧版本。
+ */
+export function isDependencySatisfied(
+  dependency: string,
+  installed: ReadonlySet<string>
+): boolean {
+  if (installed.size === 0) return false
+  const required = parsePackageStem(dependency)
+  const max = installedMaxVersion(installed, required.base)
+  if (required.version !== null) return max !== null && max >= required.version
+  if (required.min !== null) {
+    return max === null ? hasInstalledBase(installed, required.base) : max >= required.min
+  }
+  return hasInstalledBase(installed, required.base)
+}
+
+function hasInstalledBase(installed: ReadonlySet<string>, base: string): boolean {
+  for (const entry of installed) if (parsePackageStem(entry).base === base) return true
+  return false
+}
+
+/**
+ * `.latest` 依赖是否需要升级：Hub 上的版本高于库内最高版本。
+ *
+ * 原版补全会把「已安装但不是最新」的 `.latest` 依赖也放进下载清单；显式版本
+ * 依赖不参与升级判断（已满足就不动）。
+ */
+export function isOutdatedLatestDependency(
+  dependency: string,
+  installed: ReadonlySet<string>,
+  hubFilename: string
+): boolean {
+  const required = parsePackageStem(dependency)
+  if (!required.latest) return false
+  const hub = parsePackageStem(hubFilename)
+  if (hub.version === null) return false
+  const local = installedMaxVersion(installed, required.base)
+  return local === null || hub.version > local
+}
+
+/**
+ * 从扫描目录的文件里为依赖清单挑出要复制的 `.var`（原版 `getDependencyMatchFromIndex`）。
+ *
+ * 版本语义：显式版本取「同包最高且 ≥ 要求版本」；`.latest`、`.minN` 与仅有
+ * 包基名时取同包最高版本。每个依赖最多命中一个文件，结果按路径去重。
+ */
+export function matchDependencyFiles(
+  dependencies: readonly string[],
+  varFiles: readonly string[]
+): string[] {
+  const byBase = new Map<string, { path: string; version: bigint | null }[]>()
+  for (const filePath of varFiles) {
+    const parsed = parsePackageStem(filePath)
+    const bucket = byBase.get(parsed.base) ?? []
+    bucket.push({ path: filePath, version: parsed.version })
+    byBase.set(parsed.base, bucket)
+  }
+
+  const matched = new Set<string>()
+  for (const dependency of dependencies) {
+    const parsed = parsePackageStem(dependency)
+    const bucket = byBase.get(parsed.base)
+    if (!bucket || bucket.length === 0) continue
+    const requiredVersion = parsed.version ?? parsed.min
+    let best: { path: string; version: bigint | null } | null = null
+    for (const candidate of bucket) {
+      if (requiredVersion !== null) {
+        if (candidate.version === null || candidate.version < requiredVersion) continue
+      }
+      if (
+        !best ||
+        (candidate.version !== null &&
+          (best.version === null || candidate.version > best.version))
+      ) {
+        best = candidate
+      }
+    }
+    if (best) matched.add(best.path)
+  }
+  return [...matched].sort((a, b) => a.localeCompare(b))
+}
+
 /**
  * 预设分类（对齐 1.2.2 `presetScanList` 的扫描目录）。
  *

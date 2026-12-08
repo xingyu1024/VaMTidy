@@ -9,7 +9,7 @@ import type {
 } from '@vamtidy/contracts'
 import { buildDuplicateGroups, summarizeVarLibrary } from '@vamtidy/vam-formats'
 import { api } from '../api'
-import { scanLibrary, type LibraryScanProgress } from '../utils/library-scan'
+import { scanLibraryRoots, type LibraryScanProgress } from '../utils/library-scan'
 import { recordLibrarySnapshot } from '../db/repositories'
 
 export const useLibraryStore = defineStore('library', () => {
@@ -39,18 +39,35 @@ export const useLibraryStore = defineStore('library', () => {
     options: LibraryScanOptions,
     force = false
   ): Promise<LibraryScanResult | null> {
-    if (scanning.value && activeRoot === root && activePromise) return activePromise
+    return scanRoots([root], root, options, force)
+  }
+
+  /**
+   * 多库根扫描（清理页「扫描范围」可多选）。结果 `root` 取主动库根，
+   * 统计页仍按 `result.root === activeGameRoot` 判断自己的结果。
+   */
+  async function scanRoots(
+    roots: readonly string[],
+    primaryRoot: string,
+    options: LibraryScanOptions,
+    force = false
+  ): Promise<LibraryScanResult | null> {
+    const root = primaryRoot
+    const uniqueRoots = [...new Set(roots.filter(Boolean))]
+    const scanKey = uniqueRoots.join('|')
+    if (scanning.value && activeRoot === scanKey && activePromise) return activePromise
     controller?.abort()
     if (!force && result.value?.root === root) return result.value
 
     const current = new AbortController()
     controller = current
-    activeRoot = root
+    activeRoot = scanKey
     lastOptions.value = options
     scanning.value = true
     progress.value = { phase: 'discovering', done: 0, total: null, current: root }
 
-    const pending = scanLibrary(
+    const pending = scanLibraryRoots(
+      uniqueRoots.length > 0 ? uniqueRoots : [root],
       root,
       options,
       {
@@ -123,6 +140,7 @@ export const useLibraryStore = defineStore('library', () => {
     progress,
     stats,
     scan,
+    scanRoots,
     cancel,
     setGroups,
     applyDeletion

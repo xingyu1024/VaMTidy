@@ -607,7 +607,7 @@ export async function syncDependencies(
 }
 
 /** 查询索引（按库根过滤）。`filepath` / `gameRoot` 不在 schema 索引内，内存过滤。 */
-export async function queryPackages(root?: string): Promise<PackageRecord[]> {
+export async function queryPackages(root?: RootSelector): Promise<PackageRecord[]> {
   const db = getPackageDatabase()
   // 原版「被需要」列：被多少个已入库预设引用。预设的 dependencies 存在
   // PresetDatabase.basePresetTable.dependencies，这里按依赖串的包名主干匹配。
@@ -615,14 +615,18 @@ export async function queryPackages(root?: string): Promise<PackageRecord[]> {
     db.basePackageTable.toArray(),
     queryPresetDependencyNames(root)
   ])
-  const prefix = root ? `${root.replace(/\//g, '\\').toLowerCase()}\\` : null
+  const prefixes = rootPrefixes(root)
   const requiredBy = new Map<string, number>()
   for (const name of dependencyRows) {
     const stem = name.toLowerCase()
     requiredBy.set(stem, (requiredBy.get(stem) ?? 0) + 1)
   }
   return rows
-    .filter((row) => !prefix || row.filepath.toLowerCase().startsWith(prefix))
+    .filter(
+      (row) =>
+        prefixes.length === 0 ||
+        prefixes.some((prefix) => row.filepath.toLowerCase().startsWith(prefix))
+    )
     .sort((a, b) => a.filename.localeCompare(b.filename))
     .map((row) => ({
       fileName: `${row.filename}.var`,
@@ -693,18 +697,34 @@ function isClothingPackage(row: BasePackageRow): boolean {
   )
 }
 
+/** 查询范围：单个库根、多个库根或全部（省略）。 */
+export type RootSelector = string | readonly string[] | undefined
+
+function selectedRoots(root: RootSelector): string[] {
+  if (!root) return []
+  return (Array.isArray(root) ? root : [root]).filter(
+    (value): value is string => typeof value === 'string' && value.length > 0
+  )
+}
+
+function rootPrefixes(root: RootSelector): string[] {
+  return selectedRoots(root).map((value) => `${value.replace(/\//g, '\\').toLowerCase()}\\`)
+}
+
 /**
  * 所有已入库预设声明的依赖包名（小写、不含版本后缀）。
  *
  * 原版「被需要」列数的是「多少个预设用到这个包」；这里返回的是
  * **每个预设的每条依赖展开后的清单**，调用方按包名计次即可。
  */
-async function queryPresetDependencyNames(root?: string): Promise<string[]> {
+async function queryPresetDependencyNames(root?: RootSelector): Promise<string[]> {
+  const roots = selectedRoots(root)
+  const rootSet = roots.length > 0 ? new Set(roots) : null
   try {
     const presets = await getPresetDatabase().basePresetTable.toArray()
     const out: string[] = []
     for (const preset of presets) {
-      if (root && preset.gameId && preset.gameId !== root) continue
+      if (rootSet && preset.gameId && !rootSet.has(preset.gameId)) continue
       for (const dependency of preset.dependencies ?? []) {
         out.push(dependencyPackageBaseName(dependency))
       }
@@ -751,23 +771,81 @@ export async function queryDependentsOf(fileName: string): Promise<string[]> {
 
 // ── 清理页标签查询（alignment-plan A4） ──────────────────────────────
 
-export interface StaleVersionEntry {
-  /** 同 `creator.packageName` 的版本号，按版本降序 */
-  versions: string[]
-  /** 非最新版本的行（即可清理项） */
-  stale: PackageRecord[]
+export interface OldVersionRow extends PackageRecord {
+  /**
+   * 被需要数量（原版「被需要数量」）：依赖此版本的包数。
+   * 最新版还会统计对同包旧版的依赖（`creator.package.latest` / 旧版本号）。
+   */
+  dependentCount: number
+}
+
+export interface OldVersionGroup {
+  /** `creator.packageName`，保持数据库原始大小写 */
+  key: string
+  creator: string
+  packageName: string
+  /** 同包的全部版本（含最新版），按 filename 字典序，与原版列表一致 */
+  versions: OldVersionRow[]
 }
 
 /**
- * 旧版本包：同一 `creator.packageName` 有多个版本时，除最新外的都是旧版。
+ * 整理旧版本包：同一 `creator.packageName` 的全部版本 + 每个版本的「被需要数量」。
  *
- * 纯查询，`basePackageTable` 早已有版本号，不需要解析包。
- * 版本比较用整数语义（VaM 版本号必须是整数，见 `vam-formats/var-name.ts`），
- * 非整数版本（历史脏数据）回落到字符串比较，不会因为 `Number('latest')` 是 NaN
- * 而把它们全判成「旧」。
+ * 原版 1.2.2 的列表不是「只列旧版」：所有版本都在列表里，勾选后才进入
+ * 「准备删除」。因此这里不再预先剔除最新版。
+ *
+ * 被需要数量的口径与原版 `getDependentsFromMemory` 一致：
+ * - 精确依赖：`dependency === creator.package.version`；
+ * - 最新版额外合并 `dependencyPrefixMap`：`creator.package.` 开头的全部依赖
+ *   （`.latest`、旧版本号都算），因为 VaM 的依赖可以指向包名而不是精确版本。
+ *
+ * `sourceRoot` 是原版「被需要来源」：只统计这些库目录里的包发出的依赖。
  */
-export async function findStaleVersions(root?: string): Promise<StaleVersionEntry[]> {
-  const rows = await queryPackages(root)
+export async function findOldVersionGroups(
+  root?: RootSelector,
+  sourceRoot?: RootSelector
+): Promise<OldVersionGroup[]> {
+  const db = getPackageDatabase()
+  const [rows, allRows, dependencyRows, sourceRows] = await Promise.all([
+    queryPackages(root),
+    db.basePackageTable.toArray(),
+    db.packageDependencyTable.toArray(),
+    sourceRoot && selectedRoots(sourceRoot).length > 0
+      ? queryPackages(sourceRoot)
+      : Promise.resolve<PackageRecord[] | null>(null)
+  ])
+
+  const latestVersion = new Map<string, number>()
+  for (const row of allRows) {
+    const version = Number(row.version)
+    if (!Number.isFinite(version)) continue
+    const key = `${row.author}.${row.packageName}`.toLowerCase()
+    const prev = latestVersion.get(key)
+    if (prev === undefined || version > prev) latestVersion.set(key, version)
+  }
+
+  const sourceNames =
+    sourceRows && sourceRows.length > 0
+      ? new Set(sourceRows.map((row) => stemOf(row.fileName).toLowerCase()))
+      : null
+  const direct = new Map<string, Set<string>>()
+  const prefix = new Map<string, Set<string>>()
+  for (const dependency of dependencyRows) {
+    const referrer = dependency.filename.toLowerCase()
+    if (sourceNames && !sourceNames.has(referrer)) continue
+    const name = stemOf(dependency.dependency).toLowerCase()
+    const exact = direct.get(name)
+    if (exact) exact.add(referrer)
+    else direct.set(name, new Set([referrer]))
+    const parts = name.split('.')
+    if (parts.length >= 2) {
+      const key = `${parts[0]}.${parts[1]}.`
+      const bucket = prefix.get(key)
+      if (bucket) bucket.add(referrer)
+      else prefix.set(key, new Set([referrer]))
+    }
+  }
+
   const byPackage = new Map<string, PackageRecord[]>()
   for (const row of rows) {
     const key = `${row.creator.toLowerCase()}.${row.packageName.toLowerCase()}`
@@ -776,22 +854,72 @@ export async function findStaleVersions(root?: string): Promise<StaleVersionEntr
     byPackage.set(key, bucket)
   }
 
-  const compare = (a: string, b: string): number => {
-    const left = Number(a)
-    const right = Number(b)
-    if (Number.isFinite(left) && Number.isFinite(right)) return left - right
-    return a.localeCompare(b)
-  }
-
-  const out: StaleVersionEntry[] = []
+  const out: OldVersionGroup[] = []
   for (const bucket of byPackage.values()) {
     if (bucket.length < 2) continue
-    const sorted = [...bucket].sort((a, b) => compare(b.version, a.version))
-    const versions = [...new Set(sorted.map((row) => row.version))]
-    if (versions.length < 2) continue
-    out.push({ versions, stale: sorted.slice(1) })
+    const versions = [...bucket]
+      .sort((a, b) => a.fileName.localeCompare(b.fileName))
+      .map<OldVersionRow>((row) => {
+        const key = `${row.creator}.${row.packageName}`.toLowerCase()
+        const dependents = new Set(direct.get(stemOf(row.fileName).toLowerCase()) ?? [])
+        const version = Number(row.version)
+        const latest = latestVersion.get(key)
+        if (Number.isFinite(version) && latest !== undefined && version >= latest) {
+          for (const referrer of prefix.get(`${key}.`) ?? []) dependents.add(referrer)
+        }
+        return { ...row, dependentCount: dependents.size }
+      })
+    out.push({
+      key: `${versions[0].creator}.${versions[0].packageName}`,
+      creator: versions[0].creator,
+      packageName: versions[0].packageName,
+      versions
+    })
   }
-  return out.sort((a, b) => a.stale[0].fileName.localeCompare(b.stale[0].fileName))
+  return out.sort((a, b) => a.key.localeCompare(b.key))
+}
+
+/**
+ * 删除文件后同步移除数据库行（原版 `PackagePathService.deleteFromDatabase`）。
+ *
+ * 文件删除由主进程完成，IndexedDB 不在主进程可见范围内；不清理的话
+ * 「扫描结果」会一直列出磁盘上已经不存在的文件。
+ */
+export async function forgetPackagesByPath(paths: readonly string[]): Promise<void> {
+  if (paths.length === 0) return
+  const db = getPackageDatabase()
+  const targets = new Set(paths.map((path) => path.toLowerCase()))
+  const allRows = await db.basePackageTable.toArray()
+  const rows = allRows.filter((row) => targets.has(row.filepath.toLowerCase()))
+  if (rows.length === 0) return
+  // 同一 filename 可能还有另一个库根的副本；依赖行按 filename 共享，
+  // 只有最后一个副本被删掉时才清依赖，否则会把仍在使用的副本的依赖一起删掉。
+  const remainingFilenames = new Set(
+    allRows
+      .filter((row) => !targets.has(row.filepath.toLowerCase()))
+      .map((row) => row.filename)
+  )
+  const filenames = [...new Set(rows.map((row) => row.filename))]
+  await db.transaction(
+    'rw',
+    db.basePackageTable,
+    db.packagePathTable,
+    db.packageDependencyTable,
+    async () => {
+      for (const row of rows) {
+        if (typeof row.id === 'number') await db.basePackageTable.delete(row.id)
+      }
+      await db.packagePathTable
+        .where('filepath')
+        .anyOf(rows.map((row) => row.filepath))
+        .delete()
+      for (const filename of filenames) {
+        if (remainingFilenames.has(filename)) continue
+        await db.packageDependencyTable.where('filename').equals(filename).delete()
+        await db.packageDependencyTable.where('dependency').equals(filename).delete()
+      }
+    }
+  )
 }
 
 export interface UnusedPackageEntry extends PackageRecord {
@@ -800,25 +928,49 @@ export interface UnusedPackageEntry extends PackageRecord {
 }
 
 /**
- * 不被需要的包：**没有任何已入库预设**把它列进依赖。
+ * 不被需要的包：没有任何已入库包依赖它。
  *
- * 数据源是 `packageDependencyTable`（预设扫描时写入，`filename` 指向被引用包）。
- * 注意只统计「预设引用」这一路，不含场景引用 —— 场景引用的扫描归 A7/C5，
- * 那部分没做之前把「没被预设引用」直接说成「不需要」会误导用户，
- * 所以这个函数名只承诺它测到的范围，UI 上也要写清楚。
+ * 数据源是 `packageDependencyTable`（VAR 同步写入的包依赖）。
+ * `considerPresetDependency` 打开时，再把预设声明的依赖包名并入「被需要」集合
+ * —— 原版「考虑预设依赖关系」开关就是这条口径；默认关闭。
+ * 不含场景引用（场景引用的扫描归 A7/C5），UI 上不要把它说成「绝对安全」。
  */
-export async function findUnusedPackages(root?: string): Promise<UnusedPackageEntry[]> {
+export async function findUnusedPackages(
+  root?: RootSelector,
+  sourceRoot?: RootSelector,
+  considerPresetDependency = false
+): Promise<UnusedPackageEntry[]> {
   const db = getPackageDatabase()
-  const [rows, dependencyRows] = await Promise.all([
+  const [rows, dependencyRows, sourceRows, presetNames] = await Promise.all([
     queryPackages(root),
-    db.packageDependencyTable.toArray()
+    db.packageDependencyTable.toArray(),
+    sourceRoot && selectedRoots(sourceRoot).length > 0
+      ? queryPackages(sourceRoot)
+      : Promise.resolve([]),
+    considerPresetDependency ? queryPresetDependencyNames(sourceRoot) : Promise.resolve([])
   ])
+  // `packageDependencyTable.filename` 是引用方包的 stem；
+  // 「被需要来源」选了库根时，只统计这些库根里的引用方。
+  const sourceNames =
+    selectedRoots(sourceRoot).length > 0
+      ? new Set(sourceRows.map((row) => row.fileName.replace(/\.var$/i, '').toLowerCase()))
+      : null
   // 被引用包的 filename（含版本），与 basePackageTable.filename 同形
-  const referenced = new Set(dependencyRows.map((row) => row.dependency.toLowerCase()))
+  const referenced = new Set(
+    dependencyRows
+      .filter((row) => !sourceNames || sourceNames.has(row.filename.toLowerCase()))
+      .map((row) => row.dependency.toLowerCase())
+  )
+  // 预设依赖串是包名主干（不含版本），按 `creator.package` 匹配所有版本。
+  const referencedBase = new Set(presetNames.map((name) => name.toLowerCase()))
   return rows
     .filter((row) => {
       const stem = row.fileName.replace(/\.var$/i, '').toLowerCase()
-      return !referenced.has(stem) && !referenced.has(row.fileName.toLowerCase())
+      return (
+        !referenced.has(stem) &&
+        !referenced.has(row.fileName.toLowerCase()) &&
+        !referencedBase.has(dependencyPackageBaseName(row.fileName))
+      )
     })
     .map((row) => ({ ...row, size: row.size }))
     .sort((a, b) => b.size - a.size)

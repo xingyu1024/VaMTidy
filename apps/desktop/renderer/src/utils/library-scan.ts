@@ -44,9 +44,24 @@ export async function scanLibrary(
   signal?: AbortSignal,
   onProgress?: (progress: LibraryScanProgress) => void
 ): Promise<LibraryScanResult> {
+  return scanLibraryRoots([root], root, options, deps, signal, onProgress)
+}
+
+/**
+ * 多库根扫描：目录遍历与重复分组都在同一批文件上完成，跨库根的重复包
+ * 才会被归到同一组（原版「扫描范围」可多选库目录）。
+ */
+export async function scanLibraryRoots(
+  roots: readonly string[],
+  primaryRoot: string,
+  options: LibraryScanOptions,
+  deps: LibraryScanDeps,
+  signal?: AbortSignal,
+  onProgress?: (progress: LibraryScanProgress) => void
+): Promise<LibraryScanResult> {
   const files: LibraryVarFile[] = []
   const issues: LibraryScanIssue[] = []
-  const queue = [root]
+  const queue = [...new Set(roots)]
   let scannedDirs = 0
   let skippedSymlinks = 0
 
@@ -131,7 +146,7 @@ export async function scanLibrary(
     hashes.has(file.filePath) ? { ...file, hash: hashes.get(file.filePath) } : file
   )
   return {
-    root,
+    root: primaryRoot,
     scannedAt: Date.now(),
     files: hashedFiles,
     groups: buildDuplicateGroups(hashedFiles, options.includeOldVersions),

@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   dependencyPackageBaseName,
   findMissingDependencies,
+  isDependencySatisfied,
+  isOutdatedLatestDependency,
+  matchDependencyFiles,
   presetCategoryFromPath,
   varPackageBaseName
 } from '../../renderer/src/utils/preset-dependencies'
@@ -27,6 +30,48 @@ describe('预设依赖辅助函数', () => {
         ['C:\\VaM\\Creator.Pkg.9.var', 'C:\\VaM\\Other.Present.1.var']
       )
     ).toEqual(['Creator.Missing.latest'])
+  })
+
+  it('补全依赖按版本判断是否已满足', () => {
+    const installed = new Set(['creator.pkg.9', 'creator.other.latest', 'creator.min30.9'])
+    expect(isDependencySatisfied('Creator.Pkg.5', installed)).toBe(true)
+    expect(isDependencySatisfied('Creator.Pkg.9', installed)).toBe(true)
+    expect(isDependencySatisfied('Creator.Pkg.10', installed)).toBe(false)
+    expect(isDependencySatisfied('Creator.Missing.1', installed)).toBe(false)
+    expect(isDependencySatisfied('Creator.Other.latest', installed)).toBe(true)
+    // `.minN` 已安装版本足够即满足；缺失同包仍算缺失
+    expect(isDependencySatisfied('Creator.Min30.min5', installed)).toBe(true)
+    expect(isDependencySatisfied('Creator.Min30.min20', installed)).toBe(false)
+    expect(isDependencySatisfied('Creator.Pkg.1', new Set())).toBe(false)
+  })
+
+  it('从扫描目录匹配依赖文件：取同包最高且满足版本的文件', () => {
+    const files = [
+      'D:/scan/Acme.Hair.2.var',
+      'D:/scan/Acme.Hair.9.var',
+      'D:/scan/Other.Present.1.var'
+    ]
+    expect(matchDependencyFiles(['Acme.Hair.5'], files)).toEqual(['D:/scan/Acme.Hair.9.var'])
+    expect(matchDependencyFiles(['Acme.Hair.latest'], files)).toEqual(['D:/scan/Acme.Hair.9.var'])
+    expect(matchDependencyFiles(['Acme.Hair.min6'], files)).toEqual(['D:/scan/Acme.Hair.9.var'])
+    expect(matchDependencyFiles(['Acme.Hair.min10'], files)).toEqual([])
+    expect(matchDependencyFiles(['Acme.Hair.9', 'Other.Present.1'], files)).toEqual([
+      'D:/scan/Acme.Hair.9.var',
+      'D:/scan/Other.Present.1.var'
+    ])
+  })
+
+  it('已安装的 .latest 依赖在 Hub 版本更高时仍需升级', () => {
+    const installed = new Set(['creator.pkg.9'])
+    expect(isOutdatedLatestDependency('Creator.Pkg.latest', installed, 'Creator.Pkg.10.var')).toBe(
+      true
+    )
+    expect(isOutdatedLatestDependency('Creator.Pkg.latest', installed, 'Creator.Pkg.9.var')).toBe(
+      false
+    )
+    expect(isOutdatedLatestDependency('Creator.Pkg.9', installed, 'Creator.Pkg.10.var')).toBe(
+      false
+    )
   })
 
   it('按目录识别人物外观、服装、场景等预设分类', () => {
