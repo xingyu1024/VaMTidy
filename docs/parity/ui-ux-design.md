@@ -1186,7 +1186,7 @@ IPC 仍为 182 条；配置键从 15 增至 17（`start.commonFolders` /
 ### 22.4 验证
 
 - `pnpm typecheck` / `pnpm typecheck:vue` / `pnpm lint` 通过；`pnpm build` 三段成功。
-- `pnpm test`：61 文件 / **455 条**通过。
+- `pnpm test`：61 文件 / **455 条**通过（U23 时点；2026-12-08 全量复核为 64 文件 / **476 条**）。
 - 交互脚本（真实库 4144 个包）：筛选下拉三项计数、修改容差弹窗、选择规则弹窗、
   旧版本「一键选择」→ 准备删除 315 项、不被需要的包全选来源、变形阈值 300，无页面异常。
 - E2E：`sweep-statistics` 8 条全绿（自动选择用例改在「选择规则」弹窗内操作；
@@ -1466,5 +1466,5 @@ Vue 编译器对未知的 `<NIcon>` 不报错，原样输出 `<nicon>`，而 `vu
 - **列表宽度**：8 列固定宽合计 984 > 容器 738，原版即横向滚动；补 `:scroll-x="984"`。
 
 ### 验证
-`typecheck` / `vue-tsc` / `lint` 0 错；`pnpm test` 64 文件 / **464 条**（+2 `categoryList` 语义测试）。
+`typecheck` / `vue-tsc` / `lint` 0 错；`pnpm test` 64 文件 / **476 条**（2026-12-08 复核；含 +2 `categoryList` 语义测试）。
 字体实测：body `AlibabaPuHuiTi-3-Regular 400 14px`、页面标题 `ExtraBold 400 32px`、表头 `500`、tag `12px` —— 与原版逐项一致。
