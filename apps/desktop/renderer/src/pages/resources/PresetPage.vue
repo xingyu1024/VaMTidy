@@ -38,6 +38,7 @@ import {
 } from '../../utils/preset-dependencies'
 import type { DepParseResult, DependencyScanMode, DependencySession } from '@vamtidy/contracts'
 import { formatBytes, formatDate } from '../../utils/format'
+import { LruCache } from '../../utils/lru-cache'
 import { joinRoot } from '../../utils/path'
 
 /**
@@ -282,8 +283,13 @@ watch([keyword, dirFilter, dirPaths, onlyMissing, rows, sortDesc], () => {
 /**
  * 缩略图按当前页懒加载（原版同样在卡片初始化时拉 base64）。
  * 键带上 mtime：文件没变时重扫/切页不重复走 IPC；文件变了自然失效。
+ *
+ * 缓存是**定长 LRU**（性能计划 P3）：原先的 `Map` 只增不减，翻遍大库后
+ * 所有 base64 常驻渲染进程。容量 6 页（120），与 VarFilePage / ClothingPage
+ * 同口径；被淘汰的行重扫时会重新拉一次，代价可接受。
  */
-const thumbnailCache = new Map<string, string>()
+const THUMB_CAPACITY = 120
+const thumbnailCache = new LruCache<string, string>(THUMB_CAPACITY)
 const thumbnailLoading = new Set<string>()
 
 function thumbnailKey(id: string, mtime: number): string {

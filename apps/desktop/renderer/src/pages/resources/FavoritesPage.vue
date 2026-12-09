@@ -10,6 +10,7 @@ import AppIcon from '../../components/common/AppIcon.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import { formatBytes } from '../../utils/format'
+import { LruCache } from '../../utils/lru-cache'
 import { joinRoot } from '../../utils/path'
 
 /**
@@ -114,12 +115,18 @@ async function load(): Promise<void> {
  *
  * 主进程从 `.fav`/`.hide` 路径反推包内缩略图（`pref.getThumbnail`）；
  * 按当前页并发 4 拉取，翻页再补当前页——4k 库全量拉会把 IPC 压爆。
+ *
+ * 缓存是**定长 LRU**（性能计划 P3）：原先是只增不减的 Record，
+ * 翻遍 4k 库后所有 base64 常驻内存。容量取 6 页（120），与 VarFilePage 同口径。
+ * 空字符串也缓存，避免对无图条目反复请求。
  */
-const thumbs = ref<Record<string, string>>({})
+const THUMB_CAPACITY = 120
+const thumbs = new LruCache<string, string>(THUMB_CAPACITY)
+const thumbsVersion = ref(0)
 const THUMB_CONCURRENCY = 4
 
 async function loadThumbnails(): Promise<void> {
-  const targets = paged.value.filter((item) => thumbs.value[item.filePath] === undefined)
+  const targets = paged.value.filter((item) => !thumbs.has(item.filePath))
   if (targets.length === 0) return
   let index = 0
   const worker = async (): Promise<void> => {
@@ -127,18 +134,18 @@ async function loadThumbnails(): Promise<void> {
       const current = targets[index]
       index += 1
       if (!current) return
+      let value: string
       try {
         const result = (await api.pref.thumbnail(current.filePath)) as {
           base64: string
           mime: string
         } | null
-        thumbs.value = {
-          ...thumbs.value,
-          [current.filePath]: result ? `data:${result.mime};base64,${result.base64}` : ''
-        }
+        value = result ? `data:${result.mime};base64,${result.base64}` : ''
       } catch {
-        thumbs.value = { ...thumbs.value, [current.filePath]: '' }
+        value = ''
       }
+      thumbs.set(current.filePath, value)
+      thumbsVersion.value += 1
     }
   }
   await Promise.all(Array.from({ length: Math.min(THUMB_CONCURRENCY, targets.length) }, worker))
@@ -150,7 +157,8 @@ watch([page, pageSize, kinds], () => {
 })
 
 function thumbOf(item: PrefFile): string {
-  return thumbs.value[item.filePath] ?? ''
+  void thumbsVersion.value
+  return thumbs.get(item.filePath) ?? ''
 }
 
 /** 原版「全选」：勾选当前筛选结果的全部引用文件（再点一次清空）。 */

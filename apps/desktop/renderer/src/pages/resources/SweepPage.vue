@@ -74,6 +74,7 @@ import {
   type ClassifyScanProgress
 } from '../../utils/classify-plan'
 import { formatBytes } from '../../utils/format'
+import { LruCache } from '../../utils/lru-cache'
 import { mapConcurrent } from '../../utils/concurrency'
 
 /**
@@ -171,18 +172,47 @@ const oldSelectedBytes = computed(() =>
   oldSelected.value.reduce((sum, path) => sum + (oldRowByPath.value.get(path)?.size ?? 0), 0)
 )
 
+/**
+ * 旧版本分组分页（每页 20 组）。
+ *
+ * 4k 库 + 大量多版本包时，`oldGroups` 可能有数百组、每组十几个版本；
+ * 一次性 `v-for` 渲染全部行会造成明显的首帧卡顿（同 `unused` 标签的口径）。
+ * 这里按**组**分页，组内版本不分页——勾选与「组内全选」的语义因此保持不变。
+ */
+const oldPage = ref(1)
+const oldPageSize = ref(20)
+const oldPageCount = computed(() =>
+  Math.max(1, Math.ceil(oldGroups.value.length / oldPageSize.value))
+)
+const oldPagedGroups = computed(() => {
+  const start = (oldPage.value - 1) * oldPageSize.value
+  return oldGroups.value.slice(start, start + oldPageSize.value)
+})
+watch([oldPageSize], () => {
+  oldPage.value = 1
+})
+watch(oldPageCount, (count) => {
+  if (oldPage.value > count) oldPage.value = count
+})
+
+/**
+ * 缩略图缓存容量（6 页 × 20）。两个标签各持一份 LRU：
+ * 原先都是只增不减的 Record，4k 库翻完后全部 base64 常驻内存（性能计划 P3）。
+ * 与 VarFilePage / ClothingPage / FavoritesPage / PresetPage 同口径。
+ */
+const THUMB_CAPACITY = 120
+
 /** 旧版本列表缩略图：每个包取最后一个版本（原版按 filename 排序后取末项）。 */
-const oldThumbs = ref<Record<string, string>>({})
+const oldThumbs = new LruCache<string, string>(THUMB_CAPACITY)
 const oldThumbVersion = ref(0)
 let oldLoadToken = 0
 
 function oldThumbOf(key: string): string | undefined {
   void oldThumbVersion.value
-  return oldThumbs.value[key]
+  return oldThumbs.get(key)
 }
 
 async function loadOldThumbs(groups: OldVersionGroup[], token: number): Promise<void> {
-  const next: Record<string, string> = {}
   const requests = groups
     .map((group) => ({ key: group.key, filePath: group.versions[group.versions.length - 1]?.filePath }))
     .filter((entry): entry is { key: string; filePath: string } => Boolean(entry.filePath))
@@ -193,15 +223,12 @@ async function loadOldThumbs(groups: OldVersionGroup[], token: number): Promise<
         base64: string
         mime: string
       } | null
-      if (res) next[entry.key] = `data:${res.mime};base64,${res.base64}`
+      if (res) oldThumbs.set(entry.key, `data:${res.mime};base64,${res.base64}`)
     } catch {
       // 单张失败保留占位
     }
   })
-  if (token === oldLoadToken) {
-    oldThumbs.value = next
-    oldThumbVersion.value += 1
-  }
+  if (token === oldLoadToken) oldThumbVersion.value += 1
 }
 
 function basename(path: string): string {
@@ -494,7 +521,7 @@ async function loadUnused(): Promise<void> {
     message.success(t('pages.sweep.unusedFound', { n: unused.value.length }))
     unusedSelected.value = []
     unusedPage.value = 1
-    unusedThumbs.value = {}
+    unusedThumbs.clear()
     void loadUnusedThumbs()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
@@ -514,7 +541,7 @@ const unusedFolders = ref<string[]>([])
 const unusedPage = ref(1)
 const unusedPageSize = ref(20)
 const unusedSelected = ref<string[]>([])
-const unusedThumbs = ref<Record<string, string>>({})
+const unusedThumbs = new LruCache<string, string>(THUMB_CAPACITY)
 const unusedThumbVersion = ref(0)
 let unusedThumbToken = 0
 const showUnusedDelete = ref(false)
@@ -643,13 +670,12 @@ watch(unusedPageRows, () => void loadUnusedThumbs(), { immediate: true })
 
 function unusedThumbOf(filePath: string): string | undefined {
   void unusedThumbVersion.value
-  return unusedThumbs.value[filePath]
+  return unusedThumbs.get(filePath)
 }
 
 async function loadUnusedThumbs(): Promise<void> {
   const token = ++unusedThumbToken
-  const next = { ...unusedThumbs.value }
-  const pending = unusedPageRows.value.filter((row) => !next[row.filePath])
+  const pending = unusedPageRows.value.filter((row) => !unusedThumbs.has(row.filePath))
   await mapConcurrent(pending, 5, async (row) => {
     if (token !== unusedThumbToken) return
     try {
@@ -657,15 +683,12 @@ async function loadUnusedThumbs(): Promise<void> {
         base64: string
         mime: string
       } | null
-      if (res) next[row.filePath] = `data:${res.mime};base64,${res.base64}`
+      if (res) unusedThumbs.set(row.filePath, `data:${res.mime};base64,${res.base64}`)
     } catch {
       // 单张失败保留占位
     }
   })
-  if (token === unusedThumbToken) {
-    unusedThumbs.value = next
-    unusedThumbVersion.value += 1
-  }
+  if (token === unusedThumbToken) unusedThumbVersion.value += 1
 }
 
 function categoryColor(category: string | undefined): string {
@@ -1688,6 +1711,29 @@ const filteredGroups = computed(() => {
   return groups.value.filter((group) => group.type === diffFilter.value)
 })
 
+/**
+ * 重复组分页（每页 20 组）。
+ *
+ * 4k 库的重复组可达数百条，一次性渲染全部组行（含展开后的文件行）会拖慢首帧。
+ * 只对「组」分页，组内文件列表仍整体展开——勾选、批量对比与删除的语义不变。
+ * 「全选」按当前筛选结果（跨页）生效，不是按当前页，避免用户以为漏选。
+ */
+const groupsPage = ref(1)
+const groupsPageSize = ref(20)
+const groupsPageCount = computed(() =>
+  Math.max(1, Math.ceil(filteredGroups.value.length / groupsPageSize.value))
+)
+const pagedGroups = computed(() => {
+  const start = (groupsPage.value - 1) * groupsPageSize.value
+  return filteredGroups.value.slice(start, start + groupsPageSize.value)
+})
+watch([diffFilter, groupsPageSize], () => {
+  groupsPage.value = 1
+})
+watch(groupsPageCount, (count) => {
+  if (groupsPage.value > count) groupsPage.value = count
+})
+
 const scanning = computed(() => libraryStore.scanning)
 const progress = computed(() => libraryStore.progress)
 const progressPercent = computed(() =>
@@ -2005,7 +2051,7 @@ watch(
     diffGroup.value = null
     oldGroups.value = []
     oldSelected.value = []
-    oldThumbs.value = {}
+    oldThumbs.clear()
   }
 )
 </script>
@@ -2119,7 +2165,7 @@ watch(
 
         <!-- 结果列表：morph-item 行（原版实测） -->
         <div v-else-if="filteredGroups.length > 0" class="sweep__list">
-          <div v-for="group in filteredGroups" :key="group.id" class="sweep__morph">
+          <div v-for="group in pagedGroups" :key="group.id" class="sweep__morph">
             <div class="sweep__morph-row">
               <NCheckbox
                 :checked="isSelected(group.id)"
@@ -2199,6 +2245,18 @@ watch(
           <EmptyState
             :description="t('pages.sweep.noDuplicates')"
             :hint="t('pages.sweep.noDuplicatesHint')"
+          />
+        </div>
+
+        <!-- 重复组分页：贴结果卡底部右对齐 -->
+        <div v-if="filteredGroups.length > 0" class="sweep__old-pager">
+          <NPagination
+            v-model:page="groupsPage"
+            v-model:page-size="groupsPageSize"
+            :page-count="groupsPageCount"
+            :page-sizes="[20, 50, 100]"
+            show-quick-jumper
+            show-size-picker
           />
         </div>
 
@@ -2392,7 +2450,7 @@ watch(
                 {{ t('pages.sweep.oldInfo') }}
               </NAlert>
 
-              <Panel v-for="group in oldGroups" :key="group.key" class="sweep__old-group">
+              <Panel v-for="group in oldPagedGroups" :key="group.key" class="sweep__old-group">
                 <div class="sweep__old-group-head">
                   <img
                     v-if="oldThumbOf(group.key)"
@@ -2455,6 +2513,17 @@ watch(
                   </div>
                 </div>
               </Panel>
+
+              <div class="sweep__old-pager">
+                <NPagination
+                  v-model:page="oldPage"
+                  v-model:page-size="oldPageSize"
+                  :page-count="oldPageCount"
+                  :page-sizes="[20, 50, 100]"
+                  show-quick-jumper
+                  show-size-picker
+                />
+              </div>
             </template>
 
             <div v-else-if="!hasRoot" class="sweep__empty">
@@ -4136,6 +4205,14 @@ watch(
 
 .sweep__old-info {
   flex: none;
+}
+
+/* 旧版本分组分页条：贴底右对齐，与「不被需要」标签一致 */
+.sweep__old-pager {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  padding-top: 4px;
 }
 
 /* 原版 ListView：每个包一张内嵌卡，83×83 缩略图 + 名称/全选/反选 + 版本行 */

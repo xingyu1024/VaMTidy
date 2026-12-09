@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
@@ -129,7 +129,7 @@ async function load(): Promise<void> {
     ])
     if (typeof sync === 'boolean') autoSync.value = sync
     if (typeof split === 'boolean') splitDepend.value = split
-    if (autoSync.value && selected.value.size > 0) void syncLinks(true)
+    if (autoSync.value && selected.value.size > 0) scheduleAutoSync()
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   }
@@ -339,6 +339,11 @@ async function syncLinks(silent: boolean): Promise<DemandSyncResult | null> {
     return null
   } finally {
     syncing.value = false
+    // 同步期间又被改过：补跑一轮，避免「界面已改、链接没跟上」
+    if (autoSyncDirty) {
+      autoSyncDirty = false
+      if (autoSync.value && selected.value.size > 0) scheduleAutoSync()
+    }
   }
 }
 
@@ -346,13 +351,44 @@ async function syncLinks(silent: boolean): Promise<DemandSyncResult | null> {
 async function updateAutoSync(value: boolean): Promise<void> {
   autoSync.value = value
   await api.store.set(STORE_KEY.demandAutoSync, value).catch(() => undefined)
-  if (value && selected.value.size > 0) void syncLinks(true)
+  if (value && selected.value.size > 0) scheduleAutoSync()
 }
 
 async function updateSplitDepend(value: boolean): Promise<void> {
   splitDepend.value = value
   await api.store.set(STORE_KEY.demandSplitDepend, value).catch(() => undefined)
-  if (autoSync.value && selected.value.size > 0) void syncLinks(true)
+  if (autoSync.value && selected.value.size > 0) scheduleAutoSync()
+}
+
+/**
+ * 自动同步的合并窗口。
+ *
+ * 每次同步都是「整体删除 `link-packages`/`depend`/`link-folders` 再重建」，
+ * 逐次点击（勾选方案、切开关）会连续触发多次 `rm -rf` + 成百上千条软链，
+ * 既慢又容易在中间态被 VaM 读到。
+ *
+ * 做法：连续变更合并成一次（400ms），同步进行中的变更记 `dirty`，
+ * 本轮结束后补跑一次——保证「界面已改、链接没跟上」不会发生。
+ */
+const AUTO_SYNC_DELAY_MS = 400
+let autoSyncTimer: ReturnType<typeof setTimeout> | null = null
+let autoSyncDirty = false
+
+function scheduleAutoSync(): void {
+  if (autoSyncTimer) clearTimeout(autoSyncTimer)
+  autoSyncTimer = setTimeout(() => {
+    autoSyncTimer = null
+    void runAutoSync()
+  }, AUTO_SYNC_DELAY_MS)
+}
+
+async function runAutoSync(): Promise<void> {
+  // 同步进行中的变更由 `syncLinks` 的 finally 补跑，这里只标脏
+  if (syncing.value) {
+    autoSyncDirty = true
+    return
+  }
+  await syncLinks(true)
 }
 
 /** 清空 `link-packages` / `depend` / `link-folders`（原版重建前的清空动作）。 */
@@ -433,7 +469,7 @@ async function savePackages(): Promise<void> {
   )
   await persist()
   showPackages.value = false
-  if (autoSync.value && selected.value.has(target.id)) void syncLinks(true)
+  if (autoSync.value && selected.value.has(target.id)) scheduleAutoSync()
 }
 
 /** 环境检查：管理员权限由主进程真实探测，不满足时给出退化说明。 */
@@ -464,6 +500,11 @@ async function checkEnvironment(): Promise<void> {
 
 onMounted(() => void load())
 
+onUnmounted(() => {
+  if (autoSyncTimer) clearTimeout(autoSyncTimer)
+  autoSyncTimer = null
+})
+
 /** 切换库根后重新读该根的使用中方案，避免把上一个库的勾选带过来。 */
 watch(
   () => appStore.activeGameRoot,
@@ -476,7 +517,7 @@ watch(
 watch(
   () => [...selected.value].sort().join('|'),
   () => {
-    if (autoSync.value && selected.value.size > 0) void syncLinks(true)
+    if (autoSync.value && selected.value.size > 0) scheduleAutoSync()
   }
 )
 </script>

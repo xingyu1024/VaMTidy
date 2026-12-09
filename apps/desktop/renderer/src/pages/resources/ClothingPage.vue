@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, h, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
@@ -33,6 +33,7 @@ import ClothingLooseModal from '../../components/clothing/ClothingLooseModal.vue
 import ClothingSceneModal from '../../components/clothing/ClothingSceneModal.vue'
 import ClothingVariantsPanel from '../../components/clothing/ClothingVariantsPanel.vue'
 import { useAppStore } from '../../stores/app'
+import { LruCache } from '../../utils/lru-cache'
 import { api } from '../../api'
 import { queryClothingScanCandidates } from '../../db/repositories'
 import type {
@@ -82,7 +83,22 @@ const page = ref(1)
 const pageSize = ref(20)
 const loading = ref(false)
 const meta = ref<ClothingCacheMeta | null>(null)
-const thumbs = reactive<Record<string, string>>({})
+/**
+ * 缩略图缓存：**定长 LRU**（性能计划 P3）。
+ *
+ * 原先是 `reactive<Record<string, string>>({})`，只写不删：每页 20 条，
+ * base64 data URI 每条几十 KB，翻完 4k 库的分页后全部常驻渲染进程。
+ * `VarFilePage` 已有同样口径的 `LruCache`，这里对齐（容量 6 页 = 120）。
+ * `thumbsVersion` 只为让模板依赖变化重渲染（LRU 本身不是响应式对象）。
+ */
+const THUMB_CAPACITY = 120
+const thumbs = new LruCache<string, string>(THUMB_CAPACITY)
+const thumbsVersion = ref(0)
+
+function thumbOf(key: string): string | undefined {
+  void thumbsVersion.value
+  return thumbs.get(key)
+}
 const selectedKeys = ref<string[]>([])
 const insights = ref<ClothingInsights | null>(null)
 /** 当前页涉及的包构成（§4.2）：key = varPath，由主进程随分页返回。 */
@@ -181,12 +197,15 @@ async function loadThumbs(list: ClothingItem[]): Promise<void> {
     list.map(async (item) => {
       if (!item.thumbnailPath) return
       const key = itemKey(item)
-      if (thumbs[key]) return
+      if (thumbs.has(key)) return
       try {
         const res = (await api.clothing.getThumbnail(item.varPath, item.thumbnailPath)) as
           | { base64: string; mime: string }
           | null
-        if (res) thumbs[key] = `data:${res.mime};base64,${res.base64}`
+        if (res) {
+          thumbs.set(key, `data:${res.mime};base64,${res.base64}`)
+          thumbsVersion.value += 1
+        }
       } catch {
         // 单张缩略图失败不影响列表
       }
@@ -797,7 +816,7 @@ onUnmounted(() => {
                     v-for="item in group.items"
                     :key="itemKey(item)"
                     :item="item"
-                    :thumb="thumbs[itemKey(item)]"
+                    :thumb="thumbOf(itemKey(item))"
                     :selected="selectedKeys.includes(itemKey(item))"
                     :loose="item.source === 'custom'"
                     @toggle="toggleItem(item)"
@@ -811,7 +830,7 @@ onUnmounted(() => {
                 v-for="item in sourcedItems"
                 :key="itemKey(item)"
                 :item="item"
-                :thumb="thumbs[itemKey(item)]"
+                :thumb="thumbOf(itemKey(item))"
                 :selected="selectedKeys.includes(itemKey(item))"
                 :loose="item.source === 'custom'"
                 @toggle="toggleItem(item)"
