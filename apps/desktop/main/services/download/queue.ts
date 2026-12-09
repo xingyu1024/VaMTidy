@@ -1,4 +1,4 @@
-import { open, mkdir, rename, stat, unlink } from 'node:fs/promises'
+import { open, mkdir, readdir, rename, stat, unlink } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { AppError, ERROR_CODE } from '@vamtidy/contracts'
 import type { DownloadBatchResult } from '@vamtidy/contracts'
@@ -138,8 +138,76 @@ function decodeLatin1Utf8(value: string): string {
 /** 半成品文件后缀：下载先写 `.part`，完成后 rename 成最终名。 */
 export const DOWNLOAD_PART_SUFFIX = '.part'
 
+/**
+ * 孤儿 `.part` 的存活上限。
+ *
+ * 取消与重试都会主动删 `.part`，但进程崩溃 / 断电 / 被强杀时删不掉。
+ * 这些文件不以 `.var` 结尾，文件监听与索引都看不到，于是会一直占着磁盘。
+ *
+ * 关于续传：`downloadOne` 的断点续传只发生在**同一批次的重试循环**里
+ * （`lastFilename` 是函数内局部变量，首次尝试前恒为 null），所以跨批次的
+ * 旧 `.part` **不会**被当成续传起点、不会拼出坏包。这里清理纯粹是为了
+ * 回收磁盘——但仍要清：4k 库补依赖时中断一次就可能留下几十个半截文件。
+ *
+ * 24 小时足够覆盖任何一次正常下载（4k 库全量补依赖也远小于此），
+ * 又不会误删「用户今天暂停、明天继续」的预期——本仓没有跨进程续传语义，
+ * 所以超过一天的一定是孤儿。
+ */
+export const ORPHAN_PART_MAX_AGE_MS = 24 * 60 * 60 * 1000
+
 function partPathOf(target: string): string {
   return `${target}${DOWNLOAD_PART_SUFFIX}`
+}
+
+/**
+ * 清理目录下的孤儿 `.part`（递归，只删超过 `maxAgeMs` 的）。
+ *
+ * 在下载批次开始前调用：此时本进程没有任何进行中的下载，目录里现存的
+ * `.part` 要么是上次崩溃留下的，要么是其他程序写的（后者不该被我们删，
+ * 但 `AddonPackages` 是本应用管理的目录，这个前提成立）。
+ *
+ * 返回删除数量；单个文件失败不影响其他文件（尽力而为）。
+ */
+export async function pruneOrphanParts(
+  dir: string,
+  options: { maxAgeMs?: number; now?: () => number } = {}
+): Promise<number> {
+  const maxAgeMs = options.maxAgeMs ?? ORPHAN_PART_MAX_AGE_MS
+  const now = options.now ?? Date.now
+  let removed = 0
+
+  const walk = async (current: string): Promise<void> => {
+    let entries
+    try {
+      entries = await readdir(current, { withFileTypes: true, encoding: 'utf8' })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const full = join(current, entry.name)
+      if (entry.isDirectory()) {
+        // 软链目录不递归：`link-packages` 等指向库外，删那里的文件是越界操作
+        if (entry.name.toLowerCase() === 'link-packages') continue
+        if (entry.name.toLowerCase() === 'link-folders') continue
+        if (entry.name.toLowerCase() === 'depend') continue
+        await walk(full)
+        continue
+      }
+      if (!entry.name.toLowerCase().endsWith(DOWNLOAD_PART_SUFFIX)) continue
+      const info = await stat(full).catch(() => null)
+      if (!info?.isFile()) continue
+      if (now() - info.mtimeMs < maxAgeMs) continue
+      try {
+        await unlink(full)
+        removed += 1
+      } catch {
+        // 被占用或权限不足：留给下次
+      }
+    }
+  }
+
+  await walk(dir)
+  return removed
 }
 
 /** 只保留文件名本身，并清掉 Windows 非法字符，避免 `../` 落盘到目录外。 */
@@ -271,6 +339,9 @@ export class DownloadQueue {
     const limiter = new ByteRateLimiter(this.speedLimitKBps, this.now, this.sleep)
 
     await mkdir(outputDir, { recursive: true })
+    // 批次开始前没有本进程的下载在跑，目录里过期的 `.part` 只可能是崩溃残留。
+    // 清理只为回收磁盘（跨批次不续传，见 pruneOrphanParts 的说明）。
+    await pruneOrphanParts(outputDir, { now: this.now }).catch(() => 0)
     const tasks: Task[] = urls.map((url, index) => ({ url, index, filename: filenames?.[index] }))
     const progressTimer = setInterval(() => this.emitProgress(), PROGRESS_INTERVAL_MS)
 

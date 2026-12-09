@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ERROR_CODE } from '@vamtidy/contracts'
@@ -7,7 +15,9 @@ import { BrowserBatchDownloader, type BrowserBatchEvent } from '../../main/servi
 import { fetchHubPackages, HUB_API_URL } from '../../main/services/download/hub'
 import {
   DownloadQueue,
+  ORPHAN_PART_MAX_AGE_MS,
   filenameFromDisposition,
+  pruneOrphanParts,
   safeFilename,
   type DownloadQueueEvent
 } from '../../main/services/download/queue'
@@ -419,5 +429,79 @@ describe('fetchHubPackages', () => {
     await expect(fetchHubPackages([], fakeFetch)).resolves.toEqual([])
     await expect(fetchHubPackages(['a.P.1.var'], fakeFetch)).resolves.toBeNull()
     expect(called).toBe(1)
+  })
+})
+
+describe('pruneOrphanParts', () => {
+  /** 把文件 mtime 拨到 `ageMs` 之前。 */
+  function ageFile(filePath: string, ageMs: number): void {
+    const when = new Date(Date.now() - ageMs)
+    utimesSync(filePath, when, when)
+  }
+
+  it('删除过期的 .part，保留未过期的', async () => {
+    const dir = tempDir()
+    const stale = join(dir, 'Old.Pkg.1.var.part')
+    const fresh = join(dir, 'New.Pkg.1.var.part')
+    writeFileSync(stale, 'half')
+    writeFileSync(fresh, 'half')
+    ageFile(stale, ORPHAN_PART_MAX_AGE_MS + 60_000)
+
+    const removed = await pruneOrphanParts(dir)
+
+    expect(removed).toBe(1)
+    expect(readdirSync(dir)).toEqual(['New.Pkg.1.var.part'])
+  })
+
+  it('不碰已完成的 .var 与其他文件', async () => {
+    const dir = tempDir()
+    const varFile = join(dir, 'Keep.Pkg.1.var')
+    const jpg = join(dir, 'cover.jpg')
+    writeFileSync(varFile, 'x')
+    writeFileSync(jpg, 'x')
+    ageFile(varFile, ORPHAN_PART_MAX_AGE_MS * 10)
+    ageFile(jpg, ORPHAN_PART_MAX_AGE_MS * 10)
+
+    expect(await pruneOrphanParts(dir)).toBe(0)
+    expect(readdirSync(dir).sort()).toEqual(['Keep.Pkg.1.var', 'cover.jpg'])
+  })
+
+  it('递归清理子目录，但跳过 link-packages / link-folders / depend', async () => {
+    const dir = tempDir()
+    const sub = join(dir, 'Creator')
+    const linkDir = join(dir, 'link-packages')
+    mkdirSync(sub, { recursive: true })
+    mkdirSync(linkDir, { recursive: true })
+    const inSub = join(sub, 'A.var.part')
+    const inLink = join(linkDir, 'B.var.part')
+    writeFileSync(inSub, 'x')
+    writeFileSync(inLink, 'x')
+    ageFile(inSub, ORPHAN_PART_MAX_AGE_MS + 1000)
+    ageFile(inLink, ORPHAN_PART_MAX_AGE_MS + 1000)
+
+    expect(await pruneOrphanParts(dir)).toBe(1)
+    expect(readdirSync(sub)).toEqual([])
+    // 软链目录指向库外，绝不在这里删文件
+    expect(readdirSync(linkDir)).toEqual(['B.var.part'])
+  })
+
+  it('目录不存在时不抛错（首次下载前目录尚未创建）', async () => {
+    await expect(pruneOrphanParts(join(tempDir(), 'missing'))).resolves.toBe(0)
+  })
+
+  it('下载批次开始前会自动清理过期 .part', async () => {
+    const dir = tempDir()
+    const stale = join(dir, 'Stale.var.part')
+    writeFileSync(stale, 'half')
+    ageFile(stale, ORPHAN_PART_MAX_AGE_MS + 60_000)
+
+    const queue = new DownloadQueue({
+      concurrency: 1,
+      onEvent: () => undefined,
+      fetchImpl: async () => response(['ok'], { 'content-length': '2' })
+    })
+    await queue.run(['https://hub.virtamate.com/internal_data/x'], dir, ['Fresh.var'])
+
+    expect(readdirSync(dir)).toEqual(['Fresh.var'])
   })
 })

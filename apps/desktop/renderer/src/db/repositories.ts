@@ -1497,11 +1497,27 @@ export async function saveVarRating(filename: string, rating: number): Promise<v
 }
 
 /**
+ * 每个库根保留的快照上限。
+ *
+ * 趋势图只画最近 30 条，但表此前只写不删——每次指标变化（增删包、清理重复）
+ * 都新增一行，一年下来能积累数千行，且每次记录都要把该库根的全部行读出来。
+ * 200 条足够覆盖「30 天每天扫几次」的观察窗口，超出部分对用户不可见。
+ */
+export const LIBRARY_SNAPSHOT_LIMIT = 200
+
+/**
  * 记录一次库快照（扫描完成后调用）。
  *
- * 与上一次比较：`total`、`bytes`、`duplicateBytes` 全都没变就**不写**——
- * 否则用户点十次「开始清理」，趋势图就会多出十个相同的点。
+ * 与**最新一条**比较：`total`、`bytes`、`duplicateBytes`、`creators` 全都没变
+ * 就**不写**——否则用户点十次「开始清理」，趋势图就会多出十个相同的点。
  * 返回 `true` 表示真的新增了一条。
+ *
+ * 回归（2026-12-09）：原实现用 `.reverse().sortBy('takenAt')` 后取
+ * `previous[previous.length - 1]`。Dexie 的 `sortBy()` **总是按升序**返回
+ * （`reverse()` 只影响游标方向，不影响 `sortBy` 的排序结果），于是取到的是
+ * **最旧**一条而不是最新一条。后果是指标 A→B→A 时，第三条因为「与最旧一条
+ * 相同」被误判为无变化而跳过，趋势图上少了真实的回落点。
+ * 现在改成显式取最大 `takenAt`。
  */
 export async function recordLibrarySnapshot(input: {
   gameRoot: string
@@ -1514,8 +1530,8 @@ export async function recordLibrarySnapshot(input: {
   const previous = await db.librarySnapshotTable
     .where('gameRoot')
     .equals(input.gameRoot)
-    .reverse()
     .sortBy('takenAt')
+  // `sortBy` 升序，最后一条即最新
   const last = previous[previous.length - 1]
   if (
     last &&
@@ -1538,6 +1554,14 @@ export async function recordLibrarySnapshot(input: {
     duplicateBytes: input.duplicateBytes,
     creators: input.creators
   })
+
+  // 裁剪：只保留该库根最新的 LIBRARY_SNAPSHOT_LIMIT 条。
+  // 在写入后裁剪（而不是先裁再写），保证任何时刻表里都留着刚写的这条。
+  const overflow = previous.length + 1 - LIBRARY_SNAPSHOT_LIMIT
+  if (overflow > 0) {
+    const staleIds = previous.slice(0, overflow).map((row) => row.id)
+    await db.librarySnapshotTable.bulkDelete(staleIds)
+  }
   return true
 }
 

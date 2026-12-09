@@ -142,6 +142,96 @@ describe('趋势快照', () => {
     expect(await loadLibrarySnapshots('C:/B')).toHaveLength(1)
   })
 
+  it('与**最新**一条比较：A→B→A 应新增第三条，而不是因为和第一条相同就跳过', async () => {
+    const { loadLibrarySnapshots, recordLibrarySnapshot } = await import(
+      '../../renderer/src/db/repositories'
+    )
+    const metrics = [
+      { total: 10, bytes: 1000, duplicateBytes: 100, creators: 3 },
+      { total: 11, bytes: 1000, duplicateBytes: 100, creators: 3 },
+      // 回到与第一条完全相同的指标
+      { total: 10, bytes: 1000, duplicateBytes: 100, creators: 3 }
+    ]
+    for (const m of metrics) {
+      expect(await recordLibrarySnapshot({ gameRoot: 'C:/VaM', ...m })).toBe(true)
+    }
+    expect(await loadLibrarySnapshots('C:/VaM')).toHaveLength(3)
+  })
+
+  it('超过上限时裁掉最旧的，只保留 LIBRARY_SNAPSHOT_LIMIT 条', async () => {
+    const { LIBRARY_SNAPSHOT_LIMIT, recordLibrarySnapshot } = await import(
+      '../../renderer/src/db/repositories'
+    )
+    const database = openStats()
+    // 先塞满上限，再记一条，应裁掉最旧的一条
+    await database.librarySnapshotTable.bulkPut(
+      Array.from({ length: LIBRARY_SNAPSHOT_LIMIT }, (_, index) => ({
+        id: `C:/VaM|${index}`,
+        gameRoot: 'C:/VaM',
+        takenAt: index,
+        total: index,
+        bytes: index,
+        duplicateBytes: 0,
+        creators: 1
+      }))
+    )
+    const added = await recordLibrarySnapshot({
+      gameRoot: 'C:/VaM',
+      total: 9999,
+      bytes: 9999,
+      duplicateBytes: 0,
+      creators: 1
+    })
+    expect(added).toBe(true)
+
+    const rows = await database.librarySnapshotTable
+      .where('gameRoot')
+      .equals('C:/VaM')
+      .sortBy('takenAt')
+    expect(rows).toHaveLength(LIBRARY_SNAPSHOT_LIMIT)
+    // 最旧的一条（takenAt=0）被裁掉，最新写入的在末尾
+    expect(rows[0]?.takenAt).toBe(1)
+    expect(rows[rows.length - 1]?.total).toBe(9999)
+  })
+
+  it('裁剪只作用于当前库根，不影响其他库根的快照', async () => {
+    const { LIBRARY_SNAPSHOT_LIMIT, recordLibrarySnapshot } = await import(
+      '../../renderer/src/db/repositories'
+    )
+    const database = openStats()
+    await database.librarySnapshotTable.bulkPut(
+      Array.from({ length: LIBRARY_SNAPSHOT_LIMIT }, (_, index) => ({
+        id: `C:/A|${index}`,
+        gameRoot: 'C:/A',
+        takenAt: index,
+        total: index,
+        bytes: index,
+        duplicateBytes: 0,
+        creators: 1
+      }))
+    )
+    await database.librarySnapshotTable.put({
+      id: 'C:/B|1',
+      gameRoot: 'C:/B',
+      takenAt: 1,
+      total: 1,
+      bytes: 1,
+      duplicateBytes: 0,
+      creators: 1
+    })
+
+    await recordLibrarySnapshot({
+      gameRoot: 'C:/A',
+      total: 8888,
+      bytes: 8888,
+      duplicateBytes: 0,
+      creators: 1
+    })
+
+    const bRows = await database.librarySnapshotTable.where('gameRoot').equals('C:/B').toArray()
+    expect(bRows).toHaveLength(1)
+  })
+
   it('按时间升序返回，只保留最近 limit 条', async () => {
     const { loadLibrarySnapshots } = await import('../../renderer/src/db/repositories')
     const database = openStats()

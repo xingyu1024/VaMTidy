@@ -1565,3 +1565,93 @@ Windows 进程行为（`tests/e2e/helpers.ts` 有详细说明）。提交前本�
 **可独立验证的纯逻辑**抽干净，页面本身留待有明确收益时再动。
 
 **影响**：用户不可感知（两处缺陷修正只影响边界输入）；无新增通道/配置键。
+
+---
+
+## D-58 依赖安全公告的处置与升级边界（2026-12-09）
+
+`pnpm audit --prod` 报 59 条（21 high）。全部集中在两个包，且**本仓均不可达**。
+本节记录判定依据，避免每次审计从头论证。
+
+### Electron 35.7.5（45 条）
+
+**为什么锁定**：AGENTS.md 技术栈第 3 点写明——锁 35.7.5 是为了对齐 vambox 1.2.2
+的 Chromium 134 渲染结果与 Electron API 行为，让界面/行为对拍不产生系统性偏差。
+**这是有意的产品决策，不是疏忽**。
+
+**逐条核对后的可达性**：45 条 advisory 里，本仓涉及的相关 API 调用点统计如下
+（`grep` 全仓 `apps/desktop/main`）：
+
+| 触发面 | 本仓用法 |
+| --- | --- |
+| 自定义协议（`protocol.handle` / `registerSchemesAsPrivileged`） | **零调用** |
+| `setAsDefaultProtocolClient` / `setLoginItemSettings` | **零调用** |
+| `moveToApplicationsFolder`（macOS） | **零调用**，且仅发 Windows 包 |
+| `clipboard.readImage` | **零调用** |
+| `setPermissionCheckHandler` | **零调用**（只用 `setPermissionRequestHandler`，且一律拒绝） |
+| `nodeIntegrationInWorker` | **未开启**（`nodeIntegration: false`） |
+| 离屏渲染（offscreen） | **未使用** |
+| 扩展 API（`session.extensions`） | **未使用** |
+
+**实际生效的缓解措施**（比升级更直接）：
+
+- 主窗口 `sandbox: true` + `contextIsolation: true` + `nodeIntegration: false`；
+- preload 只暴露 `api` 一个命名空间，不透传 `ipcRenderer`（D-16）；
+- 导航守卫：`will-navigate` 只允许应用自身页面，`setWindowOpenHandler` 一律 deny，
+  外链过白名单（`net/whitelist.ts`，3 个主机）；
+- `will-attach-webview` 强制移除 preload、关 node 集成、只允许 Hub origin；
+- 权限请求一律拒绝（含摄像头/通知/地理位置）；
+- CSP 全量指令（`object-src 'none'`、`base-uri 'none'`、`form-action 'none'`）。
+
+其中「Context isolation bypass via Function.prototype.bind hijack」
+（`>=39.8.9` 修复）与「`<webview>` can enable Node.js integration in Web Workers」
+（`>=41.10.6`）这两条 high 与本仓架构直接相关，但都已由上面的
+`sandbox` + webview 守卫兜住——后者要求 webview 内能跑 Web Worker 且
+`nodeIntegrationInWorker` 为真，本仓两者都不成立。
+
+**升级边界**：若将来要升 Electron，必须同时接受 Chromium 版本变化带来的
+像素/行为偏移，并重跑全部 71 条 E2E + 逐页视觉对拍。**不建议在没有对拍预算时升级**。
+最小可行路径是分两步：先升到 39.8.10（仍是 Chromium 13x，偏移最小，
+覆盖 30 条），验证后再评估 41/42。
+
+### vue-i18n 10.0.8 / @intlify/*（12 条）
+
+**为什么没升**：补丁版本要求 `>=11.4.14`，属**跨大版本**（10 → 11），
+`vue-i18n` 11 有 breaking change（Composition API 的 `useI18n` 返回形状、
+`legacy: false` 默认值等），而 AGENTS 把版本锁在 10.0.8 与 1.2.2 对齐。
+
+**可达性判定**：全部 12 条的触发前提都是下列 API 之一，本仓**零调用**：
+
+| advisory 主题 | 触发 API | 本仓 |
+| --- | --- | --- |
+| XSS via `srcdoc` in translation messages | `escapeParameter: true` + `v-html` | 两者都**未使用** |
+| `sanitizeTranslatedHtml` bypass | `sanitizeTranslatedHtml` / `v-html` | **未使用** |
+| Prototype pollution via `mergeLocaleMessage` | `mergeLocaleMessage` / `mergeDateTimeFormat` / `mergeNumberFormat` | **未使用** |
+| `escapeParameter` named values | `escapeParameter` | **未使用** |
+| SSR sanitizer leaves elements open | SSR 渲染路径 | **非 SSR**（纯 Electron 客户端） |
+
+本仓 i18n 用法只有 `t('key')` 与 `t('key', { n })` 做插值，文案来自仓内
+静态 TS 文件（`i18n/locales/*.ts`），不接受用户输入、不做 HTML 渲染。
+**攻击面为零**。
+
+**升级边界**：升级到 11.x 需要同步改 `useI18n` 的调用点与 `legacy` 配置，
+并重跑 `i18n-keys.test.ts`（它按 key 路径逐条比对 zh-CN / en-US）。
+建议**单独一次提交**，不与其他改动混在一起。
+
+### extract-zip 2.0.1（2 条 high）
+
+**不在运行时**。它是 `electron` 包的**安装期依赖**（下载 Electron 二进制后解压），
+而 `electron` 本身是 `devDependencies`——不进 `app.asar`，不打进安装包。
+两条 advisory 的前提是「解压不可信的 ZIP」，本仓运行时用 `node-stream-zip`
+读 VAR（只读中央目录与指定条目，不整包解压），与 extract-zip 无关。
+
+**无需处置**。若要彻底消除审计噪声，可加 `pnpm.overrides` 把 extract-zip 抬到
+有修复的版本，但它没有 patched 版本（advisory 显示 `patched: -`），抬不了。
+
+### 结论
+
+**当前不升级**，理由如上（对齐目标 + 零可达面 + 已有更直接的缓解措施）。
+本节的用途是：下次审计看到 59 条时，先读这里，确认「可达面是否发生变化」，
+而不是重复论证一遍。**若新增了上表任一 API 的调用，必须重新评估对应条目。**
+
+**影响**：无代码改动；用户不可感知。
