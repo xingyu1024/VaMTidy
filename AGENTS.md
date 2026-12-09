@@ -47,7 +47,7 @@ apps/desktop/main/            主进程
   services/                   业务实现（门控替身、服饰、依赖、文件搬运…），可独立测试
     fs-transfer/              可中断复制 / 跨卷移动回退（零 electron 依赖，D-17）
     diff/                     VAR 差异对比（清单缓存取数 + 批量并发，D-21/D-22）
-  net/whitelist.ts            出站白名单（仅 hub.virtamate.com / api.github.com）
+  net/whitelist.ts            出站白名单（hub.virtamate.com / api.github.com / rsc.cdn77.org 下载 CDN）
   store/                      electron-store 实例与键白名单
   util/path-guard.ts          写操作路径守卫（normalize + relative，禁前缀比较）
   log/                        按模块分域 logger
@@ -73,7 +73,7 @@ apps/desktop/renderer/src/    Vue 3 + Naive UI
 packages/contracts/           IPC 契约唯一事实源
   src/channels.ts             185 个 handler + 17 个推送事件
   src/errors.ts               三段式错误码（14 个）
-  src/store-keys.ts           19 个自主命名配置键
+  src/store-keys.ts           20 个自主命名配置键
   src/routes.ts               3 分区 / 17 叶子菜单表
   src/types.ts                跨层域类型
 
@@ -175,7 +175,7 @@ pnpm dist:portable   # 便携版
 
 骨架已完成并可运行，界面已按 1.2.2 实测 CSS 全量重做（U10）：
 
-- **契约**：185 通道 / 17 推送 / 14 错误码 / 18 配置键 / 17 路由，全部有测试守护。
+- **契约**：185 通道 / 17 推送 / 14 错误码 / 20 配置键 / 17 路由，全部有测试守护。
 - **主进程**：18 个 ipc 模块（另有 `index.ts` 注册入口与 `router.ts` 封装），
   185 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
 - **preload**：白名单桥，**只暴露 `api` 一个命名空间**（D-16；不再透传
@@ -225,7 +225,7 @@ pnpm dist:portable   # 便携版
   220 宽来源树；原文为标签弹窗。
   剩余五页（U26，D-44）：设置改原版三卡（基础设置含无图模式开关 + 精确依赖三态 +
   日志、网络设置线路 A/B、数据管理四颗清空按钮）+ 通用与下载卡 + 恢复默认设置卡；
-  无图模式落 `ui.noImageMode`（19 键），启动写 `<html data-no-image>` 由 CSS 统一模糊缩略图；
+  无图模式落 `ui.noImageMode`（19 键；后续补全依赖下载路径键使总数到 20），启动写 `<html data-no-image>` 由 CSS 统一模糊缩略图；
   游戏本体页接入 `system.checkNtfs` 显示绿色「NTFS 硬盘」标签；库目录 / 个性化 / 关于按实测核对。
   launch 五页复核（U27，D-45）：按需启动补「已自动检查失效引用/已自动同步」徽章 + 卡头
   图标按钮组 + 208+46 连体搜索；更新内容改原版「说明 + 22px 版本号 + GitHub 链接」
@@ -270,7 +270,7 @@ pnpm dist:portable   # 便携版
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **64 个文件 / 476 条单测/契约测试绿、65 条 E2E 绿**、三段构建成功（2026-12-08）。
+  **64 个文件 / 480 条单测/契约测试绿、65 条 E2E 绿**、三段构建成功（2026-12-09）。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、

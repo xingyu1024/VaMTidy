@@ -1,3 +1,5 @@
+import type { HubPackageInfo } from '@vamtidy/contracts'
+
 function packageBaseName(value: string): string {
   const fileName = value.replace(/\\/g, '/').split('/').pop() ?? value
   return fileName
@@ -121,6 +123,47 @@ export function isOutdatedLatestDependency(
   if (hub.version === null) return false
   const local = installedMaxVersion(installed, required.base)
   return local === null || hub.version > local
+}
+
+export interface MissingDownloadDependency {
+  name: string
+  info: HubPackageInfo | null
+}
+
+/**
+ * 「补全依赖」下载清单 —— 对齐 1.2.2 `DownloadUtil.getFilenamesLake`。
+ *
+ * 与原版一致，判定口径和 `isDependencySatisfied` 不同：
+ * - 显式版本（`Pkg.5`）要求库里存在**同名**文件；已装 `Pkg.6` 不会顶替 `Pkg.5`。
+ * - `.latest` / `.minN` 按「库内最高版本 < Hub 版本」判为缺失；Hub 未收录
+ *   （`filename === 'null'`）且本地已装时直接视为满足。
+ * - Hub 查不到（`info` 为 null）的缺失项仍计入「共缺少」，只是不可下载。
+ */
+export function missingDownloadDependencies(
+  dependencies: readonly string[],
+  installed: ReadonlySet<string>,
+  infos: readonly (HubPackageInfo | null)[]
+): MissingDownloadDependency[] {
+  const missing: MissingDownloadDependency[] = []
+  for (let index = 0; index < dependencies.length; index++) {
+    const name = dependencies[index]
+    const info = infos[index] ?? null
+    const required = parsePackageStem(name)
+    if (required.latest || required.min !== null) {
+      const local = installedMaxVersion(installed, required.base)
+      if (local === null) {
+        missing.push({ name, info })
+        continue
+      }
+      if (!info || info.filename === 'null') continue
+      const hub = parsePackageStem(info.filename)
+      if (hub.version !== null && local < hub.version) missing.push({ name, info })
+      continue
+    }
+    const exact = name.replace(/\.var$/i, '').toLowerCase()
+    if (!installed.has(exact)) missing.push({ name, info })
+  }
+  return missing
 }
 
 /**

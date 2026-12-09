@@ -60,6 +60,8 @@ export interface DownloadQueueOptions {
 interface Task {
   url: string
   index: number
+  /** Hub 给出的目标文件名；缺省时退回 Content-Disposition / URL 尾段。 */
+  filename?: string
 }
 
 interface ActiveFile {
@@ -230,7 +232,11 @@ export class DownloadQueue {
     return true
   }
 
-  async run(urls: readonly string[], outputDir: string): Promise<DownloadBatchResult> {
+  async run(
+    urls: readonly string[],
+    outputDir: string,
+    filenames?: readonly string[]
+  ): Promise<DownloadBatchResult> {
     if (this.running) {
       throw new AppError(
         ERROR_CODE.alreadyExists,
@@ -258,7 +264,7 @@ export class DownloadQueue {
     const limiter = new ByteRateLimiter(this.speedLimitKBps, this.now, this.sleep)
 
     await mkdir(outputDir, { recursive: true })
-    const tasks: Task[] = urls.map((url, index) => ({ url, index }))
+    const tasks: Task[] = urls.map((url, index) => ({ url, index, filename: filenames?.[index] }))
     const progressTimer = setInterval(() => this.emitProgress(), PROGRESS_INTERVAL_MS)
 
     try {
@@ -396,7 +402,7 @@ export class DownloadQueue {
 
         const dispositionName = filenameFromDisposition(response.headers.get('content-disposition'))
         const urlName = safeFilename(basename(new URL(fetched.finalUrl).pathname))
-        const filename = safeFilename(dispositionName ?? urlName)
+        const filename = safeFilename(task.filename ?? dispositionName ?? urlName)
         lastFilename = filename
         target = join(outputDir, filename)
         if (!isInside(outputDir, target)) {
@@ -524,11 +530,7 @@ export class DownloadQueue {
         method: 'GET',
         redirect: 'manual',
         signal,
-        headers: {
-          'User-Agent': USER_AGENT,
-          Accept: '*/*',
-          ...extraHeaders
-        }
+        headers: this.requestHeaders(current, extraHeaders)
       })
       if ([301, 302, 303, 307, 308].includes(response.status)) {
         const location = response.headers.get('location')
@@ -542,5 +544,28 @@ export class DownloadQueue {
       return { response, finalUrl: current }
     }
     throw networkError('重定向次数过多')
+  }
+
+  /**
+   * Hub 下载入口需要 `vamhubconsent=yes` 才会返回 303 到 CDN；没有这个 Cookie
+   * 时它会回一张 200 的同意条款 HTML 页，之前就会被当成文件存成 `download`。
+   * 与 1.2.2 一致：Cookie 只发给 Hub，不随重定向泄漏给 CDN。
+   */
+  private requestHeaders(url: string, extraHeaders: Record<string, string>): Record<string, string> {
+    const headers: Record<string, string> = {
+      'User-Agent': USER_AGENT,
+      Accept: '*/*',
+      ...extraHeaders
+    }
+    let hostname: string
+    try {
+      hostname = new URL(url).hostname.toLowerCase()
+    } catch {
+      return headers
+    }
+    const vamhub = hostname === 'vamhub.com' || hostname.endsWith('.vamhub.com')
+    if (hostname === 'hub.virtamate.com' || vamhub) headers.Cookie = 'vamhubconsent=yes'
+    if (vamhub) headers.Referer = 'https://www.vamhub.com/'
+    return headers
   }
 }

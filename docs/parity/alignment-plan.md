@@ -106,14 +106,14 @@
   全 `"null"` 占位；`download.start` = 外部浏览器批量打开（批次 + 倒计时推送）。
 - 渲染层：指定包名 → Hub 解析 → 进程内下载或浏览器分批；本地 `.var` 复制进
   `AddonPackages`；缺失依赖清单可直接解析下载；完成后强制同步库索引。
-- 测试：`download-service.test.ts` 12 条（并发、跳过、重试、取消、重定向白名单、
-  文件名解析、浏览器批次、Hub 占位）。E2E 未加：本地 HTTP 服务不在白名单内，
-  按第 5 步的安全选择不放开。
+- 测试：`download-service.test.ts` 14 条（并发、跳过、重试、取消、重定向白名单、
+  文件名解析、Hub 文件名优先、Hub 同意 Cookie、浏览器批次、Hub 占位）。E2E 未加：
+  本地 HTTP 服务不在白名单内，按第 5 步的安全选择不放开。
 
-**风险 / 决策**：出站白名单（D-05）只允许 `hub.virtamate.com` / `api.github.com`。
-本轮选择**不放宽**：Hub 返回第三方 CDN / 网盘链接时会以 `host_not_allowed` 失败，
-并在界面显式报错（见 D-30）。若后续确需第三方下载源，必须先改 `ALLOWED_HOSTS`
-与其契约测试，单独决策。
+**风险 / 决策**：出站白名单（D-05）允许 `hub.virtamate.com` / `api.github.com`，
+以及 Hub 下载 303 跳转后的附件 CDN `rsc.cdn77.org`（见 D-30）。Hub 返回其它
+第三方 CDN / 网盘链接时仍会以 `host_not_allowed` 失败，并在界面显式报错。
+若后续确需更多下载源，必须先改 `ALLOWED_HOSTS` 与其契约测试，单独决策。
 
 ---
 
@@ -661,7 +661,7 @@ preload 只暴露 3 条订阅（`download.percent` / `finished` / `skipped`）�
 
 | 项 | 依据 |
 | --- | --- |
-| 顶栏「建议」反馈入口（指向 github.com） | 出站白名单只有两个主机，D-05 |
+| 顶栏「建议」反馈入口（指向 github.com） | 出站白名单只允许固定主机，不含 github.com，D-05 |
 | 会员徽章 / 赞助入口 / 购买引导 | 合规边界，D-09 |
 | 从原版复制美术资源、加密协议、授权逻辑 | AGENTS.md 合规边界 |
 

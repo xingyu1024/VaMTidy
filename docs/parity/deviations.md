@@ -100,16 +100,17 @@ serverAvailable: false` 的明确状态，不伪造成功。
 
 ---
 
-## D-05 网络只允许两个主机
+## D-05 网络只允许三个主机
 
 原版实测端点：`http://vambox.top:3000`、`http://159.75.111.154:3000`、
 `http://localhost:3000`（私有）、`https://hub.virtamate.com/citizenx/api.php`、
 `https://www.vamhub.com/`、`https://api.github.com/...`。
 
-本仓白名单**仅两个**，且强制 https：
+本仓白名单**仅三个**，且强制 https：
 
 - `hub.virtamate.com`（VaM 官方 Hub API，公开只读）
 - `api.github.com`（自身 releases 更新检查）
+- `rsc.cdn77.org`（Hub 下载入口 303 后的附件 CDN，见 D-30）
 
 其余一律抛 `host_not_allowed`。见 `main/net/whitelist.ts` 与
 `tests/unit/net-whitelist.test.ts`（含后缀拼接攻击用例）。
@@ -766,8 +767,9 @@ Var 卡片有真实缩略图；方案管理与引用文件管理成为可用功�
 
 处理：`registerRuntimeHost(host)` 在**用户显式点击「测试连接」或发起调用时**
 把该主机加入本次运行期的允许集合，`clearRuntimeHosts()` 在配置变更时清空，
-`runtimeHostList()` 供设置页显示。白名单**静态表不变**（`ALLOWED_HOSTS` 仍是
-`hub.virtamate.com` / `api.github.com`），运行期集合与它分开判定，进程重启即失效。
+`runtimeHostList()` 供设置页显示。白名单**静态表不变**（`ALLOWED_HOSTS` 为
+`hub.virtamate.com` / `api.github.com` / `rsc.cdn77.org`，其中 CDN 仅用于下载，
+见 D-30），运行期集合与它分开判定，进程重启即失效。
 
 **风险**：这是本仓唯一一处「运行时改变出站允许集合」的路径。收紧措施：
 只接受 `http(s)`、只接受用户输入的原样主机名（不接受通配/正则）、
@@ -796,21 +798,33 @@ Var 卡片有真实缩略图；方案管理与引用文件管理成为可用功�
 ## D-30 下载仅放行白名单主机（A1）
 
 原版下载器不做出站限制：初始 URL、`internal_data` 链接与 30x 重定向目标都会直接请求，
-只对 `vamhub.com` 追加 Cookie/Referer。本仓复用其队列语义（3 并发、5 次退避重试、
-Range 续传、416 删除半截重来、同名同大小跳过、30 秒停滞判定、500ms 聚合推送），
-但**初始 URL 与每一跳重定向都过 `main/net/whitelist.ts` 的 `assertHostAllowed`**。
-`download.start`（外部浏览器批量打开）同样先过白名单——与 `shell.openExternal`
-的既有纪律一致（D-16）。
+只对 Hub 入口追加 `vamhubconsent=yes`、对 `vamhub.com` 追加 Referer。本仓复用其队列语义
+（3 并发、5 次退避重试、Range 续传、416 删除半截重来、同名同大小跳过、30 秒停滞判定、
+500ms 聚合推送），但**初始 URL 与每一跳重定向都过 `main/net/whitelist.ts` 的
+`assertHostAllowed`**。`download.start`（外部浏览器批量打开）同样先过白名单——
+与 `shell.openExternal` 的既有纪律一致（D-16）。
 
-**可感知**：Hub 返回落在第三方 CDN / 网盘上的 `downloadUrl` 会以
-`host_not_allowed` 失败并在界面提示，而不是悄悄尝试；`hub.virtamate.com` 下的
-`internal_data` 链接可正常走进程内队列。浏览器分批打开也因此只对白名单主机生效。
+Hub 的 `downloadUrl` 形如
+`https://hub.virtamate.com/resources/<id>/version/<id>/download?file=<id>`：
+不带 `vamhubconsent=yes` 时返回 200 同意条款 HTML，带 Cookie 才 303 到
+`*.rsc.cdn77.org` 的附件（响应带 `Content-Disposition: filename="<包名>.var"`）。
+处理：
+
+- 下载请求对 `hub.virtamate.com` / `vamhub.com` 带 `vamhubconsent=yes`，不随重定向
+  泄漏给 CDN；
+- `ALLOWED_HOSTS` 增加 `rsc.cdn77.org`（及其子域），仅用于 Hub 附件跳转；
+- 文件名优先用 Hub 返回的 `filename`，其次 `Content-Disposition`，最后 URL 尾段，
+  避免 `/download` 入口被存成无扩展名的 `download`。
+
+**可感知**：Hub 附件可正常下载为 `.var`；其它第三方 CDN / 网盘仍会以
+`host_not_allowed` 失败并在界面提示，而不是悄悄尝试。浏览器分批打开也因此只对
+白名单主机生效。
 
 **理由**：仓库合规边界与 D-05 要求「出站请求必须先过白名单；新增主机必须同步
-`ALLOWED_HOSTS` 与测试」。本轮不擅自扩大允许集合。
+`ALLOWED_HOSTS` 与测试」。`rsc.cdn77.org` 是 Hub 官方 303 的目标，不是任意第三方源。
 
-**若要放开**：先确认具体 CDN 域名 → 更新 `ALLOWED_HOSTS` 与 `net-whitelist.test.ts`
-→ 删除本差异。在此之前，第三方链接需要用户自己在浏览器里打开。
+**若要放开更多**：先确认具体 CDN 域名 → 更新 `ALLOWED_HOSTS` 与
+`net-whitelist.test.ts` → 更新本差异。其余第三方链接仍需用户自己在浏览器里打开。
 
 ---
 
@@ -1065,13 +1079,21 @@ getCachePage / updateCacheItem / getCache / setCache / unloadCache` 一整套。
 **本仓处理**：列数与抽屉版面按实测对齐。差异只在动作层：
 
 - 「复制到」原版弹目录选择器后复制；本仓抽屉未放该按钮（导出已在工具栏，避免重复入口）。
-- 「补全依赖」已对齐为原版 500 宽「下载清单」弹窗：本地版本比较 → VaMHub 解析
-  下载地址 → 展示「共缺少 N，其中 M 个可下载」与总大小 → 内置下载器 / 浏览器下载。
-  唯一差异是下载目录固定为活动库根的 `AddonPackages`，不读原版
-  `download-dependency-save-path`（不新增配置键）。
+- 「补全依赖」已对齐原版 500 宽「下载清单」弹窗：按原版 `DownloadUtil.getFilenamesLake`
+  口径与库内已安装包比较（显式版本要求同名文件；`.latest`/`.minN` 与 Hub 版本比较），
+  Hub 解析下载地址后展示「可下载大小」+「共缺少 N 个依赖包，其中 M 个可下载」+ 可下载文件名清单；
+  下载方式为内置下载器 / 浏览器下载：
+  - 内置：先「选择路径」（落新增配置键 `download.dependencySavePath`，原版
+    `download-dependency-save-path`），再进 600 宽进度弹窗（总进度 / 百分比 / 速度 / ETA /
+    当前文件 / 跳过与失败明细 / 结束并关闭 / 打开下载目录）；
+  - 浏览器：弹窗内提供「打开 VaMHub 网站 + 我已经点了 I AGREE」提示，下一步进 600 宽批次弹窗
+    （下载间隔、每次数量、当前批次、暂停、重置、跳过等待、结束并关闭）。
+  主进程 `download.varFiles` 对下载目录的守卫保留：库根内直接放行，库根外只允许用户
+  在「选择路径」里选定的配置目录，避免渲染层任意写盘。
 - 「被预设需要」显示当前 `requiredBy` 计数，不做逐预设清单（统计页有完整评分/引用表）。
 
-**影响**：用户可感知（表格更紧凑、点行看详情）；不新增 IPC 通道与配置键。
+**影响**：用户可感知（表格更紧凑、点行看详情、依赖可下载到自选目录）；
+不新增 IPC 通道；新增 1 个配置键 `download.dependencySavePath`（19 → 20）。
 
 ---
 
@@ -1103,7 +1125,7 @@ getCachePage / updateCacheItem / getCache / setCache / unloadCache` 一整套。
   这些是本仓自主配置项。
 - 「无图模式」新增配置键 `ui.noImageMode`，通过 `<html data-no-image>` + CSS `blur(12px)`
   实现；原版是模糊所有缩略图，本仓覆盖 VAR / 服饰 / 合集 / 预设四类缩略图。
-- 「选择线路 A/B」只记录到 `net.line`，出站仍只有两个白名单主机（D-05）。
+- 「选择线路 A/B」只记录到 `net.line`，出站仍只有三个白名单主机（D-05，含下载 CDN）。
 - 「NTFS 硬盘」标签复用既有 `system.checkNtfs`（PowerShell 探测 DriveFormat，带缓存）。
 - 关于页无「赞助支持」与「GitHub 主页」（合规，D-09 / D-23）。
 
@@ -1223,7 +1245,7 @@ getCachePage / updateCacheItem / getCache / setCache / unloadCache` 一整套。
 | D-39 | 游戏预设页对齐（U21）；按目录筛选退化为重置、无「初始化中」 | 是（少一个过滤维度） | 否 |
 | D-40 | 收藏和隐藏页对齐（U22）；全选合并管理模式、行列表无缩略图 | 轻微 | 否 |
 | D-41 | 清理页对齐（U23）；多「按类型整理」标签，四标签扫描/变形白名单已对齐 | 是（多一标签） | 否 |
-| D-42 | Var 页表格 6 列 + 详情抽屉（U24）；抽屉少「复制到」、补全依赖下载目录固定库根 | 是（表格与详情） | 否 |
+| D-42 | Var 页表格 6 列 + 详情抽屉（U24）；抽屉少「复制到」、补全依赖按原版路径选择与双下载弹窗 | 是（表格与详情） | 否 |
 | D-43 | 服饰页对齐（U25）；多 5 个自研标签与使用情况筛选 | 是（多标签/筛选） | 否 |
 | D-44 | 剩余五页对齐（U26）；设置多一张卡、线路仅记录、无图模式 blur 实现 | 是（无图模式/NTFS） | 是（线路） |
 | D-45 | launch 五页复核（U27）；按需启动卡头、更新内容版式、统计本地全量 | 是（版式） | 是（统计会员态不复刻） |

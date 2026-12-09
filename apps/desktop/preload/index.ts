@@ -349,8 +349,8 @@ const api = {
     skip: () => invoke<boolean>(CHANNEL.downloadSkip),
     cancel: () => invoke<boolean>(CHANNEL.downloadCancel),
     /** 进程内 HTTP 队列；完成时返回汇总，过程中全部走推送。 */
-    varFiles: (urlList: string[], outputDir: string) =>
-      invoke<DownloadBatchResult>(CHANNEL.downloadVarFiles, urlList, outputDir),
+    varFiles: (urlList: string[], outputDir: string, filenames?: string[]) =>
+      invoke<DownloadBatchResult>(CHANNEL.downloadVarFiles, urlList, outputDir, filenames),
     onBatchDownloaded: (cb: (p: BrowserBatchProgress) => void) =>
       subscribe(PUSH.downloadBatchDone, cb),
     onCountdownTick: (cb: (p: BrowserCountdownTick) => void) =>

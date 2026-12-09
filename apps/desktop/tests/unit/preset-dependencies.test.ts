@@ -5,6 +5,7 @@ import {
   isDependencySatisfied,
   isOutdatedLatestDependency,
   matchDependencyFiles,
+  missingDownloadDependencies,
   presetCategoryFromPath,
   varPackageBaseName
 } from '../../renderer/src/utils/preset-dependencies'
@@ -72,6 +73,43 @@ describe('预设依赖辅助函数', () => {
     expect(isOutdatedLatestDependency('Creator.Pkg.9', installed, 'Creator.Pkg.10.var')).toBe(
       false
     )
+  })
+
+  it('补全依赖下载清单按原版口径筛缺失项', () => {
+    const info = (filename: string) => ({
+      filename,
+      file_size: '100',
+      licenseType: 'null',
+      package_id: 'null',
+      resource_id: 'null',
+      username: 'null',
+      downloadUrl: filename === 'null' ? 'null' : `https://hub/${filename}`
+    })
+    const installed = new Set(['creator.pkg.5', 'creator.latest.9', 'creator.min.4'])
+
+    // 显式版本：库里有同名文件才满足；更高版本不顶替
+    expect(
+      missingDownloadDependencies(['Creator.Pkg.5', 'Creator.Pkg.6'], installed, [
+        info('Creator.Pkg.5.var'),
+        info('Creator.Pkg.6.var')
+      ])
+    ).toEqual([{ name: 'Creator.Pkg.6', info: info('Creator.Pkg.6.var') }])
+
+    // .latest：Hub 更高才算缺失；Hub 未收录且本地已装视为满足
+    expect(
+      missingDownloadDependencies(['Creator.Latest.latest', 'Creator.Latest.latest'], installed, [
+        info('Creator.Latest.10.var'),
+        info('null')
+      ])
+    ).toEqual([{ name: 'Creator.Latest.latest', info: info('Creator.Latest.10.var') }])
+
+    // .minN 同样按 Hub 版本判断；未安装则计入缺失（即使 Hub 查不到）
+    expect(
+      missingDownloadDependencies(['Creator.Min.min5', 'Creator.Gone.min5'], installed, [
+        info('Creator.Min.4.var'),
+        null
+      ])
+    ).toEqual([{ name: 'Creator.Gone.min5', info: null }])
   })
 
   it('按目录识别人物外观、服装、场景等预设分类', () => {

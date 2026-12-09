@@ -4,9 +4,10 @@ import { AppError, ERROR_CODE } from '@vamtidy/contracts'
  * 网络白名单 — 唯一的出站闸门。
  *
  * 合规边界（AGENTS.md）：不连接 vambox.top 及其私有线路、不绕过授权。
- * 1.2.2 实测端点中，仅以下两个作为公开只读源允许：
- *   - hub.virtamate.com  （VaM 官方 Hub API）
+ * 1.2.2 实测端点中，仅以下公开只读源允许：
+ *   - hub.virtamate.com  （VaM 官方 Hub API / 下载入口）
  *   - api.github.com     （自身 releases 更新检查）
+ *   - rsc.cdn77.org      （Hub 下载 303 跳转后的 CDN 附件主机）
  * 其余 observed-only 端点（vambox.top:3000 / 159.75.111.154:3000 / localhost:3000）
  * 一律拒绝，见 docs/parity/deviations.md D-05。
  *
@@ -25,7 +26,11 @@ import { AppError, ERROR_CODE } from '@vamtidy/contracts'
  */
 
 /** 内置主机：代码常量，不可运行时修改。 */
-export const ALLOWED_HOSTS: readonly string[] = ['hub.virtamate.com', 'api.github.com']
+export const ALLOWED_HOSTS: readonly string[] = [
+  'hub.virtamate.com',
+  'api.github.com',
+  'rsc.cdn77.org'
+]
 
 /** 允许的 HTTP 方法（只读 + 下载所需的 GET/POST 表单）。 */
 const ALLOWED_METHODS: readonly string[] = ['GET', 'HEAD', 'POST']

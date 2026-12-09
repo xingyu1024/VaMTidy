@@ -72,6 +72,56 @@ describe('DownloadQueue', () => {
     expect(events.some((event) => event.type === 'finished')).toBe(true)
   })
 
+  it('优先使用 Hub 文件名，避免把 /download 入口存成 download', async () => {
+    const dir = tempDir()
+    const queue = new DownloadQueue({
+      concurrency: 1,
+      onEvent: () => undefined,
+      // CDN 没有 Content-Disposition 时，URL 尾段是 /download，不能拿它当文件名
+      fetchImpl: async () => response(['data'], { 'content-length': '4' })
+    })
+
+    const result = await queue.run(
+      ['https://hub.virtamate.com/resources/1/download?file=2'],
+      dir,
+      ['Creator.Pkg.1.var']
+    )
+
+    expect(result.completed).toBe(1)
+    expect(readdirSync(dir)).toEqual(['Creator.Pkg.1.var'])
+  })
+
+  it('Hub 下载入口带同意 Cookie，重定向到 CDN 后不泄漏', async () => {
+    const dir = tempDir()
+    const seen: { url: string; headers: Record<string, string> }[] = []
+    const queue = new DownloadQueue({
+      concurrency: 1,
+      onEvent: () => undefined,
+      fetchImpl: async (input, init) => {
+        seen.push({
+          url: String(input),
+          headers: (init?.headers ?? {}) as Record<string, string>
+        })
+        if (seen.length === 1) {
+          return new Response(null, {
+            status: 303,
+            headers: { location: 'https://1424104733.rsc.cdn77.org/internal_data/a.var' }
+          })
+        }
+        return response(['x'], {
+          'content-length': '1',
+          'content-disposition': 'attachment; filename="a.var"'
+        })
+      }
+    })
+
+    await queue.run(['https://hub.virtamate.com/resources/94/version/5006/download?file=26569'], dir)
+
+    expect(seen).toHaveLength(2)
+    expect(seen[0].headers.Cookie).toContain('vamhubconsent=yes')
+    expect(seen[1].headers.Cookie).toBeUndefined()
+  })
+
   it('同名同大小文件跳过且不重复写盘', async () => {
     const dir = tempDir()
     writeFileSync(join(dir, 'a.var'), 'hello')

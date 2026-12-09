@@ -32,6 +32,8 @@ export const STORE_KEY = {
   /** 下载并发数与限速 */
   downloadConcurrency: 'download.concurrency',
   downloadSpeedLimitKBps: 'download.speedLimitKBps',
+  /** 依赖补全下载目录（原版 `download-dependency-save-path`） */
+  downloadDependencySavePath: 'download.dependencySavePath',
   /** 精确依赖扫描模式（对应原版 global:set-precise-dependencies-mode） */
   preciseDependenciesMode: 'dependencies.preciseMode',
   /** LLM 端点配置（用户自填，默认空） */

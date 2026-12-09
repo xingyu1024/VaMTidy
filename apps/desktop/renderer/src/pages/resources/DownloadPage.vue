@@ -255,7 +255,7 @@ async function refreshLibraryAfterDownload(): Promise<void> {
   }
 }
 
-function startVarDownload(urls: string[], label: string): void {
+function startVarDownload(urls: string[], label: string, filenames?: string[]): void {
   if (urls.length === 0) return
   if (!targetDir.value) {
     message.warning(t('pages.start.noRoot'))
@@ -278,7 +278,7 @@ function startVarDownload(urls: string[], label: string): void {
     }
   ]
   void api.download
-    .varFiles(urls, targetDir.value)
+    .varFiles(urls, targetDir.value, filenames)
     .then((result) => {
       processed.value = result.completed + result.failed
       counters.value.failed = result.failed
@@ -313,10 +313,12 @@ async function cancelDownload(): Promise<void> {
   }
 }
 
-/** Hub 查询 → 拿到下载地址；查不到的包以 `"null"` 占位返回。 */
-async function resolveUrls(names: string[]): Promise<string[] | null> {
+/** Hub 查询 → 拿到下载地址与包文件名；查不到的包以 `"null"` 占位返回。 */
+async function resolveUrls(
+  names: string[]
+): Promise<{ urls: string[]; filenames: string[] } | null> {
   const clean = [...new Set(names.map((name) => name.trim()).filter(Boolean))]
-  if (clean.length === 0) return []
+  if (clean.length === 0) return { urls: [], filenames: [] }
   if (!targetDir.value) {
     message.warning(t('pages.start.noRoot'))
     return null
@@ -328,7 +330,13 @@ async function resolveUrls(names: string[]): Promise<string[] | null> {
       message.error(t('pages.download.hubLookupFailed'))
       return null
     }
-    const urls = infos.map((info) => info.downloadUrl).filter((url) => url && url !== 'null')
+    const urls: string[] = []
+    const filenames: string[] = []
+    for (const info of infos) {
+      if (!info.downloadUrl || info.downloadUrl === 'null' || info.filename === 'null') continue
+      urls.push(info.downloadUrl)
+      filenames.push(info.filename)
+    }
     if (urls.length === 0) {
       message.warning(t('pages.download.noResolvedUrls', { n: clean.length }))
       return null
@@ -336,7 +344,7 @@ async function resolveUrls(names: string[]): Promise<string[] | null> {
     if (urls.length < clean.length) {
       message.warning(t('pages.download.partialResolved', { found: urls.length, missing: clean.length - urls.length }))
     }
-    return urls
+    return { urls, filenames }
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
     return null
@@ -500,9 +508,13 @@ async function browserStop(): Promise<void> {
 
 async function downloadMissing(): Promise<void> {
   if (missingDeps.value.length === 0) return
-  const urls = await resolveUrls(missingDeps.value)
-  if (!urls) return
-  startVarDownload(urls, t('pages.download.batchLabel', { n: urls.length }))
+  const resolved = await resolveUrls(missingDeps.value)
+  if (!resolved) return
+  startVarDownload(
+    resolved.urls,
+    t('pages.download.batchLabel', { n: resolved.urls.length }),
+    resolved.filenames
+  )
 }
 
 /**

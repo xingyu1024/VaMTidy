@@ -1,4 +1,5 @@
 import { BrowserWindow, shell } from 'electron'
+import { normalize, resolve } from 'node:path'
 import {
   AppError,
   CHANNEL,
@@ -13,7 +14,7 @@ import {
 import { handle } from './router'
 import { createLogger } from '../log'
 import { getStore, getGameRoots } from '../store'
-import { assertInsideAny } from '../util/path-guard'
+import { isInside } from '../util/path-guard'
 import { assertHostAllowed } from '../net/whitelist'
 import { BrowserBatchDownloader } from '../services/download/browser-batch'
 import { fetchHubPackages } from '../services/download/hub'
@@ -54,6 +55,27 @@ function clampInteger(value: unknown, fallback: number, min: number, max: number
   const parsed = typeof value === 'number' ? value : Number(value)
   if (!Number.isFinite(parsed)) return fallback
   return Math.min(max, Math.max(min, Math.floor(parsed)))
+}
+
+/**
+ * 依赖补全的下载目录（原版 `download-dependency-save-path`）。
+ *
+ * 原版允许用户把依赖下载到任意目录，不要求在库根内；这里保留同一语义，
+ * 但把「库根之外」限定为**用户在依赖下载弹窗里亲自选定的目录**（存进配置键），
+ * 避免渲染层任意写盘。库根内的目标（下载页的 AddonPackages）继续放行。
+ */
+function resolveDownloadDir(outputDir: string): string {
+  const target = normalize(resolve(outputDir))
+  for (const root of getGameRoots()) {
+    if (isInside(root, target)) return target
+  }
+  const configured = String(getStore().get(STORE_KEY.downloadDependencySavePath) ?? '').trim()
+  if (configured && isInside(configured, target)) return target
+  throw new AppError(
+    ERROR_CODE.pathOutsideRoot,
+    `下载目录不在允许的目录内：${outputDir}`,
+    '请选择 VaM 库根目录，或先在「补全依赖」里选择下载路径'
+  )
 }
 
 let activeQueue: DownloadQueue | null = null
@@ -166,13 +188,25 @@ export function registerDownloadHandlers(): void {
 
   handle(
     CHANNEL.downloadVarFiles,
-    async (_e, urlList: unknown, outputDir: unknown): Promise<DownloadBatchResult> => {
+    async (
+      _e,
+      urlList: unknown,
+      outputDir: unknown,
+      filenameList?: unknown
+    ): Promise<DownloadBatchResult> => {
       const urls = asStringArray(urlList, 'urlList')
+      const filenames =
+        filenameList === undefined || filenameList === null
+          ? undefined
+          : asStringArray(filenameList, 'filenames')
+      if (filenames && filenames.length !== urls.length) {
+        throw new AppError(ERROR_CODE.invalidArgument, '下载文件名数量与链接数量不一致')
+      }
       if (typeof outputDir !== 'string' || outputDir.trim() === '') {
         throw new AppError(ERROR_CODE.invalidArgument, '下载目录不能为空')
       }
       for (const url of urls) assertHostAllowed(url)
-      const targetDir = assertInsideAny(getGameRoots(), outputDir, '下载目录')
+      const targetDir = resolveDownloadDir(outputDir)
       if (activeQueue?.isRunning) {
         throw new AppError(ERROR_CODE.alreadyExists, '已有下载任务在进行', '请先取消当前任务')
       }
@@ -180,7 +214,7 @@ export function registerDownloadHandlers(): void {
       activeQueue = queue
       log.info(`HTTP 下载开始：${urls.length} 个文件 → ${targetDir}`)
       try {
-        return await queue.run(urls, targetDir)
+        return await queue.run(urls, targetDir, filenames)
       } finally {
         if (activeQueue === queue) activeQueue = null
       }

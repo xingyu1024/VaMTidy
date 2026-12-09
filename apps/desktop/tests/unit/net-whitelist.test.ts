@@ -10,15 +10,23 @@ import {
 import { AppError, ERROR_CODE } from '@vamtidy/contracts'
 
 describe('网络白名单', () => {
-  it('允许 VaM Hub 与 GitHub API', () => {
+  it('允许 VaM Hub、GitHub API 与 Hub 下载 CDN', () => {
     expect(isHostAllowed('https://hub.virtamate.com/citizenx/api.php')).toBe(true)
     expect(
       isHostAllowed('https://api.github.com/repos/x/y/releases/latest')
+    ).toBe(true)
+    expect(
+      isHostAllowed('https://1424104733.rsc.cdn77.org/internal_data/attachments/26/x.data')
     ).toBe(true)
   })
 
   it('允许白名单主机的子域', () => {
     expect(isHostAllowed('https://cdn.hub.virtamate.com/a.png')).toBe(true)
+  })
+
+  it('拒绝 CDN 域名的后缀拼接攻击', () => {
+    expect(isHostAllowed('https://rsc.cdn77.org.attacker.net/x')).toBe(false)
+    expect(isHostAllowed('https://evirsc.cdn77.org.attacker.net/x')).toBe(false)
   })
 
   it('拒绝原版私有服务端', () => {
@@ -56,8 +64,8 @@ describe('网络白名单', () => {
     expect(() => assertHostAllowed('https://api.github.com/x', 'DELETE')).toThrow(AppError)
   })
 
-  it('白名单只有两个主机，防止无意扩大', () => {
-    expect(ALLOWED_HOSTS).toHaveLength(2)
+  it('白名单只有三个主机，防止无意扩大', () => {
+    expect(ALLOWED_HOSTS).toHaveLength(3)
   })
 })
 
@@ -107,6 +115,6 @@ describe('运行时白名单（LLM 自建端点）', () => {
 
   it('内置主机清单不因运行时登记而增长', () => {
     registerRuntimeHost('https://anything.example')
-    expect(ALLOWED_HOSTS).toHaveLength(2)
+    expect(ALLOWED_HOSTS).toHaveLength(3)
   })
 })
