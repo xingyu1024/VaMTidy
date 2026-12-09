@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAppStore } from '../../stores/app'
 import { SHELL_ROUTE } from '@vamtidy/contracts'
 
 const router = useRouter()
 const appStore = useAppStore()
+const { t } = useI18n()
 
 /**
  * 启动流程（对应 1.2.2 的 shell 路由/bootstrap 阶段）：
@@ -42,7 +44,7 @@ onMounted(async () => {
       <span class="loading__brand-mark">VT</span>
     </div>
     <div class="loading__spinner" />
-    <p class="loading__text">正在准备…</p>
+    <p class="loading__text">{{ t('app.loading') }}</p>
   </div>
 </template>
 

@@ -61,7 +61,7 @@ async function addBody(): Promise<void> {
   const picked = await api.path.selectFolder()
   if (typeof picked !== 'string' || !picked) return
   await appStore.addGameRoot(picked)
-  message.success(`已录入：${picked}`)
+  message.success(t('pages.gameBody.bodyAdded', { path: picked }))
 }
 
 async function editBody(oldPath: string): Promise<void> {

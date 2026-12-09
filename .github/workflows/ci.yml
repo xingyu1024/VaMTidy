@@ -1,0 +1,71 @@
+name: CI
+
+# 质量门槛（与 AGENTS.md「命令」一节一致）：
+#   typecheck / typecheck:vue / lint / test / build
+#
+# E2E 不在这里跑：它需要真实 Electron 窗口，单次 4–5 分钟，且本仓的
+# 关闭策略依赖 Windows 进程行为（见 tests/e2e/helpers.ts 的注释）。
+# 本地提交前按 AGENTS.md 跑 `pnpm build && pnpm test:e2e`。
+#
+# 版本注意：Electron 35.7.5 是**有意锁定**的（对齐 vambox 1.2.2 的
+# Chromium 134），不要为了「升级依赖」把它抬高，否则界面/行为对拍会系统性偏移。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: 类型 / 规范 / 单测 / 构建
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.12.0
+          cache: pnpm
+
+      # --frozen-lockfile：锁文件与 package.json 不一致时直接失败，
+      # 避免 CI 悄悄装出与本地不同的依赖树。
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 类型检查（主进程 + preload + packages）
+        run: pnpm typecheck
+
+      - name: 类型检查（渲染层）
+        run: pnpm typecheck:vue
+
+      - name: ESLint
+        run: pnpm lint
+
+      - name: 单测 + 契约测试
+        run: pnpm test
+
+      - name: 三段构建
+        run: pnpm build
+
+      # 构建产物只用于确认可产出，不保留（避免与 release 混淆）。
+      - name: 产物摘要
+        if: always()
+        run: |
+          if (Test-Path out/renderer) {
+            $js = (Get-ChildItem out/renderer/assets -Filter *.js | Measure-Object Length -Sum).Sum
+            $total = (Get-ChildItem out/renderer -Recurse -File | Measure-Object Length -Sum).Sum
+            "renderer JS: {0:N0} KB" -f ($js / 1KB)
+            "renderer 合计: {0:N0} KB" -f ($total / 1KB)
+          }

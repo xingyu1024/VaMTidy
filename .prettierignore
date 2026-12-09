@@ -1,0 +1,15 @@
+# 与 .prettierrc.mjs 配套；只忽略产物与历史资料，源码全部纳入检查。
+node_modules/
+out/
+dist/
+release/
+test-results/
+playwright-report/
+coverage/
+_archive/
+.probe/
+.workbuddy/
+.zcode/
+pnpm-lock.yaml
+LICENSE
+*.log

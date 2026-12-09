@@ -24,7 +24,7 @@ async function pickRoot(): Promise<void> {
   const picked = await api.path.selectFolder()
   if (typeof picked !== 'string' || !picked) return
   await appStore.addGameRoot(picked)
-  message.success(`已添加库目录：${picked}`)
+  message.success(t('bootstrap.helloAdded', { path: picked }))
   await router.replace(appStore.defaultPathFor('launch'))
 }
 

@@ -66,7 +66,7 @@ async function addRoot(): Promise<void> {
   const picked = await api.path.selectFolder()
   if (typeof picked !== 'string' || !picked) return
   await appStore.addGameRoot(picked)
-  message.success(`已添加：${picked}`)
+  message.success(t('pages.libraryDir.rootAdded', { path: picked }))
 }
 
 async function editRoot(oldPath: string): Promise<void> {

@@ -1,6 +1,7 @@
 {
   "name": "vamtidy",
   "version": "0.1.0",
+  "license": "MIT",
   "description": "VaM resource manager — vambox 1.2.2 behavior parity",
   "private": true,
   "main": "./out/main/index.js",
@@ -19,6 +20,7 @@
     "test:e2e": "playwright test",
     "lint": "eslint .",
     "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "dist": "electron-vite build && electron-builder",
     "dist:portable": "electron-vite build && electron-builder --win portable"
   },

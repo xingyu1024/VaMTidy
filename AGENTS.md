@@ -80,7 +80,7 @@ packages/contracts/           IPC 契约唯一事实源
 packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
   src/var-name.ts             VAR 文件名解析 / 格式化 / 版本比较
 
-docs/parity/deviations.md     与 1.2.2 的 51 条刻意差异及理由（D-01…D-51）
+docs/parity/deviations.md     与 1.2.2 的 55 条刻意差异及理由（D-01…D-55）
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
 docs/parity/capability-design.md   付费能力自研设计（P0–P8 已实现）
 docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单 O-1…O-10 全部落地）
@@ -102,12 +102,22 @@ pnpm dev             # 启动开发
 pnpm typecheck       # 主进程 + preload + packages（tsc）
 pnpm typecheck:vue   # 渲染层（vue-tsc）
 pnpm lint            # ESLint 9 flat config（eslint.config.mjs）
+pnpm format:check    # Prettier 只检查不写入（.prettierrc.mjs）
 pnpm test            # Vitest：unit + contract 两个 project
 pnpm test:e2e        # Playwright 驱动 Electron（临时 userData）
 pnpm build           # electron-vite 三段构建
 pnpm dist            # NSIS 安装包
 pnpm dist:portable   # 便携版
 ```
+
+> **CI**（`.github/workflows/ci.yml`）：push / PR 到 `main` 时在 windows-latest
+> 上跑 install → typecheck → typecheck:vue → lint → test → build。
+> **E2E 不进 CI**（需真实 Electron 窗口、单次 4–5 分钟），提交前本地跑
+> `pnpm build && pnpm test:e2e`。
+>
+> **`format:check` 目前不是 0 基线**：全仓一次性 `prettier --write` 会产生
+> 152 文件 / 2900 行的纯排版 diff，淹没真正的改动。配置已就位，
+> 新文件按该风格写即可；是否做全量格式化留待单独一次「无逻辑改动」提交。
 
 > **E2E 跑的是 `out/` 里的构建产物**，不是源码。改完 main/preload/renderer
 > 必须先 `pnpm build` 再 `pnpm test:e2e`，否则断言的是上一版行为
@@ -135,7 +145,7 @@ pnpm dist:portable   # 便携版
 | asar 总文件数 | 7,062 | 遍历 asar 树 |
 | `dist/` 应用层文件 | 99 | 同上 |
 | IPC handler | **182**（原版；本仓 187，+批量对比取消/服饰批量扫描/变形包列表/按需启动同步与清空，D-21/D-41/D-49/D-51） | main bundle 内 `ipcMain["handle"]` 字面量 93 + 常量引用 46（去重后） |
-| 推送事件 | **17**（原版；本仓 16，删 `push.session.expired`，D-27） | preload 内 `ipcRenderer.on` |
+| 推送事件 | **17**（原版；本仓 17 —— 删 `push.session.expired` 后 16，再补 `push.clothing.scanProgress`，D-27/D-49） | preload 内 `ipcRenderer.on` |
 | 业务路由 | **17** 叶子 / 3 分区 | renderer 入口 chunk 的 `menuRouteConfig` |
 | shell 路由 | 5 | 同上（`/loading` `/hello` `/bootstrap-*`） |
 | 隐藏菜单项 | 0 | `HIDDEN_MENU_ITEMS = []` |
@@ -270,7 +280,7 @@ pnpm dist:portable   # 便携版
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **68 个文件 / 506 条单测/契约测试绿、71 条 E2E 绿**、三段构建成功（2026-12-09）。
+  **68 个文件 / 508 条单测/契约测试绿、71 条 E2E 绿**、三段构建成功（2026-12-09）。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、

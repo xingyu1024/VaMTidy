@@ -1,0 +1,14 @@
+# 编辑器基础约定（与 .prettierrc.mjs 对齐）
+# 仓库统一 LF；Windows 下由 git 的 autocrlf 处理检出，不在文件里写 CRLF。
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false

@@ -1508,3 +1508,32 @@ naive-ui 拆成 `vendor-naive`。实测结果：
 （例如把 `NConfigProvider` 之外的组件改为页面级动态导入），而不是合并 vendor 块。
 
 **影响**：安装体积减少约 8 MB；无行为与视觉差异。
+
+---
+
+## D-56 工程化基线：CI、Prettier 配置、i18n 补漏（2026-12-09）
+
+**CI**（`.github/workflows/ci.yml`）。此前仓库没有任何自动化，AGENTS 里的
+「数量守卫」（187 通道 / 17 推送 / 17 路由）只能靠人记得跑。现在 push / PR
+到 `main` 在 windows-latest 上跑 install → typecheck → typecheck:vue → lint →
+test → build，`--frozen-lockfile` 保证依赖树与锁文件一致。
+
+**E2E 不进 CI**：需真实 Electron 窗口，单次 4–5 分钟，且关闭策略依赖
+Windows 进程行为（`tests/e2e/helpers.ts` 有详细说明）。提交前本地跑。
+
+**Prettier**。此前 `format` 脚本存在但无配置文件，实际等于没有约束。
+新增 `.prettierrc.mjs`（取值来自现有代码的多数形态：无分号、单引号、100 列）、
+`.prettierignore`、`.editorconfig` 与 `format:check` 脚本。
+
+**不做全量格式化**：实测 `prettier --write` 会改 152 个文件 / 2901 行，
+全是纯排版（联合类型换行、长条件合并），会把真正的改动淹掉。
+配置已就位供新代码使用；全量格式化应作为**独立的一次无逻辑提交**。
+
+**i18n 补漏**。`LoadingPage` 的「正在准备…」与三处成功提示
+（`HelloPage` / `GameBodyPage` / `LibraryDirPage`）此前硬编码中文，
+英文界面会露中文。现走 `bootstrap.helloAdded` / `pages.gameBody.bodyAdded` /
+`pages.libraryDir.rootAdded`（键已补 en-US），`LoadingPage` 复用既有 `app.loading`。
+
+**`package.json` 补 `license: MIT`**（`LICENSE` 文件此前已存在但未声明）。
+
+**影响**：无行为变化；无新增通道/配置键。
