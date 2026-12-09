@@ -1275,6 +1275,8 @@ getCachePage / updateCacheItem / getCache / setCache / unloadCache` 一整套。
 | D-49 | 服饰扫描改索引候选 + 主进程批量（页面加载不扫盘，184 通道/17 推送） | 否 | 否 |
 | D-50 | 保留原版遗留的兼容占位通道（discover / update / backup）；pref 三条已补实现（2026-12-09） | 否（渲染层无入口） | 是（discover 指向私有 API，不接） |
 | D-51 | 按需启动「生成链接」改为真实本地同步（link-packages / depend / link-folders 软链 + 自动同步/依赖分目录开关） | 是（多两个开关与包成员选择） | 否 |
+| D-52 | 下载先写 `<name>.var.part` 再 rename；半成品不落库、不被索引 | 否（用户不可见） | 否 |
+| D-53 | 单实例锁 + IndexedDB `persist()` + 主窗口 `sandbox: true` | 否（行为一致，只是更严） | 否 |
 
 
 
@@ -1393,3 +1395,59 @@ IndexedDB 直接复用）。
 E2E `round-trip.spec.ts` 断言三目录被重建且旧残留被清除（软链失败时断言错误码）。
 
 **影响**：用户可感知（生成链接真的准备了包）；新增 2 条通道、2 个配置键、1 个方案扩展字段。
+
+---
+
+## D-52 下载先写 `.part` 再改名（2026-12-09）
+
+**原版行为**：`downloadVarFiles` 直接以最终文件名写盘（`createWriteStream(target)`），
+下载中的半截 `.var` 就躺在 `AddonPackages` 里。
+
+**问题**：本仓有文件监听 + 索引同步（`push.fs.watcherEvents` → 2 秒防抖 →
+`runLibrarySync`）。半截文件一旦以 `.var` 结尾出现，1 秒稳定阈值过后就会被当作
+新包解析，而截断的 zip 中央目录必然读失败，于是产生一条假的「异常包」记录；
+进程崩溃或断电还会永久留下这个残缺文件。
+
+**本仓处理**：写盘一律落在 `<name>.var.part`，`reader` 读完、`handle.close()`
+之后 `rename` 成最终名。由此得到三个不变量：
+
+1. 库内出现的 `.var` 一定是完整下载完成的；
+2. `.part` 不以 `.var` 结尾，`services/watch/filter.ts` 的 `shouldReportWatchEvent`
+   天然过滤（已有单测钉住）；
+3. 取消/重试只删 `.part`，不影响已存在的同名完整包。
+
+**兼容**：断点续传的 offset 改为读 `.part` 的大小；416 时删的也是 `.part`。
+用户可见行为无变化（下载完成的包名与内容一致），只是失败场景更干净。
+
+**测试**：`download-service.test.ts` 新增「下载过程中只写 .part，完成后才出现
+最终 .var」，`watch-filter.test.ts` 新增 `.var.part` 不上报。
+
+---
+
+## D-53 单实例锁、IndexedDB 持久化与渲染进程沙箱（2026-12-09）
+
+三处加固，均为「不改行为、只收紧边界」：
+
+**单实例锁**。`userData` 下的 IndexedDB 与 `config.json` 都不支持多进程并发写，
+双开会互相覆盖索引与配置。启动时 `app.requestSingleInstanceLock()`，拿不到就
+`app.quit()`；第二个实例触发 `second-instance` 时把已有窗口 restore + focus。
+E2E 每个用例用独立 `--user-data-dir`，锁按 userData 区分，不互相干扰（71 条
+E2E 全绿验证）。
+
+**IndexedDB `persist()`**。5 个库承载全部索引与用户数据。Chromium 在磁盘压力下
+会清理 best-effort 来源的存储，表现为「莫名要全量重扫」。渲染层启动时调
+`navigator.storage.persist()`；授权结果取决于站点参与度，失败不影响功能
+（只是退回默认策略），因此 `.catch()` 吞掉。
+
+**主窗口 `sandbox: true`**。原为 `false`。preload 只依赖 `electron` 的
+`contextBridge` / `ipcRenderer` 与 contracts（纯 JS），没有 Node 内置模块，
+沙箱下可用；`contextIsolation` / `nodeIntegration: false` 保持不变，
+`webviewTag` 与 `will-attach-webview` 守卫也不变。渲染进程被攻破后拿不到
+Node 能力。实测：`security-persistence.spec.ts` 的「渲染层拿不到 electron /
+ipcRenderer / process.env」与 17 条路由可达均通过。
+
+**顺带补的两处兜底**：主进程加 `unhandledRejection` 日志（此前只有
+`uncaughtException`）；渲染层加 `app.config.errorHandler`，组件异常不再只进
+console 而没有可排查记录。
+
+**影响**：用户不可感知；无新增通道/配置键。

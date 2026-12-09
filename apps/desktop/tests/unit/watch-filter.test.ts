@@ -41,6 +41,11 @@ describe('shouldReportWatchEvent', () => {
     expect(shouldReportWatchEvent('C:/VaM/AddonPackages/Acme.Pkg.1.var.tmp')).toBe(false)
   })
 
+  it('下载中的 .var.part 不上报（写完整后才 rename 成 .var）', () => {
+    expect(shouldReportWatchEvent('C:/VaM/AddonPackages/Acme.Pkg.1.var.part')).toBe(false)
+    expect(shouldReportWatchEvent('C:/VaM/AddonPackages/Acme.Pkg.1.VAR.PART')).toBe(false)
+  })
+
   it('忽略目录下的 .var 也不上报', () => {
     expect(shouldReportWatchEvent('C:/VaM/AddonPackages/link-packages/Acme.Pkg.1.var')).toBe(false)
   })

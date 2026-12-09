@@ -238,6 +238,47 @@ describe('DownloadQueue', () => {
     expect(readdirSync(dir)).toHaveLength(0)
   })
 
+  it('下载过程中只写 .part，完成后才出现最终 .var（库内不出现半截包）', async () => {
+    const dir = tempDir()
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const queue = new DownloadQueue({
+      concurrency: 1,
+      onEvent: () => undefined,
+      fetchImpl: async () => {
+        const body = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            controller.enqueue(encoder.encode('hel'))
+            started.resolve()
+            await release.promise
+            controller.enqueue(encoder.encode('lo'))
+            controller.close()
+          }
+        })
+        return new Response(body, {
+          headers: {
+            'content-length': '5',
+            'content-disposition': 'attachment; filename="a.var"'
+          }
+        })
+      }
+    })
+
+    const pending = queue.run(['https://hub.virtamate.com/internal_data/a'], dir)
+    await started.promise
+    // `open()` 在流构造之后才调用，等到半成品文件真的出现在目录里
+    for (let i = 0; i < 100 && readdirSync(dir).length === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    // 中途：目录里只有 .part，没有 a.var —— 文件监听与索引同步看不到半成品
+    expect(readdirSync(dir)).toEqual(['a.var.part'])
+    release.resolve()
+    await pending
+
+    expect(readdirSync(dir)).toEqual(['a.var'])
+    expect(readFileSync(join(dir, 'a.var'), 'utf8')).toBe('hello')
+  })
+
   it('重定向到白名单外主机立即失败且不重试', async () => {
     const dir = tempDir()
     const events: DownloadQueueEvent[] = []

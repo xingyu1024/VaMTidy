@@ -11,14 +11,47 @@ import { configureClothingIndex } from './services/clothing'
 
 const log = createLogger('MainWindow')
 
+/**
+ * 单实例锁：`userData` 下的 IndexedDB 与 electron-store 都不支持多进程并发写。
+ * 第二个实例直接退出，并把已存在的窗口带到前台。
+ *
+ * 注意 E2E：每个用例用独立 `--user-data-dir`，锁按 userData 区分，不互相干扰。
+ */
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    const existing = getMainWindow()
+    if (!existing) return
+    if (existing.isMinimized()) existing.restore()
+    existing.show()
+    existing.focus()
+  })
+}
+
 const isPrerelease = (): boolean => app.getVersion().includes('-')
+
+/**
+ * 窗口图标路径。
+ *
+ * 打包后 `build/` 不在 asar 内（`electron-builder.yml` 的 `files` 只收 `out/**`），
+ * 由 `extraResources` 落到 `<resources>/resources/icon.ico`。此前恒用
+ * `__dirname/../../build/icon.ico`，安装版取不到文件，窗口回落到默认 Electron 图标。
+ */
+function resolveIconPath(): string {
+  return app.isPackaged
+    ? join(process.resourcesPath, 'resources', 'icon.ico')
+    : join(__dirname, '../../build/icon.ico')
+}
 
 function createWindow(): void {
   createMainWindow({
     version: app.getVersion(),
     isPrerelease: isPrerelease(),
     preloadPath: join(__dirname, '../preload/index.js'),
-    iconPath: join(__dirname, '../../build/icon.ico'),
+    iconPath: resolveIconPath(),
     ...(is.dev && process.env['ELECTRON_RENDERER_URL']
       ? { devUrl: process.env['ELECTRON_RENDERER_URL'] }
       : {}),
@@ -82,4 +115,8 @@ app.on('window-all-closed', () => {
 
 process.on('uncaughtException', (err) => {
   log.error('未捕获异常', err)
+})
+
+process.on('unhandledRejection', (reason) => {
+  log.error('未处理的 Promise 拒绝', reason)
 })

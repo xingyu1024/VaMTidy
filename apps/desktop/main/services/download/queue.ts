@@ -1,4 +1,4 @@
-import { open, mkdir, stat, unlink } from 'node:fs/promises'
+import { open, mkdir, rename, stat, unlink } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { AppError, ERROR_CODE } from '@vamtidy/contracts'
 import type { DownloadBatchResult } from '@vamtidy/contracts'
@@ -133,6 +133,13 @@ function decodeLatin1Utf8(value: string): string {
   // 纯 ASCII 时结果不变；这里避免 Buffer 的 latin1 在含非 latin1 字符时抛错。
   if (!/[\u0080-\u00ff]/.test(value)) return value
   return Buffer.from(value, 'latin1').toString('utf8') || value
+}
+
+/** 半成品文件后缀：下载先写 `.part`，完成后 rename 成最终名。 */
+export const DOWNLOAD_PART_SUFFIX = '.part'
+
+function partPathOf(target: string): string {
+  return `${target}${DOWNLOAD_PART_SUFFIX}`
 }
 
 /** 只保留文件名本身，并清掉 Windows 非法字符，避免 `../` 落盘到目录外。 */
@@ -354,7 +361,8 @@ export class DownloadQueue {
 
     for (let attempt = 0; attempt < this.retries; attempt++) {
       if (signal.aborted) throw abortedError()
-      let target: string | null = null
+      /** 半成品路径（`<name>.var.part`），断点续传与取消清理都针对它。 */
+      let partial: string | null = null
       let resumed: boolean
       let offset = 0
       let attemptController: AbortController | null = null
@@ -364,7 +372,7 @@ export class DownloadQueue {
       let timedOut = false
       try {
         if (lastFilename) {
-          const candidate = join(outputDir, lastFilename)
+          const candidate = partPathOf(join(outputDir, lastFilename))
           const info = await stat(candidate).catch(() => null)
           if (info?.isFile() && info.size > 0) offset = info.size
         }
@@ -391,7 +399,9 @@ export class DownloadQueue {
         const { response } = fetched
         if (response.status === 416) {
           await response.body?.cancel().catch(() => undefined)
-          if (lastFilename) await unlink(join(outputDir, lastFilename)).catch(() => undefined)
+          if (lastFilename) {
+            await unlink(partPathOf(join(outputDir, lastFilename))).catch(() => undefined)
+          }
           lastFilename = null
           throw networkError('服务器拒绝续传区间（416），已删除半截文件后重试')
         }
@@ -404,10 +414,13 @@ export class DownloadQueue {
         const urlName = safeFilename(basename(new URL(fetched.finalUrl).pathname))
         const filename = safeFilename(task.filename ?? dispositionName ?? urlName)
         lastFilename = filename
-        target = join(outputDir, filename)
+        const target = join(outputDir, filename)
         if (!isInside(outputDir, target)) {
           throw new AppError(ERROR_CODE.pathOutsideRoot, `下载文件名越界：${filename}`)
         }
+        // 写盘一律落在 `.part`：半截 VAR 不会出现在 AddonPackages，
+        // 文件监听因此不会去解析截断的 zip；崩溃/断电也只留 `.part`。
+        partial = partPathOf(target)
 
         resumed = response.status === 206 && offset > 0
         const contentLengthHeader = response.headers.get('content-length')
@@ -437,8 +450,8 @@ export class DownloadQueue {
         const reader = response.body?.getReader()
         if (!reader) throw networkError('响应没有可读内容')
 
-        const handle = await open(target, resumed ? 'a' : 'w')
-        this.targets.set(task.index, target)
+        const handle = await open(partial, resumed ? 'a' : 'w')
+        this.targets.set(task.index, partial)
         let downloaded = resumed ? offset : 0
         this.active.set(task.index, { filename, downloaded })
         this.onEvent({ type: 'filename', filename })
@@ -475,6 +488,8 @@ export class DownloadQueue {
         this.finishedBytes += downloaded
         this.active.delete(task.index)
         this.targets.delete(task.index)
+        // 完整落盘后才改名：库内要么没有这个包，要么是完整包。
+        await rename(partial, target)
         this.completed++
         this.onEvent({ type: 'indexSuccess', index: task.index })
         return
@@ -483,13 +498,13 @@ export class DownloadQueue {
         this.targets.delete(task.index)
         if (attemptController) attemptController.abort()
         if (signal.aborted) {
-          if (target) await unlink(target).catch(() => undefined)
+          if (partial) await unlink(partial).catch(() => undefined)
           throw abortedError()
         }
-        // 截断成 0 字节的文件没有续传价值，删掉避免污染 AddonPackages。
-        if (target) {
-          const info = await stat(target).catch(() => null)
-          if (info?.isFile() && info.size === 0) await unlink(target).catch(() => undefined)
+        // 截断成 0 字节的半成品没有续传价值，删掉避免留下垃圾。
+        if (partial) {
+          const info = await stat(partial).catch(() => null)
+          if (info?.isFile() && info.size === 0) await unlink(partial).catch(() => undefined)
         }
         const normalized: unknown = stalled
           ? networkError('下载停滞：30 秒未收到数据')

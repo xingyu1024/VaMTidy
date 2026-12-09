@@ -140,7 +140,9 @@ export function createMainWindow(options: {
     icon: options.iconPath,
     webPreferences: {
       preload: options.preloadPath,
-      sandbox: false,
+      // preload 只用 electron 的 contextBridge/ipcRenderer + contracts（纯 JS），
+      // 没有 Node 内置模块依赖，因此可以开沙箱：渲染进程被攻破后拿不到 Node 能力。
+      sandbox: true,
       // hub 页用 webview 承载 VaM Hub；与原版一致
       webviewTag: true,
       contextIsolation: true,
