@@ -70,7 +70,10 @@ export default [
       '@typescript-eslint/no-explicit-any': 'warn',
       'no-console': ['warn', { allow: ['warn', 'error'] }],
       // 文档里刻意保留的 U+FEFF 等字符是断言对象，不是排版错误
-      'no-irregular-whitespace': ['error', { skipStrings: true, skipTemplates: true, skipComments: true }]
+      'no-irregular-whitespace': [
+        'error',
+        { skipStrings: true, skipTemplates: true, skipComments: true }
+      ]
     }
   },
 

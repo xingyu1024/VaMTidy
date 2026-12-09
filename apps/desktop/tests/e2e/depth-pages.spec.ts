@@ -87,7 +87,10 @@ test('合集成员：Var 页加入合集，详情展示并可移除', async () =
     await picker.getByPlaceholder('合集名称').fill('成员合集')
     await picker.getByRole('button', { name: '新建', exact: true }).click()
     await expect(
-      picker.locator('.collection-picker__row').filter({ hasText: '成员合集' }).locator('.n-checkbox')
+      picker
+        .locator('.collection-picker__row')
+        .filter({ hasText: '成员合集' })
+        .locator('.n-checkbox')
     ).toHaveClass(/n-checkbox--checked/)
     await picker.getByRole('button', { name: '确定' }).click()
     await expect(picker).toBeHidden()
@@ -96,20 +99,27 @@ test('合集成员：Var 页加入合集，详情展示并可移除', async () =
     await openRoute(page, 'resources/collection')
     // 原版是分组卡堆叠；首启种子有「系统内置 / 示例合集」两组，新建合集落在首个用户分组「示例合集」
     const demoGroup = page.locator('.collection-group').filter({ hasText: '示例合集' })
-    await expect(demoGroup.locator('.collection-card__name').filter({ hasText: '成员合集' })).toBeVisible()
+    await expect(
+      demoGroup.locator('.collection-card__name').filter({ hasText: '成员合集' })
+    ).toBeVisible()
     await demoGroup.locator('.collection-card').filter({ hasText: '成员合集' }).click()
     // 点卡片进入详情子视图（不是弹窗）
     const detail = page.locator('.collection-detail-view')
     await expect(detail).toBeVisible()
-    await expect(detail.locator('.collection-detail__file, .collection-detail__card-name').first()).toHaveText(
-      filename as string
-    )
-    await detail.locator('.collection-detail__toolbar').getByRole('button', { name: '批量移除' }).isVisible()
+    await expect(
+      detail.locator('.collection-detail__file, .collection-detail__card-name').first()
+    ).toHaveText(filename as string)
+    await detail
+      .locator('.collection-detail__toolbar')
+      .getByRole('button', { name: '批量移除' })
+      .isVisible()
     await detail
       .locator('.collection-detail__card-remove, .collection-detail__action-col button')
       .first()
       .click()
-    await expect(detail.locator('.collection-detail__file, .collection-detail__card-name')).toHaveCount(0)
+    await expect(
+      detail.locator('.collection-detail__file, .collection-detail__card-name')
+    ).toHaveCount(0)
     await expect(detail).toContainText('合集中还没有 VAR')
   } finally {
     await cleanup()
@@ -121,7 +131,10 @@ test('合集分组：新建分组/合集、批量改组、批量删除', async (
   try {
     await openRoute(page, 'resources/collection')
     // 新建自定义分组：工具栏「新建」下拉里的第二项
-    await page.locator('.collection-page__toolbar').getByRole('button', { name: /^新建$/ }).click()
+    await page
+      .locator('.collection-page__toolbar')
+      .getByRole('button', { name: /^新建$/ })
+      .click()
     await page.locator('.n-dropdown-option').filter({ hasText: '新建分组' }).click()
     await page.getByPlaceholder('分组名称').fill('我的分组')
     await page.getByRole('button', { name: '创建' }).click()
@@ -142,10 +155,18 @@ test('合集分组：新建分组/合集、批量改组、批量删除', async (
     await expect(myGroup.locator('.collection-card')).toHaveCount(0)
     // 示例合集卡里可见合集1，选中删除（只删它，种子合集保留）
     const demoGroup2 = page.locator('.collection-group').filter({ hasText: '示例合集' })
-    await expect(demoGroup2.locator('.collection-card__name').filter({ hasText: '合集1' })).toBeVisible()
-    await demoGroup2.locator('.collection-card').filter({ hasText: '合集1' }).locator('.n-checkbox').click()
+    await expect(
+      demoGroup2.locator('.collection-card__name').filter({ hasText: '合集1' })
+    ).toBeVisible()
+    await demoGroup2
+      .locator('.collection-card')
+      .filter({ hasText: '合集1' })
+      .locator('.n-checkbox')
+      .click()
     await page.getByRole('button', { name: '批量删除' }).click()
-    await expect(demoGroup2.locator('.collection-card__name').filter({ hasText: '合集1' })).toHaveCount(0)
+    await expect(
+      demoGroup2.locator('.collection-card__name').filter({ hasText: '合集1' })
+    ).toHaveCount(0)
     await expect(demoGroup2.locator('.collection-card')).toHaveCount(3)
   } finally {
     await cleanup()

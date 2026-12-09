@@ -13,14 +13,7 @@
  */
 
 export type VarCategory =
-  | 'looks'
-  | 'clothes'
-  | 'hair'
-  | 'scene'
-  | 'plugin'
-  | 'pose'
-  | 'assets'
-  | 'other'
+  'looks' | 'clothes' | 'hair' | 'scene' | 'plugin' | 'pose' | 'assets' | 'other'
 
 /** 原版实测色值（`CATEGORY_COLOR_MAP`）。 */
 export const VAR_CATEGORY_COLORS: Readonly<Record<VarCategory, string>> = {

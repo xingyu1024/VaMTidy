@@ -272,7 +272,7 @@ export const PUSH = {
   downloadSkipped: 'push.download.skipped',
   fileWatcherEvents: 'push.fs.watcherEvents',
   copyFilesProgress: 'push.fs.copyFilesProgress',
-  clothingScanProgress: 'push.clothing.scanProgress',
+  clothingScanProgress: 'push.clothing.scanProgress'
 } as const
 
 export type PushName = (typeof PUSH)[keyof typeof PUSH]

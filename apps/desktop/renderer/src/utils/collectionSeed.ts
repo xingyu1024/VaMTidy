@@ -1,9 +1,5 @@
 import { getCollectionDatabase, type DynamicRuleRow } from '../db/schema'
-import {
-  saveCollections,
-  type CollectionGroupView,
-  type CollectionView
-} from '../db/repositories'
+import { saveCollections, type CollectionGroupView, type CollectionView } from '../db/repositories'
 
 /**
  * 首启种子（与 1.2.2 首启写入 `CollectionDatabase` 的行同形，2026-12-02 实测 IDB）：
@@ -28,7 +24,8 @@ export const SEED_DYNAMIC_RULES: DynamicRuleRow[] = [
   {
     id: 'seed-rule-recent',
     collectionId: SEED_RECENT,
-    ruleJson: '{"operator":"AND","conditions":[{"field":"metaCreatedWithin","op":"within","value":{"amount":30,"unit":"day"}}]}'
+    ruleJson:
+      '{"operator":"AND","conditions":[{"field":"metaCreatedWithin","op":"within","value":{"amount":30,"unit":"day"}}]}'
   }
 ]
 
@@ -62,12 +59,48 @@ export function buildCollectionSeed(t: Translate): {
       { id: SEED_DEMO_GROUP, name: t('pages.collection.demoGroup'), builtin: false }
     ],
     collections: [
-      mk(SEED_SA, t('pages.collection.saName'), t('pages.collection.saDesc'), 'dynamic', SEED_SYS_GROUP),
-      mk(SEED_RECENT, t('pages.collection.recentName'), t('pages.collection.recentDesc'), 'dynamic', SEED_SYS_GROUP),
-      mk(SEED_FAV, t('pages.collection.builtinFav'), t('pages.collection.favDesc'), 'manual', SEED_SYS_GROUP),
-      mk('seed-appearance', t('pages.collection.demoAppearance'), t('pages.collection.demoAppearanceDesc'), 'manual', SEED_DEMO_GROUP),
-      mk('seed-todo', t('pages.collection.demoTodo'), t('pages.collection.demoTodoDesc'), 'manual', SEED_DEMO_GROUP),
-      mk('seed-scene', t('pages.collection.demoScene'), t('pages.collection.demoSceneDesc'), 'manual', SEED_DEMO_GROUP)
+      mk(
+        SEED_SA,
+        t('pages.collection.saName'),
+        t('pages.collection.saDesc'),
+        'dynamic',
+        SEED_SYS_GROUP
+      ),
+      mk(
+        SEED_RECENT,
+        t('pages.collection.recentName'),
+        t('pages.collection.recentDesc'),
+        'dynamic',
+        SEED_SYS_GROUP
+      ),
+      mk(
+        SEED_FAV,
+        t('pages.collection.builtinFav'),
+        t('pages.collection.favDesc'),
+        'manual',
+        SEED_SYS_GROUP
+      ),
+      mk(
+        'seed-appearance',
+        t('pages.collection.demoAppearance'),
+        t('pages.collection.demoAppearanceDesc'),
+        'manual',
+        SEED_DEMO_GROUP
+      ),
+      mk(
+        'seed-todo',
+        t('pages.collection.demoTodo'),
+        t('pages.collection.demoTodoDesc'),
+        'manual',
+        SEED_DEMO_GROUP
+      ),
+      mk(
+        'seed-scene',
+        t('pages.collection.demoScene'),
+        t('pages.collection.demoSceneDesc'),
+        'manual',
+        SEED_DEMO_GROUP
+      )
     ]
   }
 }

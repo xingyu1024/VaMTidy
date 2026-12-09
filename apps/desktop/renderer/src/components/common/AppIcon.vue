@@ -35,7 +35,9 @@ defineProps<{ name: string; size?: number }>()
     </template>
     <template v-else-if="name === 'globe'">
       <circle cx="12" cy="12" r="8.5" />
-      <path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.3 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.3-3.6-8.5S9.6 5.8 12 3.5Z" />
+      <path
+        d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.3 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.3-3.6-8.5S9.6 5.8 12 3.5Z"
+      />
     </template>
     <template v-else-if="name === 'chart'">
       <path d="M4 20V10M10 20V5M16 20v-7M22 20H2" />
@@ -45,7 +47,9 @@ defineProps<{ name: string; size?: number }>()
       <path d="M20 4v4h-4" />
     </template>
     <template v-else-if="name === 'folder'">
-      <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2.5h8.5A1.5 1.5 0 0 1 21 10v7.5A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-10Z" />
+      <path
+        d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2.5h8.5A1.5 1.5 0 0 1 21 10v7.5A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-10Z"
+      />
     </template>
     <template v-else-if="name === 'file'">
       <path d="M6 3h8l4 4v14H6V3Z" />
@@ -71,14 +75,20 @@ defineProps<{ name: string; size?: number }>()
       <path d="m4 12 8 4.5 8-4.5M4 16.5 12 21l8-4.5" />
     </template>
     <template v-else-if="name === 'star'">
-      <path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1.1 5.8L12 16.9l-5.3 2.7 1.1-5.8L3.5 9.7l5.9-.8L12 3.5Z" />
+      <path
+        d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1.1 5.8L12 16.9l-5.3 2.7 1.1-5.8L3.5 9.7l5.9-.8L12 3.5Z"
+      />
     </template>
     <template v-else-if="name === 'settings'">
       <circle cx="12" cy="12" r="3" />
-      <path d="M12 2.5v2.6M12 18.9v2.6M21.5 12h-2.6M5.1 12H2.5M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8M18.7 18.7l-1.8-1.8M7.1 7.1 5.3 5.3" />
+      <path
+        d="M12 2.5v2.6M12 18.9v2.6M21.5 12h-2.6M5.1 12H2.5M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8M18.7 18.7l-1.8-1.8M7.1 7.1 5.3 5.3"
+      />
     </template>
     <template v-else-if="name === 'palette'">
-      <path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 0-4H13a2 2 0 0 1 0-4h4a4 4 0 0 0 4-4c0-3.3-4-6-9-6Z" />
+      <path
+        d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 0-4H13a2 2 0 0 1 0-4h4a4 4 0 0 0 4-4c0-3.3-4-6-9-6Z"
+      />
       <circle cx="8" cy="9" r="1.1" fill="currentColor" stroke="none" />
       <circle cx="12" cy="7" r="1.1" fill="currentColor" stroke="none" />
       <circle cx="7.5" cy="13" r="1.1" fill="currentColor" stroke="none" />
@@ -145,7 +155,9 @@ defineProps<{ name: string; size?: number }>()
       <path d="M15.7 3.2v4.4M13.5 5.4h4.4" />
     </template>
     <template v-else-if="name === 'export'">
-      <path d="M13.5 4.5H6.2A1.7 1.7 0 0 0 4.5 6.2v11.6a1.7 1.7 0 0 0 1.7 1.7h11.6a1.7 1.7 0 0 0 1.7-1.7v-7.3" />
+      <path
+        d="M13.5 4.5H6.2A1.7 1.7 0 0 0 4.5 6.2v11.6a1.7 1.7 0 0 0 1.7 1.7h11.6a1.7 1.7 0 0 0 1.7-1.7v-7.3"
+      />
       <path d="M14.6 6.5h4.9v4.9" />
       <path d="m8.6 15.4 10.6-10.6" />
     </template>
@@ -154,7 +166,9 @@ defineProps<{ name: string; size?: number }>()
       <path d="M4.8 20.2c.6-4 3.6-6.2 7.2-6.2s6.6 2.2 7.2 6.2" />
     </template>
     <template v-else-if="name === 'hair'">
-      <path d="M5 13c0-4.4 3.1-8 7-8s7 3.6 7 8c0 1.6-.5 2.6-1.4 3.4-.6-3-2.6-4.6-5.6-4.6S7 13.4 6.4 16.4C5.5 15.6 5 14.6 5 13Z" />
+      <path
+        d="M5 13c0-4.4 3.1-8 7-8s7 3.6 7 8c0 1.6-.5 2.6-1.4 3.4-.6-3-2.6-4.6-5.6-4.6S7 13.4 6.4 16.4C5.5 15.6 5 14.6 5 13Z"
+      />
       <path d="M6.5 16.5c1.6 1.6 3.4 2.4 5.5 2.4s3.9-.8 5.5-2.4" />
     </template>
     <template v-else-if="name === 'pose'">
@@ -172,7 +186,9 @@ defineProps<{ name: string; size?: number }>()
     </template>
     <template v-else-if="name === 'plugin'">
       <circle cx="12" cy="12" r="2.6" />
-      <path d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2.1 2.1M15.9 15.9 18 18M18 6l-2.1 2.1M8.1 15.9 6 18" />
+      <path
+        d="M12 3.5v3M12 17.5v3M3.5 12h3M17.5 12h3M6 6l2.1 2.1M15.9 15.9 18 18M18 6l-2.1 2.1M8.1 15.9 6 18"
+      />
     </template>
     <template v-else-if="name === 'scene'">
       <rect x="3.5" y="5.5" width="17" height="13" rx="1.6" />
@@ -183,7 +199,9 @@ defineProps<{ name: string; size?: number }>()
     </template>
     <template v-else-if="name === 'copy'">
       <rect x="8.5" y="8.5" width="11.5" height="11.5" rx="1.6" />
-      <path d="M15.5 8.5V5.6A1.6 1.6 0 0 0 13.9 4H5.6A1.6 1.6 0 0 0 4 5.6v8.3a1.6 1.6 0 0 0 1.6 1.6h2.9" />
+      <path
+        d="M15.5 8.5V5.6A1.6 1.6 0 0 0 13.9 4H5.6A1.6 1.6 0 0 0 4 5.6v8.3a1.6 1.6 0 0 0 1.6 1.6h2.9"
+      />
     </template>
     <template v-else-if="name === 'leaf'">
       <path d="M5 19c0-8 6-14 14-14 0 8-6 14-14 14Z" />
@@ -220,7 +238,9 @@ defineProps<{ name: string; size?: number }>()
       <circle cx="12" cy="12" r="6.6" />
     </template>
     <template v-else-if="name === 'invert'">
-      <path d="M6 5.5h7.2c2.2 0 3.6.9 4.5 2.2.8 1.2 1.1 2.8 1.1 4.3s-.3 3.1-1.1 4.3c-.9 1.3-2.3 2.2-4.5 2.2H8.4" />
+      <path
+        d="M6 5.5h7.2c2.2 0 3.6.9 4.5 2.2.8 1.2 1.1 2.8 1.1 4.3s-.3 3.1-1.1 4.3c-.9 1.3-2.3 2.2-4.5 2.2H8.4"
+      />
       <path d="m10.6 15 -3 3 3 3" transform="translate(0 -1.5)" />
     </template>
     <template v-else-if="name === 'caret'">

@@ -29,10 +29,7 @@ describe('模板组件导入守护', () => {
       const tplStart = source.indexOf('<template>')
       if (tplStart < 0) continue
       const used = new Set(
-        Array.from(
-          source.slice(tplStart).matchAll(/<(N[A-Z][A-Za-z]+|AppIcon)\b/g),
-          (m) => m[1]
-        )
+        Array.from(source.slice(tplStart).matchAll(/<(N[A-Z][A-Za-z]+|AppIcon)\b/g), (m) => m[1])
       )
       if (used.size === 0) continue
       const scriptPart = source.slice(0, tplStart)

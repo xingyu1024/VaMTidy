@@ -10,12 +10,17 @@ function deps(overrides: Partial<ClassifyApplyDeps> = {}): ClassifyApplyDeps {
   }
 }
 
-const A = { filePath: 'C:\\VaM\\AddonPackages\\a.var', to: 'C:\\VaM\\AddonPackages\\Clothing\\a.var' }
+const A = {
+  filePath: 'C:\\VaM\\AddonPackages\\a.var',
+  to: 'C:\\VaM\\AddonPackages\\Clothing\\a.var'
+}
 const B = { filePath: 'C:\\VaM\\AddonPackages\\b.var', to: 'C:\\VaM\\AddonPackages\\Hair\\b.var' }
 
 describe('分类执行（K-5）', () => {
   it('dryRun 只读探测，不移动也不建目录', async () => {
-    const d = deps({ exists: vi.fn(async (path: string) => path === A.filePath || path === B.filePath) })
+    const d = deps({
+      exists: vi.fn(async (path: string) => path === A.filePath || path === B.filePath)
+    })
     const result = await applyClassifyMoves([A, B], true, d)
     expect(result).toEqual({
       dryRun: true,
@@ -57,7 +62,9 @@ describe('分类执行（K-5）', () => {
   })
 
   it('多个源指向同一目标时只允许第一个，其余记 conflict', async () => {
-    const d = deps({ exists: vi.fn(async (path: string) => path === A.filePath || path === B.filePath) })
+    const d = deps({
+      exists: vi.fn(async (path: string) => path === A.filePath || path === B.filePath)
+    })
     const result = await applyClassifyMoves([A, { ...B, to: A.to }], true, d)
     expect(result.moved).toBe(1)
     expect(result.failed).toEqual([

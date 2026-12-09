@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { AppError, ERROR_CODE } from '@vamtidy/contracts'
-import { listMorphItems, summarizeMorphs, type MorphItem, type MorphSummary } from '@vamtidy/vam-formats'
+import {
+  listMorphItems,
+  summarizeMorphs,
+  type MorphItem,
+  type MorphSummary
+} from '@vamtidy/vam-formats'
 import { pathKey } from '../../util/path-guard'
 import { getVamManifestCache } from '../vam-index'
 import type { VarManifestCache } from '../vam-index/manifest-cache'

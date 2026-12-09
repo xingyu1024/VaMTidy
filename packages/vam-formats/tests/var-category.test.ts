@@ -23,9 +23,7 @@ describe('categoryFromEntries：按包内条目路径判定展示类型', () => 
   })
 
   it('场景优先于插件：带脚本的场景包仍标场景', () => {
-    expect(
-      categoryFromEntries(['Custom/Scripts/foo.cs', 'Saves/Scene/bar.json'])
-    ).toBe('scene')
+    expect(categoryFromEntries(['Custom/Scripts/foo.cs', 'Saves/Scene/bar.json'])).toBe('scene')
   })
 
   it('纯脚本包标插件，纯资源包标资产', () => {
@@ -93,7 +91,12 @@ describe('resolveVarCategories（原版抽屉多标签 categoryList）', () => {
       'Custom/Hair/Female/b.vam',
       'Custom/Atom/Person/Appearance/c.vap'
     ]
-    expect(resolveVarCategories(['Custom', 'Saves'], paths)).toEqual(['looks', 'clothes', 'hair', 'scene'])
+    expect(resolveVarCategories(['Custom', 'Saves'], paths)).toEqual([
+      'looks',
+      'clothes',
+      'hair',
+      'scene'
+    ])
     expect(resolveVarCategory(['Custom', 'Saves'], paths)).toBe('scene')
   })
 

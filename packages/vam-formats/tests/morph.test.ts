@@ -21,10 +21,14 @@ describe('classifyMorphPath', () => {
 
   it('排除非人物变形的 /morphs/ 路径（实测 184 个误判来源）', () => {
     // CheesyFX ShakeIt 插件自带的 morphs 目录（180 个）
-    expect(classifyMorphPath('Custom/Scripts/CheesyFX/ShakeIt/src/morphs/pp/SI_AbsLow_Z.vmi')).toBeNull()
+    expect(
+      classifyMorphPath('Custom/Scripts/CheesyFX/ShakeIt/src/morphs/pp/SI_AbsLow_Z.vmi')
+    ).toBeNull()
     // MeshedVR 老内容包里的发布源目录（4 个）
     expect(
-      classifyMorphPath('Saves/scene/MeshedVR/OlderContent/ReleaseSource/CustomFemale1/Import/morphs/female/X.vmi')
+      classifyMorphPath(
+        'Saves/scene/MeshedVR/OlderContent/ReleaseSource/CustomFemale1/Import/morphs/female/X.vmi'
+      )
     ).toBeNull()
   })
 
@@ -142,8 +146,11 @@ describe('summarizeMorphs', () => {
       'Custom/Scripts/X/x.cs'
     ]) {
       expect(
-        summarizeMorphs([{ path: 'meta.json' }, { path: `${MORPH_ROOT}female/A.vmi` }, { path: extra }])
-          .isMorphOnly
+        summarizeMorphs([
+          { path: 'meta.json' },
+          { path: `${MORPH_ROOT}female/A.vmi` },
+          { path: extra }
+        ]).isMorphOnly
       ).toBe(false)
     }
   })

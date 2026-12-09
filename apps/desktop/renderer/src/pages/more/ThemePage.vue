@@ -57,11 +57,15 @@ function resetDefault(): void {
         <template #actions>
           <div class="theme-page__actions">
             <NTag size="small" :bordered="false" type="primary" class="theme-page__current">
-              <template #icon><NIcon :size="16"><AppIcon name="palette" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="16"><AppIcon name="palette" /></NIcon
+              ></template>
               {{ t('pages.theme.current') }}: {{ primary }}
             </NTag>
             <NButton size="small" @click="resetDefault">
-              <template #icon><NIcon :size="16"><AppIcon name="refresh" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="16"><AppIcon name="refresh" /></NIcon
+              ></template>
               {{ t('pages.theme.resetDefault') }}
             </NButton>
           </div>
@@ -76,7 +80,12 @@ function resetDefault(): void {
             <div class="theme-row">
               <span class="theme-row__label">{{ t('pages.theme.pickColorHint') }}</span>
               <div class="theme-row__picker">
-                <NColorPicker v-model:value="primary" :modes="['hex']" :show-alpha="false" size="small" />
+                <NColorPicker
+                  v-model:value="primary"
+                  :modes="['hex']"
+                  :show-alpha="false"
+                  size="small"
+                />
               </div>
             </div>
             <div class="theme-row">
@@ -97,12 +106,18 @@ function resetDefault(): void {
                   <button
                     type="button"
                     class="swatch"
-                    :class="{ 'swatch--active': primary.toUpperCase() === item.color.toUpperCase() }"
+                    :class="{
+                      'swatch--active': primary.toUpperCase() === item.color.toUpperCase()
+                    }"
                     :style="{ background: item.color }"
                     :aria-label="item.key"
                     @click="pick(item.color)"
                   >
-                    <span v-if="primary.toUpperCase() === item.color.toUpperCase()" class="swatch__check">✓</span>
+                    <span
+                      v-if="primary.toUpperCase() === item.color.toUpperCase()"
+                      class="swatch__check"
+                      >✓</span
+                    >
                   </button>
                 </template>
                 {{ item.key }} · {{ item.color }}
@@ -212,7 +227,9 @@ function resetDefault(): void {
   border: none;
   border-radius: var(--vt-radius-sm);
   box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
-  transition: transform 0.3s ease, box-shadow 0.3s ease;
+  transition:
+    transform 0.3s ease,
+    box-shadow 0.3s ease;
 }
 
 .swatch:hover {

@@ -41,7 +41,10 @@ export function parseCommonFolderBackup(
     throw new AppError(ERROR_CODE.badFormat, '常用文件夹备份格式不受支持')
   }
   if (parsed.folders.length > MAX_COMMON_FOLDERS) {
-    throw new AppError(ERROR_CODE.invalidArgument, `单个备份最多包含 ${MAX_COMMON_FOLDERS} 个文件夹`)
+    throw new AppError(
+      ERROR_CODE.invalidArgument,
+      `单个备份最多包含 ${MAX_COMMON_FOLDERS} 个文件夹`
+    )
   }
 
   const folders: CommonFolder[] = []

@@ -1,4 +1,10 @@
-import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import {
+  test,
+  expect,
+  _electron as electron,
+  type ElectronApplication,
+  type Page
+} from '@playwright/test'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -24,7 +30,11 @@ const PRIORITY_ROUTES = [
 
 async function launchApp(
   withRoot = true,
-  options: { theme?: 'dark' | 'light'; size?: { width: number; height: number }; varCount?: number } = {}
+  options: {
+    theme?: 'dark' | 'light'
+    size?: { width: number; height: number }
+    varCount?: number
+  } = {}
 ): Promise<{
   app: ElectronApplication
   page: Page
@@ -61,7 +71,10 @@ async function launchApp(
   await page.waitForLoadState('domcontentloaded')
   await page.waitForTimeout(700)
   const browserWindow = await app.browserWindow(page)
-  await browserWindow.evaluate((window, size) => window.setContentSize(size.width, size.height), size)
+  await browserWindow.evaluate(
+    (window, size) => window.setContentSize(size.width, size.height),
+    size
+  )
 
   return {
     app,
@@ -93,8 +106,14 @@ test('优先页面在两种窗口尺寸和深浅主题下只保留页面内部�
             x: element.scrollWidth - element.clientWidth,
             y: getComputedStyle(element).overflowY
           }))
-          expect(overflow.x, `${theme} ${size.width}×${size.height} ${route} 不应横向溢出`).toBeLessThanOrEqual(1)
-          expect(['hidden', 'clip'], `${theme} ${size.width}×${size.height} ${route} 不应产生外层滚动`).toContain(overflow.y)
+          expect(
+            overflow.x,
+            `${theme} ${size.width}×${size.height} ${route} 不应横向溢出`
+          ).toBeLessThanOrEqual(1)
+          expect(
+            ['hidden', 'clip'],
+            `${theme} ${size.width}×${size.height} ${route} 不应产生外层滚动`
+          ).toContain(overflow.y)
         }
       } finally {
         await cleanup()
@@ -120,7 +139,9 @@ test('主题页卡片在最小窗口下不裁切内容', async () => {
   try {
     await openRoute(page, 'more/theme')
     const lastCard = page.locator('.theme-page__body > .settings-card').last()
-    const clipping = await lastCard.evaluate((element) => element.scrollHeight - element.clientHeight)
+    const clipping = await lastCard.evaluate(
+      (element) => element.scrollHeight - element.clientHeight
+    )
     expect(clipping).toBeLessThanOrEqual(1)
   } finally {
     await cleanup()
@@ -142,7 +163,10 @@ test('无库根时资源操作禁用，空态提供前往库目录的入口', as
       await openRoute(page, action.route)
       const button =
         action.route === 'resources/preset'
-          ? page.locator(action.selector).filter({ hasText: /扫描预设/ }).first()
+          ? page
+              .locator(action.selector)
+              .filter({ hasText: /扫描预设/ })
+              .first()
           : page.locator(action.selector)
       await expect(button, `${action.route} 的库操作应禁用`).toBeDisabled()
       const libraryButton = page
@@ -241,7 +265,10 @@ test('浅色主题的主色文字与填充前景满足 AA 对比度', async () =
       const style = getComputedStyle(document.documentElement)
       return {
         text: ratio(style.getPropertyValue('--vt-primary-text').trim(), '#FFFFFF'),
-        foreground: ratio(style.getPropertyValue('--vt-primary').trim(), style.getPropertyValue('--vt-on-primary').trim())
+        foreground: ratio(
+          style.getPropertyValue('--vt-primary').trim(),
+          style.getPropertyValue('--vt-on-primary').trim()
+        )
       }
     })
     expect(contrast.text).toBeGreaterThanOrEqual(4.5)
@@ -282,9 +309,9 @@ test('减少动画偏好停用外壳过渡', async () => {
   try {
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await openRoute(page, 'launch/start')
-    const duration = await page.locator('.app-sider').evaluate((element) =>
-      Number.parseFloat(getComputedStyle(element).transitionDuration)
-    )
+    const duration = await page
+      .locator('.app-sider')
+      .evaluate((element) => Number.parseFloat(getComputedStyle(element).transitionDuration))
     expect(duration).toBeLessThanOrEqual(0.001)
   } finally {
     await cleanup()

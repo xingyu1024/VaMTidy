@@ -267,7 +267,11 @@ async function openLogs(): Promise<void> {
           <NRadioGroup v-model:value="preciseDependencies" class="dep-modes">
             <label v-for="opt in dependencyModeOptions" :key="opt.value" class="dep-mode">
               <NRadio :value="opt.value" size="small">{{ opt.label }}</NRadio>
-              <span class="dep-mode__hint">{{ t(`pages.setting.dependencyMode${opt.value === 'off' ? 'Off' : opt.value === 'fallback' ? 'Fallback' : 'Full'}Hint`) }}</span>
+              <span class="dep-mode__hint">{{
+                t(
+                  `pages.setting.dependencyMode${opt.value === 'off' ? 'Off' : opt.value === 'fallback' ? 'Fallback' : 'Full'}Hint`
+                )
+              }}</span>
             </label>
           </NRadioGroup>
         </div>
@@ -278,7 +282,9 @@ async function openLogs(): Promise<void> {
             <div class="field__hint">{{ t('pages.setting.logAndDiagHint') }}</div>
           </div>
           <NButton size="small" secondary :loading="openingLogs" @click="openLogs">
-            <template #icon><NIcon :size="16"><AppIcon name="folder" /></NIcon></template>
+            <template #icon
+              ><NIcon :size="16"><AppIcon name="folder" /></NIcon
+            ></template>
             {{ t('pages.setting.openLogs') }}
           </NButton>
         </div>
@@ -309,7 +315,12 @@ async function openLogs(): Promise<void> {
           <NButton size="small" secondary :loading="clearing === 'demand'" @click="clearDemand">
             {{ t('pages.setting.clearDemand') }}
           </NButton>
-          <NButton size="small" secondary :loading="clearing === 'collections'" @click="clearCollectionsData">
+          <NButton
+            size="small"
+            secondary
+            :loading="clearing === 'collections'"
+            @click="clearCollectionsData"
+          >
             {{ t('pages.setting.clearCollections') }}
           </NButton>
         </div>
@@ -333,11 +344,23 @@ async function openLogs(): Promise<void> {
         </div>
         <div class="field">
           <span class="field__label">{{ t('pages.setting.concurrency') }}</span>
-          <NInputNumber v-model:value="concurrency" :min="1" :max="10" size="small" style="width: 120px" />
+          <NInputNumber
+            v-model:value="concurrency"
+            :min="1"
+            :max="10"
+            size="small"
+            style="width: 120px"
+          />
         </div>
         <div class="field">
           <span class="field__label">{{ t('pages.setting.speedLimit') }}</span>
-          <NInputNumber v-model:value="speedLimit" :min="0" :step="128" size="small" style="width: 160px" />
+          <NInputNumber
+            v-model:value="speedLimit"
+            :min="0"
+            :step="128"
+            size="small"
+            style="width: 160px"
+          />
         </div>
       </SettingsCard>
 
@@ -349,7 +372,9 @@ async function openLogs(): Promise<void> {
             <div class="field__hint">{{ t('pages.setting.resetDefaultsHint') }}</div>
           </div>
           <NButton size="small" secondary @click="resetDefaults">
-            <template #icon><NIcon :size="16"><AppIcon name="refresh" /></NIcon></template>
+            <template #icon
+              ><NIcon :size="16"><AppIcon name="refresh" /></NIcon
+            ></template>
             {{ t('pages.setting.resetDefaults') }}
           </NButton>
         </div>

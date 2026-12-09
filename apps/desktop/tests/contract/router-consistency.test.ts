@@ -10,10 +10,7 @@ const routerSource = readFileSync(resolve(RENDERER_SRC, 'router/index.ts'), 'utf
 describe('路由与契约一致性', () => {
   it('router 的 PAGE_COMPONENTS 覆盖全部 17 条业务路由', () => {
     for (const route of ALL_BUSINESS_ROUTES) {
-      expect(
-        routerSource.includes(`BUSINESS_ROUTE.${route}]`),
-        `缺少页面映射：${route}`
-      ).toBe(true)
+      expect(routerSource.includes(`BUSINESS_ROUTE.${route}]`), `缺少页面映射：${route}`).toBe(true)
     }
   })
 
@@ -35,7 +32,14 @@ describe('路由与契约一致性', () => {
 
 describe('页面文件存在性', () => {
   const PAGE_DIRS = {
-    launch: ['StartPage', 'GameBodyPage', 'DemandPage', 'HubPage', 'DataStatisticsPage', 'UpdatesPage'],
+    launch: [
+      'StartPage',
+      'GameBodyPage',
+      'DemandPage',
+      'HubPage',
+      'DataStatisticsPage',
+      'UpdatesPage'
+    ],
     resources: [
       'LibraryDirPage',
       'VarFilePage',

@@ -22,7 +22,6 @@ const log = createLogger('CommonHandler')
  */
 const WALK_CONCURRENCY = 8
 
-
 /** 只读文件系统能力。写操作（copy/move/delete）在后续轮次按域实现。 */
 export function registerFsReadHandlers(): void {
   /**

@@ -1,4 +1,11 @@
-import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readdirSync, readlinkSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readdirSync,
+  readlinkSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'

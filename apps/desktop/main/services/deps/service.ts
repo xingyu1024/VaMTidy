@@ -15,11 +15,7 @@ const MAX_PRESET_BYTES = 8 * 1024 * 1024
 const DIRECT_EXTENSIONS = new Set(['.json', '.vap', '.vaj', '.clothingplugins'])
 
 export interface DependencyParser {
-  parse(
-    filePath: string,
-    mode: DependencyScanMode,
-    signal?: AbortSignal
-  ): Promise<DepParseResult>
+  parse(filePath: string, mode: DependencyScanMode, signal?: AbortSignal): Promise<DepParseResult>
 }
 
 export interface DependencyParserPool {

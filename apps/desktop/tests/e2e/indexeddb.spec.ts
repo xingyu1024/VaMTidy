@@ -173,7 +173,10 @@ test('合集分组落 CollectionDatabase，值可按表读回', async () => {
   try {
     await openRoute(page, 'resources/collection')
     // 「新建分组」收在工具栏「新建」下拉里（原版同款菜单）
-    await page.locator('.collection-page__toolbar').getByRole('button', { name: /^新建$/ }).click()
+    await page
+      .locator('.collection-page__toolbar')
+      .getByRole('button', { name: /^新建$/ })
+      .click()
     await page.locator('.n-dropdown-option').filter({ hasText: '新建分组' }).click()
     await page.getByPlaceholder('分组名称').fill('IDB分组')
     await page.getByRole('button', { name: '创建' }).click()
@@ -185,9 +188,10 @@ test('合集分组落 CollectionDatabase，值可按表读回', async () => {
         request.onsuccess = () => resolve(request.result)
         request.onerror = () => reject(request.error)
       })
-      const all = db.transaction('collectionGroupTable', 'readonly').objectStore(
-        'collectionGroupTable'
-      ).getAll()
+      const all = db
+        .transaction('collectionGroupTable', 'readonly')
+        .objectStore('collectionGroupTable')
+        .getAll()
       const values = await new Promise<{ name: string; source: string }[]>((resolve, reject) => {
         all.onsuccess = () => resolve(all.result as { name: string; source: string }[])
         all.onerror = () => reject(all.error)

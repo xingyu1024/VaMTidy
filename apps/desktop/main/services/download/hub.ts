@@ -30,7 +30,11 @@ function normalizeInfo(value: unknown): HubPackageInfo {
   if (!value || typeof value !== 'object') return { ...NULL_INFO }
   const raw = value as Record<string, unknown>
   const field = (key: keyof HubPackageInfo): string =>
-    typeof raw[key] === 'string' ? (raw[key] as string) : typeof raw[key] === 'number' ? String(raw[key]) : 'null'
+    typeof raw[key] === 'string'
+      ? (raw[key] as string)
+      : typeof raw[key] === 'number'
+        ? String(raw[key])
+        : 'null'
   return {
     filename: field('filename'),
     file_size: field('file_size'),

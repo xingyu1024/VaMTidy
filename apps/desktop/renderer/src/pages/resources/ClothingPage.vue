@@ -179,10 +179,36 @@ const rawTagRows = computed(() =>
   }))
 )
 const activeTags = ref<Set<string>>(new Set())
-const partTagOptions = ['arms', 'feet', 'full body', 'hands', 'head', 'hip', 'legs', 'neck', 'torso']
+const partTagOptions = [
+  'arms',
+  'feet',
+  'full body',
+  'hands',
+  'head',
+  'hip',
+  'legs',
+  'neck',
+  'torso'
+]
 const kindTagOptions = [
-  'accessory', 'bodysuit', 'bottom', 'bra', 'dress', 'gloves', 'hair', 'jacket',
-  'pants', 'shirt', 'shoes', 'shorts', 'skirt', 'socks', 'stockings', 'sweater', 'top', 'underwear'
+  'accessory',
+  'bodysuit',
+  'bottom',
+  'bra',
+  'dress',
+  'gloves',
+  'hair',
+  'jacket',
+  'pants',
+  'shirt',
+  'shoes',
+  'shorts',
+  'skirt',
+  'socks',
+  'stockings',
+  'sweater',
+  'top',
+  'underwear'
 ]
 
 const hasRoot = computed(() => Boolean(appStore.activeGameRoot))
@@ -199,9 +225,10 @@ async function loadThumbs(list: ClothingItem[]): Promise<void> {
       const key = itemKey(item)
       if (thumbs.has(key)) return
       try {
-        const res = (await api.clothing.getThumbnail(item.varPath, item.thumbnailPath)) as
-          | { base64: string; mime: string }
-          | null
+        const res = (await api.clothing.getThumbnail(item.varPath, item.thumbnailPath)) as {
+          base64: string
+          mime: string
+        } | null
         if (res) {
           thumbs.set(key, `data:${res.mime};base64,${res.base64}`)
           thumbsVersion.value += 1
@@ -258,9 +285,7 @@ async function loadInsights(): Promise<void> {
   }
   insightsLoading.value = true
   try {
-    insights.value = (await api.clothing.getInsights(
-      appStore.activeGameRoot
-    )) as ClothingInsights
+    insights.value = (await api.clothing.getInsights(appStore.activeGameRoot)) as ClothingInsights
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
@@ -371,7 +396,10 @@ async function applyTags(): Promise<void> {
     message.warning(t('pages.clothing.tagModal.noRoot'))
     return
   }
-  const tags = tagInput.value.split(',').map((s) => s.trim()).filter(Boolean)
+  const tags = tagInput.value
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
   let saved = 0
   let failed = 0
   for (const key of selectedKeys.value) {
@@ -413,7 +441,12 @@ async function applyTags(): Promise<void> {
 const columns = computed<DataTableColumns<ClothingItem>>(() => [
   { type: 'selection' },
   { title: t('pages.clothing.colName'), key: 'name', ellipsis: { tooltip: true } },
-  { title: t('pages.clothing.colCreator'), key: 'creator', width: 140, ellipsis: { tooltip: true } },
+  {
+    title: t('pages.clothing.colCreator'),
+    key: 'creator',
+    width: 140,
+    ellipsis: { tooltip: true }
+  },
   { title: t('pages.clothing.colGender'), key: 'gender', width: 90 },
   {
     title: t('pages.clothing.colVar'),
@@ -459,7 +492,11 @@ const columns = computed<DataTableColumns<ClothingItem>>(() => [
         : row.userTags
             .slice(0, 3)
             .map((tag) =>
-              h(NTag, { size: 'small', bordered: false, style: 'margin-right:4px' }, { default: () => tag })
+              h(
+                NTag,
+                { size: 'small', bordered: false, style: 'margin-right:4px' },
+                { default: () => tag }
+              )
             )
   }
 ])
@@ -534,7 +571,11 @@ const sourceTree = computed(() => {
   const counts = sourceCounts.value
   return [
     { key: 'all' as const, label: t('pages.clothing.sourceAll', { n: counts.all }), depth: 0 },
-    { key: 'library' as const, label: t('pages.clothing.sourceLibrary', { n: counts.library }), depth: 1 },
+    {
+      key: 'library' as const,
+      label: t('pages.clothing.sourceLibrary', { n: counts.library }),
+      depth: 1
+    },
     { key: 'game' as const, label: t('pages.clothing.sourceGame', { n: counts.game }), depth: 1 }
   ]
 })
@@ -571,9 +612,11 @@ const varGroups = computed(() => {
 function varSummaryText(summary: ClothingVarSummary | undefined): string {
   if (!summary) return ''
   const parts: string[] = []
-  if (summary.clothing > 0) parts.push(t('pages.clothing.varSummaryClothing', { n: summary.clothing }))
+  if (summary.clothing > 0)
+    parts.push(t('pages.clothing.varSummaryClothing', { n: summary.clothing }))
   if (summary.variants > 0) parts.push(t('pages.clothing.rawVariants', { n: summary.variants }))
-  if (summary.textures > 0) parts.push(t('pages.clothing.varSummaryTextures', { n: summary.textures }))
+  if (summary.textures > 0)
+    parts.push(t('pages.clothing.varSummaryTextures', { n: summary.textures }))
   if (summary.sizeBytes > 0) parts.push(formatBytes(summary.sizeBytes))
   return parts.join(' · ')
 }
@@ -635,31 +678,38 @@ onUnmounted(() => {
     <!-- 原版：扫描全部服装 位于标签行右端（与标签同一行、右对齐） -->
     <div class="clothing__scan-row">
       <div class="clothing__toolbar">
-      <NSelect
-        :value="usageFilter"
-        class="clothing__usage-select"
-        :options="[
-          { label: t('pages.clothing.allUsage'), value: 'all' },
-          { label: t('pages.clothing.usageUsedFilter'), value: 'used' },
-          { label: t('pages.clothing.usageUnusedFilter'), value: 'unused' }
-        ]"
-        @update:value="(value: UsageFilter) => { usageFilter = value; page = 1 }"
-      />
-      <NDropdown
-        trigger="click"
-        :options="[
-          { label: t('pages.clothing.checkIndex'), key: 'check' },
-          { label: t('pages.clothing.sceneCheck'), key: 'scene' },
-          { label: t('pages.clothing.loose.scan'), key: 'loose' },
-          { label: t('pages.clothing.tableView'), key: 'view' }
-        ]"
-        @select="onMoreAction"
-      >
-        <NButton size="medium" secondary :disabled="!hasRoot">
-          <template #icon><NIcon :size="15"><AppIcon name="more" /></NIcon></template>
-          {{ t('common.more') }}
-        </NButton>
-      </NDropdown>
+        <NSelect
+          :value="usageFilter"
+          class="clothing__usage-select"
+          :options="[
+            { label: t('pages.clothing.allUsage'), value: 'all' },
+            { label: t('pages.clothing.usageUsedFilter'), value: 'used' },
+            { label: t('pages.clothing.usageUnusedFilter'), value: 'unused' }
+          ]"
+          @update:value="
+            (value: UsageFilter) => {
+              usageFilter = value
+              page = 1
+            }
+          "
+        />
+        <NDropdown
+          trigger="click"
+          :options="[
+            { label: t('pages.clothing.checkIndex'), key: 'check' },
+            { label: t('pages.clothing.sceneCheck'), key: 'scene' },
+            { label: t('pages.clothing.loose.scan'), key: 'loose' },
+            { label: t('pages.clothing.tableView'), key: 'view' }
+          ]"
+          @select="onMoreAction"
+        >
+          <NButton size="medium" secondary :disabled="!hasRoot">
+            <template #icon
+              ><NIcon :size="15"><AppIcon name="more" /></NIcon
+            ></template>
+            {{ t('common.more') }}
+          </NButton>
+        </NDropdown>
       </div>
       <NButton
         size="medium"
@@ -686,7 +736,9 @@ onUnmounted(() => {
           clearable
         />
         <NButton class="clothing__search-btn" :aria-label="t('common.search')">
-          <template #icon><NIcon :size="16"><AppIcon name="search" /></NIcon></template>
+          <template #icon
+            ><NIcon :size="16"><AppIcon name="search" /></NIcon
+          ></template>
         </NButton>
       </div>
       <NSelect
@@ -697,14 +749,22 @@ onUnmounted(() => {
           { label: t('pages.clothing.genderMale'), value: 'Male' },
           { label: t('pages.clothing.allGender'), value: 'all' }
         ]"
-        @update:value="(value: GenderFilter) => { gender = value; page = 1 }"
+        @update:value="
+          (value: GenderFilter) => {
+            gender = value
+            page = 1
+          }
+        "
       />
       <NSelect
         :value="sourceFilter"
         class="clothing__filter-select clothing__filter-select--kind"
         :options="[
           { label: t('pages.clothing.allGender'), value: 'all' },
-          { label: t('pages.clothing.sourceLibrary', { n: sourceCounts.library }), value: 'library' },
+          {
+            label: t('pages.clothing.sourceLibrary', { n: sourceCounts.library }),
+            value: 'library'
+          },
           { label: t('pages.clothing.sourceGame', { n: sourceCounts.game }), value: 'game' }
         ]"
         @update:value="(value: SourceKey) => (sourceFilter = value)"
@@ -716,18 +776,24 @@ onUnmounted(() => {
       <div class="clothing__tag-head">
         <h2 class="clothing__tag-title">{{ t('pages.clothing.tagFilterTitle') }}</h2>
         <div class="clothing__tag-head-actions">
-          <span class="clothing__tag-count">{{ t('pages.clothing.selectedTags', { n: activeTags.size }) }}</span>
+          <span class="clothing__tag-count">{{
+            t('pages.clothing.selectedTags', { n: activeTags.size })
+          }}</span>
           <NButton size="small" :disabled="activeTags.size === 0" @click="activeTags = new Set()">
             {{ t('pages.clothing.clearAllFilters') }}
           </NButton>
           <NButton size="small" @click="showRawTags = !showRawTags">
-            <template #icon><NIcon :size="14"><AppIcon name="globe" /></NIcon></template>
+            <template #icon
+              ><NIcon :size="14"><AppIcon name="globe" /></NIcon
+            ></template>
             {{ t('pages.clothing.originalText') }}
           </NButton>
         </div>
       </div>
       <div v-if="showTagFilter" class="clothing__tag-body">
-        <p class="clothing__tag-label clothing__tag-label--strong">{{ t('pages.clothing.partTagsLabel') }}</p>
+        <p class="clothing__tag-label clothing__tag-label--strong">
+          {{ t('pages.clothing.partTagsLabel') }}
+        </p>
         <div class="clothing__tag-group">
           <NCheckbox
             v-for="tag in partTagOptions"
@@ -750,7 +816,11 @@ onUnmounted(() => {
       </div>
       <!-- 原版：卡底居中一行「展开标签筛选器 / 收起标签筛选器」（带下箭头） -->
       <button type="button" class="clothing__tag-toggle" @click="showTagFilter = !showTagFilter">
-        <NIcon :size="14" class="clothing__tag-toggle-icon" :class="{ 'clothing__tag-toggle-icon--open': showTagFilter }">
+        <NIcon
+          :size="14"
+          class="clothing__tag-toggle-icon"
+          :class="{ 'clothing__tag-toggle-icon--open': showTagFilter }"
+        >
           <AppIcon name="caret" />
         </NIcon>
         {{ showTagFilter ? t('pages.clothing.collapseTags') : t('pages.clothing.expandTags') }}
@@ -758,7 +828,11 @@ onUnmounted(() => {
     </Panel>
 
     <div class="clothing__explorer">
-      <Panel v-if="!isSpecialTab" class="clothing__source" :title="t('pages.clothing.genderFilter')">
+      <Panel
+        v-if="!isSpecialTab"
+        class="clothing__source"
+        :title="t('pages.clothing.genderFilter')"
+      >
         <div class="clothing__tree">
           <!-- 原版 sidebar-card：header 12/16 + content 无内边距的 n-tree（行内自带 12px） -->
           <button
@@ -776,7 +850,6 @@ onUnmounted(() => {
       </Panel>
 
       <section class="clothing__main">
-
         <Panel class="clothing__body" padded>
           <ClothingVariantsPanel v-if="isVariantTab" />
 
@@ -805,7 +878,9 @@ onUnmounted(() => {
             <div v-else-if="activeTab === 'byVar'" class="clothing__var-list">
               <section v-for="group in varGroups" :key="group.varPath" class="clothing__var-group">
                 <header class="clothing__var-head">
-                  <span class="clothing__var-name" :title="group.varPath">{{ group.fileName }}</span>
+                  <span class="clothing__var-name" :title="group.varPath">{{
+                    group.fileName
+                  }}</span>
                   <span v-if="group.summary" class="clothing__var-summary">
                     {{ varSummaryText(group.summary) }}
                   </span>
@@ -857,7 +932,9 @@ onUnmounted(() => {
             :hint="t('pages.clothing.noMatchesHint')"
           >
             <template #action>
-              <NButton secondary @click="clearFilters">{{ t('pages.clothing.clearFilters') }}</NButton>
+              <NButton secondary @click="clearFilters">{{
+                t('pages.clothing.clearFilters')
+              }}</NButton>
             </template>
           </EmptyState>
 
@@ -912,10 +989,7 @@ onUnmounted(() => {
 
     <ClothingSceneModal v-model:show="showSceneModal" />
 
-    <ClothingLooseModal
-      v-model:show="showLooseModal"
-      :game-root="appStore.activeGameRoot ?? ''"
-    />
+    <ClothingLooseModal v-model:show="showLooseModal" :game-root="appStore.activeGameRoot ?? ''" />
 
     <NModal
       v-model:show="showTagModal"
@@ -923,7 +997,9 @@ onUnmounted(() => {
       :title="t('pages.clothing.tagModal.title')"
       style="width: 440px"
     >
-      <p class="clothing__tag-hint">{{ t('pages.clothing.tagModal.hint', { n: selectedKeys.length }) }}</p>
+      <p class="clothing__tag-hint">
+        {{ t('pages.clothing.tagModal.hint', { n: selectedKeys.length }) }}
+      </p>
       <NInput
         v-model:value="tagInput"
         :placeholder="t('pages.clothing.tagModal.placeholder')"
@@ -936,7 +1012,9 @@ onUnmounted(() => {
       <template #footer>
         <div class="clothing__tag-footer">
           <NButton size="small" @click="showTagModal = false">{{ t('common.cancel') }}</NButton>
-          <NButton type="primary" size="small" @click="applyTags">{{ t('pages.clothing.tagModal.apply') }}</NButton>
+          <NButton type="primary" size="small" @click="applyTags">{{
+            t('pages.clothing.tagModal.apply')
+          }}</NButton>
         </div>
       </template>
     </NModal>
@@ -1123,7 +1201,9 @@ onUnmounted(() => {
   border: 0;
   border-radius: var(--vt-radius-sm);
   opacity: 0.72;
-  transition: opacity 0.15s ease, background-color 0.15s ease;
+  transition:
+    opacity 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .clothing__tree-item:hover {

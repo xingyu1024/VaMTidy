@@ -35,11 +35,15 @@ const appStore = useAppStore()
 const startStore = useStartStore()
 const launchSettings = ref(false)
 const { availableFiles, targetPath, launching, loading, refresh, launch } = useGameLaunch()
-const rootOptions = computed(() => appStore.gameRoots.map((path) => ({ label: rootName(path), value: path })))
+const rootOptions = computed(() =>
+  appStore.gameRoots.map((path) => ({ label: rootName(path), value: path }))
+)
 const launchMode = computed(() =>
-  t(startStore.currentLaunchPreference.mode === 'custom'
-    ? 'pages.start.launchSettings.custom'
-    : 'pages.start.launchSettings.auto')
+  t(
+    startStore.currentLaunchPreference.mode === 'custom'
+      ? 'pages.start.launchSettings.custom'
+      : 'pages.start.launchSettings.auto'
+  )
 )
 
 function rootName(path: string): string {
@@ -98,13 +102,21 @@ async function openRoot(): Promise<void> {
     <div class="start__actionbar">
       <div class="start__launch-info">
         <NButton size="small" @click="launchSettings = true">
-          <template #icon><NIcon :size="16"><AppIcon name="settings" /></NIcon></template>
+          <template #icon
+            ><NIcon :size="16"><AppIcon name="settings" /></NIcon
+          ></template>
           {{ t('pages.start.launchSettings.label') }}
         </NButton>
 
-        <div v-if="!appStore.activeGameRoot" class="start__launch-status start__launch-status--warning" role="status">
+        <div
+          v-if="!appStore.activeGameRoot"
+          class="start__launch-status start__launch-status--warning"
+          role="status"
+        >
           <span class="start__status-dot" aria-hidden="true"></span>
-          <span class="start__launch-message" :title="t('pages.start.noRoot')">{{ t('pages.start.noRoot') }}</span>
+          <span class="start__launch-message" :title="t('pages.start.noRoot')">{{
+            t('pages.start.noRoot')
+          }}</span>
           <NButton size="tiny" secondary @click="router.push('/resources/libraryDir')">
             {{ t('pages.start.configureRoot') }}
           </NButton>
@@ -113,16 +125,25 @@ async function openRoot(): Promise<void> {
           <NIcon :size="14" class="start__spinner"><AppIcon name="refresh" /></NIcon>
           <span>{{ t('pages.start.detectingLaunch') }}</span>
         </div>
-        <div v-else-if="!targetPath" class="start__launch-status start__launch-status--warning" role="status">
+        <div
+          v-else-if="!targetPath"
+          class="start__launch-status start__launch-status--warning"
+          role="status"
+        >
           <span class="start__status-dot" aria-hidden="true"></span>
-          <span class="start__launch-message" :title="t('pages.start.launchMissing')">{{ t('pages.start.launchMissing') }}</span>
+          <span class="start__launch-message" :title="t('pages.start.launchMissing')">{{
+            t('pages.start.launchMissing')
+          }}</span>
           <NButton size="tiny" secondary @click="launchSettings = true">
             {{ t('pages.start.selectLaunchFile') }}
           </NButton>
         </div>
         <div v-else class="start__launch-status start__launch-status--ready" role="status">
           <span class="start__status-dot" aria-hidden="true"></span>
-          <span class="start__launch-target" :title="`${t('pages.start.launchingTarget')} ${targetPath}`">
+          <span
+            class="start__launch-target"
+            :title="`${t('pages.start.launchingTarget')} ${targetPath}`"
+          >
             {{ t('pages.start.launchingTarget') }} {{ targetPath }}
           </span>
           <span class="start__launch-mode">{{ launchMode }}</span>
@@ -331,7 +352,9 @@ async function openRoot(): Promise<void> {
 }
 
 @keyframes start-spin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* 书签形启动按钮：右上角贴齐底条顶端（原版 bottom: 0、right: 40px） */

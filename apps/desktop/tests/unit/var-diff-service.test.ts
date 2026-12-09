@@ -45,8 +45,22 @@ describe('VarDiffService 单组对比', () => {
   it('汇总形状与原版一致：total/fileSize/明细/summary', async () => {
     const service = new VarDiffService(
       source({
-        [A]: manifest(A, [{ path: 'same.json', size: 5, crc: 5 }, { path: 'gone.json', size: 1, crc: 1 }], 1000),
-        [B]: manifest(B, [{ path: 'same.json', size: 5, crc: 5 }, { path: 'fresh.json', size: 3, crc: 3 }], 2000)
+        [A]: manifest(
+          A,
+          [
+            { path: 'same.json', size: 5, crc: 5 },
+            { path: 'gone.json', size: 1, crc: 1 }
+          ],
+          1000
+        ),
+        [B]: manifest(
+          B,
+          [
+            { path: 'same.json', size: 5, crc: 5 },
+            { path: 'fresh.json', size: 3, crc: 3 }
+          ],
+          2000
+        )
       })
     )
     const result = await service.diff(A, B)
@@ -75,9 +89,9 @@ describe('VarDiffService 单组对比', () => {
     await expect(service.diff('C:/lib/x.txt', B)).rejects.toMatchObject({
       code: ERROR_CODE.invalidArgument
     })
-    await expect(
-      service.diff(undefined as unknown as string, B)
-    ).rejects.toMatchObject({ code: ERROR_CODE.invalidArgument })
+    await expect(service.diff(undefined as unknown as string, B)).rejects.toMatchObject({
+      code: ERROR_CODE.invalidArgument
+    })
   })
 
   it('.var 后缀大小写不敏感', async () => {
@@ -132,9 +146,7 @@ describe('VarDiffService 批量对比', () => {
   })
 
   it('非法组形状按单组错误占位，不拖垮整批', async () => {
-    const service = new VarDiffService(
-      source({ [A]: manifest(A, []), [B]: manifest(B, []) })
-    )
+    const service = new VarDiffService(source({ [A]: manifest(A, []), [B]: manifest(B, []) }))
     const results = await service.diffBatch([
       [A, B],
       null as unknown as [string, string],
@@ -176,12 +188,9 @@ describe('VarDiffService 批量对比', () => {
 
   it('进度回调按完成序递增到总数', async () => {
     const progress: [number, number][] = []
-    const service = new VarDiffService(
-      source({ [A]: manifest(A, []), [B]: manifest(B, []) }),
-      {
-        onProgress: (done, total) => progress.push([done, total])
-      }
-    )
+    const service = new VarDiffService(source({ [A]: manifest(A, []), [B]: manifest(B, []) }), {
+      onProgress: (done, total) => progress.push([done, total])
+    })
     await service.diffBatch([
       [A, B],
       [B, A],
@@ -200,12 +209,15 @@ describe('VarDiffService 批量对比', () => {
         return manifest(A, [])
       }
     })
-    const pending = service.diffBatch([
-      [A, B],
-      [A, B],
-      [A, B],
-      [A, B]
-    ], controller.signal)
+    const pending = service.diffBatch(
+      [
+        [A, B],
+        [A, B],
+        [A, B],
+        [A, B]
+      ],
+      controller.signal
+    )
     const assertion = expect(pending).rejects.toMatchObject({ code: ERROR_CODE.aborted })
     controller.abort()
     gate.resolve()
@@ -216,8 +228,8 @@ describe('VarDiffService 批量对比', () => {
     const service = new VarDiffService(source({}))
     const controller = new AbortController()
     controller.abort()
-    await expect(
-      service.diffBatch([[A, B]], controller.signal)
-    ).rejects.toMatchObject({ code: ERROR_CODE.aborted })
+    await expect(service.diffBatch([[A, B]], controller.signal)).rejects.toMatchObject({
+      code: ERROR_CODE.aborted
+    })
   })
 })

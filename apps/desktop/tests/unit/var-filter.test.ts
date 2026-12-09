@@ -49,7 +49,9 @@ function options(overrides: Partial<VarFilterOptions> = {}): VarFilterOptions {
   return {
     keyword: '',
     dir: '',
-    dirOf: (filePath) => filePath.replace(/\\/g, '/').split('/AddonPackages/')[1]?.split('/').slice(0, -1).join('/') ?? '',
+    dirOf: (filePath) =>
+      filePath.replace(/\\/g, '/').split('/AddonPackages/')[1]?.split('/').slice(0, -1).join('/') ??
+      '',
     collectionItems: null,
     favoriteFilter: 'all',
     hiddenFilter: 'all',
@@ -63,24 +65,26 @@ function options(overrides: Partial<VarFilterOptions> = {}): VarFilterOptions {
 
 describe('filterVarRows', () => {
   it('combines collection, favorite and hidden filters', () => {
-    const result = filterVarRows(rows, options({
-      collectionItems: new Set(['A.One.1.var', 'C.Three.3.var']),
-      favoriteFilter: 'favorite',
-      hiddenFilter: 'visible',
-      favorites: new Set(['A.One.1.var', 'C.Three.3.var']),
-      hidden: new Set(['C.Three.3.var'])
-    }))
+    const result = filterVarRows(
+      rows,
+      options({
+        collectionItems: new Set(['A.One.1.var', 'C.Three.3.var']),
+        favoriteFilter: 'favorite',
+        hiddenFilter: 'visible',
+        favorites: new Set(['A.One.1.var', 'C.Three.3.var']),
+        hidden: new Set(['C.Three.3.var'])
+      })
+    )
     expect(result.map((row) => row.fileName)).toEqual(['A.One.1.var'])
   })
 
   it('filters abnormal packages and content types', () => {
-    expect(filterVarRows(rows, options({ abnormalOnly: true })).map((row) => row.fileName)).toEqual([
-      'B.Two.2.var'
-    ])
-    expect(filterVarRows(rows, options({ contentTypes: ['Scene'] })).map((row) => row.fileName)).toEqual([
-      'B.Two.2.var',
-      'C.Three.3.var'
-    ])
+    expect(filterVarRows(rows, options({ abnormalOnly: true })).map((row) => row.fileName)).toEqual(
+      ['B.Two.2.var']
+    )
+    expect(
+      filterVarRows(rows, options({ contentTypes: ['Scene'] })).map((row) => row.fileName)
+    ).toEqual(['B.Two.2.var', 'C.Three.3.var'])
   })
 
   it('keeps directory filtering subtree-scoped and searches name fields', () => {
@@ -121,7 +125,8 @@ describe('expandDependencyFiles', () => {
     ])
     const result = await expandDependencyFiles(['A.One.1.var'], packages, async (names) => {
       const out = new Map<string, string[]>()
-      for (const name of names) out.set(name.replace(/\.var$/, ''), deps.get(name.replace(/\.var$/, '')) ?? [])
+      for (const name of names)
+        out.set(name.replace(/\.var$/, ''), deps.get(name.replace(/\.var$/, '')) ?? [])
       return out
     })
     expect(result.files).toEqual(['A.One.1.var', 'B.Two.1.var', 'C.Three.1.var'])

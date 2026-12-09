@@ -52,7 +52,9 @@ export async function readVarMeta(filePath: string): Promise<VarMeta | null> {
 }
 
 /** 清单里的 meta.json 条目（原版「创建时间」= 该条目的 zip 修改时间）。 */
-function findMetaEntry(manifest: { entries: { path: string; size: number; crc: number; time?: number }[] }) {
+function findMetaEntry(manifest: {
+  entries: { path: string; size: number; crc: number; time?: number }[]
+}) {
   return manifest.entries.find((e) => e.path.toLowerCase().endsWith('meta.json'))
 }
 
@@ -69,7 +71,10 @@ export async function describeVar(filePath: string): Promise<VarPackageInfo | nu
   let categories: string[]
   try {
     const entries = await readZipEntriesCached(filePath)
-    categories = resolveVarCategories(contentTypes, entries.map((entry) => entry.name))
+    categories = resolveVarCategories(
+      contentTypes,
+      entries.map((entry) => entry.name)
+    )
   } catch {
     categories = resolveVarCategories(contentTypes)
   }

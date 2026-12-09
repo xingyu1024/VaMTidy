@@ -94,7 +94,11 @@ async function openAdvanced(page: Page): Promise<ReturnType<Page['locator']>> {
   return modal
 }
 
-async function selectOption(page: Page, trigger: ReturnType<Page['locator']>, label: string): Promise<void> {
+async function selectOption(
+  page: Page,
+  trigger: ReturnType<Page['locator']>,
+  label: string
+): Promise<void> {
   await trigger.click()
   await page.locator('.n-base-select-option').filter({ hasText: label }).click()
 }
@@ -189,7 +193,9 @@ test('导出：主进程弹目录选择器，复制选中 VAR 到库外目录', 
     const clothing = page.locator('.var-card').filter({ hasText: 'Clothing' })
     await clothing.locator('.var-card__check .n-checkbox').click()
     // 勾选生效后再开导出弹窗（否则导出按钮仍禁用，弹窗不会出现）
-    await expect(clothing.locator('.var-card__check .n-checkbox')).toHaveClass(/n-checkbox--checked/)
+    await expect(clothing.locator('.var-card__check .n-checkbox')).toHaveClass(
+      /n-checkbox--checked/
+    )
 
     const exportDir = mkdtempSync(join(tmpdir(), 'vamtidy-export-'))
     await app.evaluate(({ dialog }, target) => {

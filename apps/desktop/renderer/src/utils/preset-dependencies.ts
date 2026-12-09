@@ -87,10 +87,7 @@ function installedMaxVersion(installed: ReadonlySet<string>, base: string): bigi
  * 或只有基名时只要同包存在即算满足。只看包基名会把 `Pkg.5` 判成已拥有，
  * 让补全清单漏掉真正缺失的旧版本。
  */
-export function isDependencySatisfied(
-  dependency: string,
-  installed: ReadonlySet<string>
-): boolean {
+export function isDependencySatisfied(dependency: string, installed: ReadonlySet<string>): boolean {
   if (installed.size === 0) return false
   const required = parsePackageStem(dependency)
   const max = installedMaxVersion(installed, required.base)
@@ -197,8 +194,7 @@ export function matchDependencyFiles(
       }
       if (
         !best ||
-        (candidate.version !== null &&
-          (best.version === null || candidate.version > best.version))
+        (candidate.version !== null && (best.version === null || candidate.version > best.version))
       ) {
         best = candidate
       }

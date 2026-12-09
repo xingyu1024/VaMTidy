@@ -114,9 +114,7 @@ export function buildDuplicates(
     })
   }
 
-  groups.sort(
-    (a, b) => b.extraEntries - a.extraEntries || b.totalSizeBytes - a.totalSizeBytes
-  )
+  groups.sort((a, b) => b.extraEntries - a.extraEntries || b.totalSizeBytes - a.totalSizeBytes)
   return {
     groups,
     summary: {
@@ -192,9 +190,7 @@ export function buildPresetUsage(
       unusedUids: known.size - usedUids,
       missingRefs
     },
-    graphs: graphs.sort(
-      (a, b) => b.missingCount - a.missingCount || b.refCount - a.refCount
-    ),
+    graphs: graphs.sort((a, b) => b.missingCount - a.missingCount || b.refCount - a.refCount),
     usageByKey
   }
 }
@@ -349,12 +345,16 @@ export function aggregateByUid(items: readonly ClothingItem[]): ClothingItem[] {
       fileNameOf(a.varPath).localeCompare(fileNameOf(b.varPath))
     )
     const primary = sorted[0]!
-    const variantByPath = new Map<string, { internalPath: string; name: string; thumbnailPath?: string }>()
+    const variantByPath = new Map<
+      string,
+      { internalPath: string; name: string; thumbnailPath?: string }
+    >()
     let sizeBytes = 0
     for (const entry of entries) {
       sizeBytes += entry.sizeBytes ?? 0
       for (const variant of entry.variants ?? []) {
-        if (!variantByPath.has(variant.internalPath)) variantByPath.set(variant.internalPath, variant)
+        if (!variantByPath.has(variant.internalPath))
+          variantByPath.set(variant.internalPath, variant)
       }
     }
     out.push({

@@ -24,7 +24,11 @@ export function summarizeVarLibrary(files: readonly LibraryVarFile[]): LibrarySt
   const groups = buildDuplicateGroups(files, true)
   const duplicateBytes = groups.reduce(
     (total, group) =>
-      total + group.files.reduce((sum, file) => sum + (file.filePath === group.keeperPath ? 0 : file.size), 0),
+      total +
+      group.files.reduce(
+        (sum, file) => sum + (file.filePath === group.keeperPath ? 0 : file.size),
+        0
+      ),
     0
   )
   const creators = new Map<string, LibraryCreatorRank>()
@@ -33,7 +37,8 @@ export function summarizeVarLibrary(files: readonly LibraryVarFile[]): LibrarySt
   )
 
   for (const file of files) {
-    const bucket = SIZE_BUCKETS.find(({ max }) => file.size < max) ?? SIZE_BUCKETS[SIZE_BUCKETS.length - 1]
+    const bucket =
+      SIZE_BUCKETS.find(({ max }) => file.size < max) ?? SIZE_BUCKETS[SIZE_BUCKETS.length - 1]
     const target = buckets.get(bucket.key)!
     target.count += 1
     target.size += file.size

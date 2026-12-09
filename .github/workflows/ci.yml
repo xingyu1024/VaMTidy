@@ -53,6 +53,10 @@ jobs:
       - name: ESLint
         run: pnpm lint
 
+      # 2026-12-10 收口为 0 基线（全仓格式化一次）。*.md 在 .prettierignore 内。
+      - name: Prettier 格式检查
+        run: pnpm format:check
+
       - name: 单测 + 契约测试
         run: pnpm test
 

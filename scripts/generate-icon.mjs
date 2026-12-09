@@ -136,7 +136,10 @@ function fillThickPolyline(canvas, points, width, color) {
         const dx = x2 - x1
         const dy = y2 - y1
         const lengthSq = dx * dx + dy * dy
-        const t = lengthSq === 0 ? 0 : Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lengthSq))
+        const t =
+          lengthSq === 0
+            ? 0
+            : Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lengthSq))
         const cx = x1 + t * dx
         const cy = y1 + t * dy
         if ((px - cx) ** 2 + (py - cy) ** 2 <= half * half) {

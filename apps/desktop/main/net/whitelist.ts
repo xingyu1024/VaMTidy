@@ -45,9 +45,7 @@ const runtimeHosts = new Set<string>()
 
 /** 内置主机的协议要求；运行时主机允许 http。 */
 function hostAllowedByBuiltin(hostname: string): boolean {
-  return ALLOWED_HOSTS.some(
-    (host) => hostname === host || hostname.endsWith(`.${host}`)
-  )
+  return ALLOWED_HOSTS.some((host) => hostname === host || hostname.endsWith(`.${host}`))
 }
 
 /**

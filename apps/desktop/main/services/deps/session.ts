@@ -44,7 +44,9 @@ export class DependencySessionService {
     this.mode = options.mode ?? 'fallback'
   }
 
-  async begin(paths: string[]): Promise<{ sessionId: string; total: number; mode: DependencyScanMode }> {
+  async begin(
+    paths: string[]
+  ): Promise<{ sessionId: string; total: number; mode: DependencyScanMode }> {
     if (!Array.isArray(paths) || paths.some((path) => typeof path !== 'string' || !path)) {
       throw new AppError(ERROR_CODE.invalidArgument, '预设依赖路径必须是非空字符串数组')
     }

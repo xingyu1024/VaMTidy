@@ -17,24 +17,12 @@ import { parseVarFileName } from '../var-name'
  */
 
 export type ClassifyCategory =
-  | 'clothing'
-  | 'hair'
-  | 'assets'
-  | 'plugins'
-  | 'appearance'
-  | 'sounds'
-  | 'morphs'
-  | 'scenes'
+  'clothing' | 'hair' | 'assets' | 'plugins' | 'appearance' | 'sounds' | 'morphs' | 'scenes'
 
 export type ClassifyLayout = 'categoryFirst' | 'authorFirst'
 
 export type ClassifySkipReason =
-  | 'scene'
-  | 'unsorted'
-  | 'low-confidence'
-  | 'unparsable'
-  | 'already-sorted'
-  | 'unreadable'
+  'scene' | 'unsorted' | 'low-confidence' | 'unparsable' | 'already-sorted' | 'unreadable'
 
 export interface ClassifySignals {
   /** `Custom/Clothing/**` 下的 `.vam` */
@@ -173,8 +161,7 @@ export function collectSignals(paths: readonly string[]): ClassifySignals {
     if (path.endsWith('.vmi') || path.endsWith('.vmb')) signals.morphFile++
     if (path.includes('custom/atom/person/morphs/')) signals.morphUnderMorphs++
     if (
-      (under(path, 'custom/atom/person/appearance/') ||
-        under(path, 'custom/atom/person/skin/')) &&
+      (under(path, 'custom/atom/person/appearance/') || under(path, 'custom/atom/person/skin/')) &&
       path.endsWith('.vap')
     ) {
       signals.appearPreset++
@@ -188,10 +175,7 @@ export function collectSignals(paths: readonly string[]): ClassifySignals {
     }
     if (under(path, 'custom/assets/') || path.endsWith('.assetbundle')) signals.asset++
     if (under(path, 'custom/sounds/') || under(path, 'custom/audio/')) signals.sound++
-    if (
-      under(path, 'custom/scripts/') &&
-      (path.endsWith('.cs') || path.endsWith('.dll'))
-    ) {
+    if (under(path, 'custom/scripts/') && (path.endsWith('.cs') || path.endsWith('.dll'))) {
       signals.script++
     }
   }
@@ -213,12 +197,7 @@ export function classifySignals(signals: ClassifySignals): ClassifyVerdict {
   if (signals.asset > signals.scene * 2) {
     return { category: 'assets', confidence: signals.asset >= 3 ? 1 : 0.9 }
   }
-  if (
-    signals.script > 0 &&
-    signals.scene === 0 &&
-    signals.sound === 0 &&
-    signals.asset === 0
-  ) {
+  if (signals.script > 0 && signals.scene === 0 && signals.sound === 0 && signals.asset === 0) {
     return { category: 'plugins', confidence: 0.9 }
   }
   if (signals.appearPreset > 0 && signals.scene === 0) {
@@ -345,12 +324,7 @@ export function planClassification(
       category: verdict.category,
       confidence: verdict.confidence,
       sizeBytes: input.sizeBytes,
-      reason: sortedRelativeSegments(
-        filePath,
-        options.addonRoot,
-        options.layout,
-        categoryDir
-      )
+      reason: sortedRelativeSegments(filePath, options.addonRoot, options.layout, categoryDir)
         ? 'author'
         : 'category'
     })

@@ -216,11 +216,7 @@ export function parseVamMetadata(text: string): VamMetadata | null {
 
   const itemType = asString(record.itemType).trim() || null
   const gender: VamMetadata['gender'] =
-    itemType === 'ClothingFemale'
-      ? 'Female'
-      : itemType === 'ClothingMale'
-        ? 'Male'
-        : null
+    itemType === 'ClothingFemale' ? 'Female' : itemType === 'ClothingMale' ? 'Male' : null
 
   return {
     uid,

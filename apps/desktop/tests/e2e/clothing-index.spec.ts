@@ -1,4 +1,10 @@
-import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import {
+  test,
+  expect,
+  _electron as electron,
+  type ElectronApplication,
+  type Page
+} from '@playwright/test'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -66,7 +72,6 @@ async function launch(): Promise<{
     }
   }
 }
-
 
 /**
  * 服装页不再在 onMounted 扫盘（对齐原版）：先等启动库同步把包路径写进
@@ -177,7 +182,10 @@ test('服饰索引：未索引弹窗→开始索引→落盘持久化→搜索�
     await expect(cards).toHaveCount(1)
     await expect(cards.first()).toContainText('DressA')
     await page.locator('.clothing__filter-select--gender .n-base-selection').click()
-    await page.locator('.n-base-select-option').filter({ hasText: /^全部$/ }).click()
+    await page
+      .locator('.n-base-select-option')
+      .filter({ hasText: /^全部$/ })
+      .click()
     await expect(cards).toHaveCount(2)
     await expect(page.locator('.clothing__footer')).toContainText('已扫描 2 个服饰')
 
@@ -187,9 +195,14 @@ test('服饰索引：未索引弹窗→开始索引→落盘持久化→搜索�
     await openRoute(page, 'resources/clothing')
     await expect(cards).toHaveCount(1)
     await openIndexCheck(page)
-    await expect(page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })).toBeHidden()
+    await expect(
+      page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })
+    ).toBeHidden()
     await page.locator('.clothing__filter-select--gender .n-base-selection').click()
-    await page.locator('.n-base-select-option').filter({ hasText: /^全部$/ }).click()
+    await page
+      .locator('.n-base-select-option')
+      .filter({ hasText: /^全部$/ })
+      .click()
     await expect(cards).toHaveCount(2)
 
     // 搜索过滤
@@ -240,7 +253,9 @@ test('服饰索引：跳过不写索引，下次进入仍提示', async () => {
     await openRoute(page, 'resources/libraryDir')
     await openRoute(page, 'resources/clothing')
     await openIndexCheck(page)
-    await expect(page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })).toBeVisible()
+    await expect(
+      page.locator('.n-modal').filter({ hasText: '扫描到未索引的服饰 VAR' })
+    ).toBeVisible()
   } finally {
     await cleanup()
   }
@@ -432,7 +447,9 @@ test('服饰深水区：重复 uid / 预设引用 / 材质替换 / 体积归因 
     await expect(page.locator('.ci__summary')).toContainText('引用 2 条')
     await expect(page.locator('.ci__summary')).toContainText('缺失引用 1')
     await page.locator('.ci__group-head').filter({ hasText: 'P1' }).click()
-    await expect(page.locator('.ci__row').filter({ hasText: 'Acme:Missing' })).toContainText('库内缺失')
+    await expect(page.locator('.ci__row').filter({ hasText: 'Acme:Missing' })).toContainText(
+      '库内缺失'
+    )
 
     await page.getByRole('tab', { name: '材质替换' }).click()
     await expect(page.locator('.ci__summary')).toContainText('纯贴图目录 1 处')

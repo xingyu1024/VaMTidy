@@ -14,10 +14,16 @@ const startStore = useStartStore()
 const message = useMessage()
 const items = ref<AnnouncementItem[]>([])
 const loading = ref(false)
-const unreadCount = computed(() => items.value.filter((item) => !startStore.announcementReadMap[item.id]).length)
+const unreadCount = computed(
+  () => items.value.filter((item) => !startStore.announcementReadMap[item.id]).length
+)
 
 function dateOf(value: string): string {
-  return new Intl.DateTimeFormat(locale.value, { year: 'numeric', month: 'long', day: 'numeric' }).format(new Date(value))
+  return new Intl.DateTimeFormat(locale.value, {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric'
+  }).format(new Date(value))
 }
 
 async function refresh(): Promise<void> {
@@ -50,7 +56,9 @@ onMounted(refresh)
         <span v-if="unreadCount" class="announcements__badge">{{ unreadCount }}</span>
       </div>
       <NButton size="small" :loading="loading" @click="refresh">
-        <template #icon><NIcon :size="16"><AppIcon name="refresh" /></NIcon></template>
+        <template #icon
+          ><NIcon :size="16"><AppIcon name="refresh" /></NIcon
+        ></template>
         {{ t('common.refresh') }}
       </NButton>
     </header>
@@ -65,7 +73,11 @@ onMounted(refresh)
         :aria-label="`${t(item.titleKey)}：${t(item.bodyKey)}`"
         @click="open(item)"
       >
-        <span v-if="!startStore.announcementReadMap[item.id]" class="announcement__unread" aria-hidden="true"></span>
+        <span
+          v-if="!startStore.announcementReadMap[item.id]"
+          class="announcement__unread"
+          aria-hidden="true"
+        ></span>
         <span class="announcement__body">{{ t(item.bodyKey) }}</span>
         <span class="announcement__meta">
           <time :datetime="item.publishedAt">{{ dateOf(item.publishedAt) }}</time>
@@ -190,8 +202,15 @@ onMounted(refresh)
 }
 
 @media (max-height: 760px) {
-  .announcements__header { margin-bottom: var(--vt-space-3); }
-  .announcements__list { gap: var(--vt-space-2); }
-  .announcement { gap: var(--vt-space-2); padding: 14px 16px; }
+  .announcements__header {
+    margin-bottom: var(--vt-space-3);
+  }
+  .announcements__list {
+    gap: var(--vt-space-2);
+  }
+  .announcement {
+    gap: var(--vt-space-2);
+    padding: 14px 16px;
+  }
 }
 </style>

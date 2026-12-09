@@ -52,12 +52,11 @@ describe('库统计聚合', () => {
   })
 
   it('健康分只扣除重复包占用比例', () => {
-    const stats = summarizeVarLibrary([
-      file('A', 'One', '1', 75),
-      file('A', 'One', '2', 25)
-    ])
+    const stats = summarizeVarLibrary([file('A', 'One', '1', 75), file('A', 'One', '2', 25)])
 
     expect(calculateLibraryHealth(stats)).toBe(25)
-    expect(calculateLibraryHealth({ ...stats, totalVars: 0, totalSize: 0, duplicateBytes: 0 })).toBe(0)
+    expect(
+      calculateLibraryHealth({ ...stats, totalVars: 0, totalSize: 0, duplicateBytes: 0 })
+    ).toBe(0)
   })
 })

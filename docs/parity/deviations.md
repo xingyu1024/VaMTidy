@@ -1737,3 +1737,61 @@ pnpm dist
 ```
 
 **影响**：安装包体积减少 9 MB；合规边界在配置层面落实；用户不可感知其他差异。
+
+---
+
+## D-60 全仓 Prettier 格式化与模板内联处理器约束（2026-12-10）
+
+**背景**：`format:check` 此前不是 0 基线（191 个文件不合规）。配置早就写好了，
+但从没跑过一次 `--write`，于是每个新文件都在「看起来有规范、实际没约束」的状态下写。
+
+**两步收口**：
+
+1. `endOfLine: 'lf'` → `'auto'`。本机 git `core.autocrlf=true` 会把工作区检出为
+   CRLF，写死 `'lf'` 时**每个文件**都被判为不合规（191 个「需要格式化」里
+   大部分是纯行尾差异）。`'auto'` 接受环境给的行尾，不误报也不改写。
+2. 对代码文件跑一次 `prettier --write`：158 文件 / 2,926 行，全是排版
+   （联合类型折行、长条件合并、属性换行）。
+
+**`*.md` 不进格式化**（已加 `.prettierignore`）。本仓文档是中文混排 + 大量
+手工对齐的表格（AGENTS.md、deviations.md、ui-ux-design.md），
+Prettier 按英文规则处理会打乱列宽与换行，且 diff 会淹没真实改动。
+文档风格靠人工维护。
+
+### 格式化暴露的真问题：模板内联多语句
+
+Prettier 把
+
+```html
+@click="showBackup = false; router.push('/launch/demand')"
+```
+
+折成多行时**丢掉了分号**：
+
+```html
+@click="
+  showBackup = false
+  router.push('/launch/demand')
+"
+```
+
+Vue 模板的内联表达式由 `@vue/compiler-sfc` 单独解析，**不会自动补分号**，
+于是 `router.push(...)` 变成紧跟其后的孤立语句 → 编译期
+`Error parsing JavaScript expression: Unexpected token`，整个构建失败。
+
+**关键点：`tsc` / `vue-tsc` / `eslint` 全都不报这个错**，只有真的 `build` 才暴露
+（vue-tsc 不解析模板内联表达式的语句边界）。本轮因此构建失败两次——
+第二次是修好后又跑 `--write`，Prettier 再次把它拆回多行。
+
+**根治**：三处多语句内联全部抽成方法（`closeBackupAndGoDemand` /
+`pickOldOneAndCloseRules` / `toggleClassifyDetail`）。多语句内联与 Prettier
+从根本上不兼容，只能避免这种写法，不能靠加分号——格式化会再抹掉。
+
+**回归守护**：新增 `tests/contract/template-inline-handler.test.ts`（2 条）。
+它扫描所有 `.vue`，对「值跨行的内联属性」用**括号深度 + 续行符 + 下一行是否以
+运算符开头**判断是否构成多条独立语句（单纯跨行的三元 / `&&` / 下标不算），
+非末条缺 `;` 即失败。测试自带正反例，确保检测器本身不失效。
+
+**CI**：新增 `pnpm format:check` 步骤，防止再次漂移。
+
+**影响**：无行为变化（纯排版 + 三处等价重构）；用户不可感知。

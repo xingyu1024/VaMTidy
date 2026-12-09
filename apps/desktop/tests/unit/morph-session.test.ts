@@ -48,10 +48,7 @@ describe('MorphSessionService', () => {
   })
 
   it('list 返回条目明细，成对 .vmi/.vmb 只列一条', async () => {
-    const service = makeService([
-      `${MORPH_ROOT}female/A.vmi`,
-      `${MORPH_ROOT}female/A.vmb`
-    ])
+    const service = makeService([`${MORPH_ROOT}female/A.vmi`, `${MORPH_ROOT}female/A.vmb`])
     const { sessionId } = service.begin([VAR])
     const items = await service.list(sessionId, VAR)
     expect(items).toHaveLength(1)
@@ -62,9 +59,7 @@ describe('MorphSessionService', () => {
   it('不在会话内的路径被拒', async () => {
     const service = makeService([`${MORPH_ROOT}female/A.vmi`])
     const { sessionId } = service.begin([VAR])
-    await expect(service.analyze(sessionId, '/lib/Other.var')).rejects.toThrow(
-      /不在本次分析会话/
-    )
+    await expect(service.analyze(sessionId, '/lib/Other.var')).rejects.toThrow(/不在本次分析会话/)
   })
 
   it('未知会话被拒', async () => {

@@ -12,9 +12,7 @@ import { makeZip } from './zip-fixture'
  * - A-3 预设导出目录布局：`presets-export/` 与 `presets-export/dependencies/`。
  */
 
-async function launch(
-  roots: string[]
-): Promise<{
+async function launch(roots: string[]): Promise<{
   page: Page
   userDataDir: string
   cleanup: () => Promise<void>

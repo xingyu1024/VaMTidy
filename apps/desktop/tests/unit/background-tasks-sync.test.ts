@@ -94,9 +94,7 @@ describe('library sync background task lifecycle', () => {
     })
     expect(store.backgroundTasks).toEqual([])
     expect(store.lastLibrarySyncSummary).toEqual(summary)
-    expect(store.scanLogs).toEqual([
-      { status: 'success', filename: 'a.var', message: '' }
-    ])
+    expect(store.scanLogs).toEqual([{ status: 'success', filename: 'a.var', message: '' }])
   })
 
   it('扫描阶段暂停/继续会调用 library-sync 并更新任务文案', async () => {

@@ -29,7 +29,11 @@ describe('开始页启动文件选择', () => {
 describe('开始页常用文件夹候选', () => {
   it('使用实测的 screenshots 大小写与翻译文本相对路径', () => {
     expect(COMMON_FOLDER_CANDIDATES).toEqual([
-      { id: 'addon-packages', labelKey: 'pages.start.folders.addonPackages', segments: ['AddonPackages'] },
+      {
+        id: 'addon-packages',
+        labelKey: 'pages.start.folders.addonPackages',
+        segments: ['AddonPackages']
+      },
       {
         id: 'screenshots',
         labelKey: 'pages.start.folders.screenshots',

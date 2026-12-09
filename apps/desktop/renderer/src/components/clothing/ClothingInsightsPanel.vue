@@ -60,9 +60,17 @@ function usageLabel(count: number | undefined): string {
 
     <template v-else-if="props.mode === 'duplicates'">
       <div class="ci__summary">
-        <span>{{ t('pages.clothing.duplicateGroups', { n: props.insights.duplicateSummary.groups }) }}</span>
-        <span>{{ t('pages.clothing.duplicateExtra', { n: props.insights.duplicateSummary.extraEntries }) }}</span>
-        <span>{{ t('pages.clothing.duplicateSamePackage', { n: props.insights.duplicateSummary.samePackageGroups }) }}</span>
+        <span>{{
+          t('pages.clothing.duplicateGroups', { n: props.insights.duplicateSummary.groups })
+        }}</span>
+        <span>{{
+          t('pages.clothing.duplicateExtra', { n: props.insights.duplicateSummary.extraEntries })
+        }}</span>
+        <span>{{
+          t('pages.clothing.duplicateSamePackage', {
+            n: props.insights.duplicateSummary.samePackageGroups
+          })
+        }}</span>
       </div>
       <p class="ci__hint">{{ t('pages.clothing.duplicateHint') }}</p>
 
@@ -84,10 +92,16 @@ function usageLabel(count: number | undefined): string {
           </span>
         </button>
         <div v-if="expandedGroup === group.uidKey" class="ci__rows">
-          <div v-for="entry in group.entries" :key="`${entry.varPath}|${entry.internalPath}`" class="ci__row">
+          <div
+            v-for="entry in group.entries"
+            :key="`${entry.varPath}|${entry.internalPath}`"
+            class="ci__row"
+          >
             <span class="ci__row-main" :title="entry.internalPath">{{ entry.fileName }}</span>
             <span class="ci__row-path" :title="entry.internalPath">{{ entry.internalPath }}</span>
-            <span class="ci__row-meta">{{ entry.gender }} · {{ formatBytes(entry.sizeBytes) }}</span>
+            <span class="ci__row-meta"
+              >{{ entry.gender }} · {{ formatBytes(entry.sizeBytes) }}</span
+            >
             <span class="ci__row-meta">{{ usageLabel(entry.usageCount) }}</span>
           </div>
         </div>
@@ -98,9 +112,14 @@ function usageLabel(count: number | undefined): string {
       <div class="ci__summary">
         <span>{{ t('pages.clothing.usagePresets', { n: props.insights.usage.presetCount }) }}</span>
         <span>{{ t('pages.clothing.usageRefs', { n: props.insights.usage.refCount }) }}</span>
-        <span>{{ t('pages.clothing.usageUsed', { used: props.insights.usage.usedUids, known: props.insights.usage.knownUids }) }}</span>
+        <span>{{
+          t('pages.clothing.usageUsed', {
+            used: props.insights.usage.usedUids,
+            known: props.insights.usage.knownUids
+          })
+        }}</span>
         <span>{{ t('pages.clothing.usageUnused', { n: props.insights.usage.unusedUids }) }}</span>
-        <span :class="{ 'ci__bad': props.insights.usage.missingRefs > 0 }">
+        <span :class="{ ci__bad: props.insights.usage.missingRefs > 0 }">
           {{ t('pages.clothing.usageMissing', { n: props.insights.usage.missingRefs }) }}
         </span>
       </div>
@@ -153,7 +172,11 @@ function usageLabel(count: number | undefined): string {
         :description="t('pages.clothing.noTexturePacks')"
       />
 
-      <div v-for="entry in props.insights.textures" :key="`${entry.varPath}|${entry.internalPath}`" class="ci__group">
+      <div
+        v-for="entry in props.insights.textures"
+        :key="`${entry.varPath}|${entry.internalPath}`"
+        class="ci__group"
+      >
         <div class="ci__group-head ci__group-head--static">
           <span class="ci__name">{{ entry.name }}</span>
           <span class="ci__meta">{{ entry.creator }} · {{ formatBytes(entry.sizeBytes) }}</span>
@@ -168,7 +191,11 @@ function usageLabel(count: number | undefined): string {
         </div>
         <div class="ci__row-path">{{ entry.fileName }} · {{ entry.internalPath }}</div>
         <div v-if="entry.matches.length > 0" class="ci__rows">
-          <div v-for="match in entry.matches.slice(0, 6)" :key="`${match.varPath}|${match.internalPath}`" class="ci__row">
+          <div
+            v-for="match in entry.matches.slice(0, 6)"
+            :key="`${match.varPath}|${match.internalPath}`"
+            class="ci__row"
+          >
             <span class="ci__row-main">{{ match.name }}</span>
             <span class="ci__row-path">{{ match.fileName }}</span>
             <span class="ci__row-meta">{{ match.uid ?? '—' }}</span>
@@ -182,7 +209,9 @@ function usageLabel(count: number | undefined): string {
 
     <template v-else>
       <div class="ci__summary">
-        <span>{{ t('pages.clothing.sizeTotal', { size: formatBytes(props.insights.size.totalBytes) }) }}</span>
+        <span>{{
+          t('pages.clothing.sizeTotal', { size: formatBytes(props.insights.size.totalBytes) })
+        }}</span>
         <span>{{ t('pages.clothing.sizeFiles', { n: props.insights.size.topFiles.length }) }}</span>
       </div>
       <p class="ci__hint">{{ t('pages.clothing.sizeHint') }}</p>
@@ -209,7 +238,10 @@ function usageLabel(count: number | undefined): string {
           <h3 class="ci__subtitle">{{ t('pages.clothing.sizeTopPackages') }}</h3>
           <table class="ci__table">
             <thead>
-              <tr><th>{{ t('pages.clothing.sizePackage') }}</th><th>{{ t('pages.clothing.sizeBytes') }}</th></tr>
+              <tr>
+                <th>{{ t('pages.clothing.sizePackage') }}</th>
+                <th>{{ t('pages.clothing.sizeBytes') }}</th>
+              </tr>
             </thead>
             <tbody>
               <tr v-for="pkg in props.insights.size.topPackages" :key="pkg.varPath">
@@ -223,10 +255,16 @@ function usageLabel(count: number | undefined): string {
           <h3 class="ci__subtitle">{{ t('pages.clothing.sizeTopFiles') }}</h3>
           <table class="ci__table">
             <thead>
-              <tr><th>{{ t('pages.clothing.sizeFile') }}</th><th>{{ t('pages.clothing.sizeBytes') }}</th></tr>
+              <tr>
+                <th>{{ t('pages.clothing.sizeFile') }}</th>
+                <th>{{ t('pages.clothing.sizeBytes') }}</th>
+              </tr>
             </thead>
             <tbody>
-              <tr v-for="file in props.insights.size.topFiles" :key="`${file.varPath}|${file.internalPath}`">
+              <tr
+                v-for="file in props.insights.size.topFiles"
+                :key="`${file.varPath}|${file.internalPath}`"
+              >
                 <td :title="file.internalPath">{{ file.internalPath.split('/').pop() }}</td>
                 <td class="vt-num">{{ formatBytes(file.sizeBytes) }}</td>
               </tr>

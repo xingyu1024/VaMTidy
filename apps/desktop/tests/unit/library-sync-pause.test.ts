@@ -41,10 +41,7 @@ describe('library sync pause gate', () => {
     let gate: (() => Promise<void>) | undefined
     let resolveSync!: (value: typeof summary) => void
     mocks.syncPackageLibrary.mockImplementation(
-      (
-        _root: string,
-        options: { pause?: () => Promise<void> }
-      ): Promise<typeof summary> => {
+      (_root: string, options: { pause?: () => Promise<void> }): Promise<typeof summary> => {
         gate = options.pause
         return new Promise((resolve) => (resolveSync = resolve))
       }
@@ -75,10 +72,7 @@ describe('library sync pause gate', () => {
     let gate: (() => Promise<void>) | undefined
     let resolveSync!: (value: typeof summary) => void
     mocks.syncPackageLibrary.mockImplementation(
-      (
-        _root: string,
-        options: { pause?: () => Promise<void> }
-      ): Promise<typeof summary> => {
+      (_root: string, options: { pause?: () => Promise<void> }): Promise<typeof summary> => {
         gate = options.pause
         return new Promise((resolve) => (resolveSync = resolve))
       }
@@ -100,10 +94,7 @@ describe('library sync pause gate', () => {
     let gate: (() => Promise<void>) | undefined
     let resolveDeps!: (value: number) => void
     mocks.syncDependencies.mockImplementation(
-      (
-        _root: string,
-        options: { pause?: () => Promise<void> }
-      ): Promise<number> => {
+      (_root: string, options: { pause?: () => Promise<void> }): Promise<number> => {
         gate = options.pause
         return new Promise((resolve) => (resolveDeps = resolve))
       }

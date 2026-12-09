@@ -74,13 +74,13 @@ function kindLabel(kind: PrefKind): string {
 }
 
 const filtered = computed(() =>
-  kinds.value.length === 0 ? items.value : items.value.filter((item) => kinds.value.includes(kindOf(item)))
+  kinds.value.length === 0
+    ? items.value
+    : items.value.filter((item) => kinds.value.includes(kindOf(item)))
 )
 
 const pageJump = ref<number | null>(1)
-const pageCount = computed(() =>
-  Math.max(1, Math.ceil(filtered.value.length / pageSize.value))
-)
+const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)))
 
 function jumpToPage(value: number | null): void {
   if (!value || !Number.isFinite(value)) return
@@ -229,7 +229,12 @@ onMounted(load)
         :options="kindOptions"
         :placeholder="t('pages.favorites.filterLabel')"
         :aria-label="t('pages.favorites.filterLabel')"
-        @update:value="(value: PrefKind[]) => { kinds = value; page = 1 }"
+        @update:value="
+          (value: PrefKind[]) => {
+            kinds = value
+            page = 1
+          }
+        "
       />
     </div>
 
@@ -239,12 +244,7 @@ onMounted(load)
         <span class="fav__total">{{ t('pages.favorites.total', { n: filtered.length }) }}</span>
         <div class="fav__head-actions">
           <!-- 原版空态下头卡只有分页：管理动作仅在有条目时出现 -->
-          <NButton
-            v-if="filtered.length > 0"
-            size="small"
-            secondary
-            @click="toggleAllVisible"
-          >
+          <NButton v-if="filtered.length > 0" size="small" secondary @click="toggleAllVisible">
             {{ t('common.selectAll') }}
           </NButton>
           <NButton

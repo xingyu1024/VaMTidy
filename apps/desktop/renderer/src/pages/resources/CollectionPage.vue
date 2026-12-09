@@ -82,7 +82,6 @@ const editExclusive = ref(false)
 const showBatchMove = ref(false)
 const batchTarget = ref('')
 
-
 const showNewGroup = ref(false)
 const newGroupName = ref('')
 
@@ -96,7 +95,6 @@ const createDynamic = ref(false)
 const showBackup = ref(false)
 
 import { SEED_SYS_GROUP, seedCollectionsIfEmpty } from '../../utils/collectionSeed'
-
 
 const activeCollection = computed(
   () => collections.value.find((item) => item.id === activeId.value) ?? null
@@ -126,7 +124,9 @@ const sortOptions = computed(() => [
   { label: t('pages.collection.sortName'), value: 'name' }
 ])
 
-const groupOptions = computed(() => groups.value.map((group) => ({ label: group.name, value: group.id })))
+const groupOptions = computed(() =>
+  groups.value.map((group) => ({ label: group.name, value: group.id }))
+)
 
 function isCollapsed(groupId: string): boolean {
   return collapsed.value.has(groupId)
@@ -161,7 +161,6 @@ async function seedDefaults(): Promise<void> {
   groups.value = data.groups
   collections.value = data.collections
 }
-
 
 async function persist(): Promise<void> {
   try {
@@ -310,6 +309,18 @@ async function batchDelete(): Promise<void> {
 
 // ── 备份 / 还原（原版「备份还原」弹窗三项：备份 / 恢复 / 从按需启动导入）──
 
+/**
+ * 「从按需启动备份」卡片里的跳转：先关弹窗再导航。
+ *
+ * 原本写成模板内联 `@click="showBackup = false; router.push(...)"`，
+ * Prettier 拆成多行时丢掉了分号（Vue 模板内联表达式不会自动补），
+ * 编译直接报 `Unexpected token`。抽成方法既能被格式化，也更好测。
+ */
+function closeBackupAndGoDemand(): void {
+  showBackup.value = false
+  void router.push('/launch/demand')
+}
+
 async function exportBackup(): Promise<void> {
   try {
     const content = serializeCollectionBackup(groups.value, collections.value)
@@ -439,7 +450,9 @@ function collectionTypeLabel(collection: CollectionView): string {
                 clearable
               />
               <NButton class="collection-page__search-btn" :aria-label="t('common.search')">
-                <template #icon><NIcon :size="16"><AppIcon name="search" /></NIcon></template>
+                <template #icon
+                  ><NIcon :size="16"><AppIcon name="search" /></NIcon
+                ></template>
               </NButton>
             </div>
 
@@ -459,7 +472,11 @@ function collectionTypeLabel(collection: CollectionView): string {
             </NButton>
 
             <!-- 视图切换：原版为两段图标，选中项带文字 + 薄荷底 -->
-            <div class="collection-page__views" role="group" :aria-label="t('pages.collection.viewLabel')">
+            <div
+              class="collection-page__views"
+              role="group"
+              :aria-label="t('pages.collection.viewLabel')"
+            >
               <button
                 type="button"
                 class="collection-page__view-btn"
@@ -490,7 +507,9 @@ function collectionTypeLabel(collection: CollectionView): string {
               :aria-label="t('pages.collection.backup.title')"
               @click="showBackup = true"
             >
-              <template #icon><NIcon :size="15"><AppIcon name="cloud" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="15"><AppIcon name="cloud" /></NIcon
+              ></template>
             </NButton>
 
             <NDropdown
@@ -499,10 +518,14 @@ function collectionTypeLabel(collection: CollectionView): string {
                 { label: t('pages.collection.create'), key: 'collection' },
                 { label: t('pages.collection.newGroup'), key: 'group' }
               ]"
-              @select="(key: string) => key === 'collection' ? openCreate('') : (showNewGroup = true)"
+              @select="
+                (key: string) => (key === 'collection' ? openCreate('') : (showNewGroup = true))
+              "
             >
               <NButton type="primary">
-                <template #icon><NIcon :size="15"><AppIcon name="add" /></NIcon></template>
+                <template #icon
+                  ><NIcon :size="15"><AppIcon name="add" /></NIcon
+                ></template>
                 {{ t('pages.collection.create') }}
               </NButton>
             </NDropdown>
@@ -522,7 +545,9 @@ function collectionTypeLabel(collection: CollectionView): string {
               :aria-label="t('pages.collection.clearSelection')"
               @click="clearSelection"
             >
-              <template #icon><NIcon :size="15"><AppIcon name="close" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="15"><AppIcon name="close" /></NIcon
+              ></template>
             </NButton>
             <span v-if="selected.size > 0" class="collection-page__selected vt-num">
               {{ t('pages.collection.selectedCount', { n: selected.size }) }}
@@ -557,14 +582,21 @@ function collectionTypeLabel(collection: CollectionView): string {
                 </NButton>
               </template>
               <NButton size="small" @click="toggleCollapse(group.id)">
-                {{ isCollapsed(group.id) ? t('pages.collection.expand') : t('pages.collection.collapse') }}
+                {{
+                  isCollapsed(group.id)
+                    ? t('pages.collection.expand')
+                    : t('pages.collection.collapse')
+                }}
               </NButton>
             </div>
           </div>
 
           <div v-if="!isCollapsed(group.id)" class="collection-group__body">
             <!-- 图片视图：原版 6 列网格，卡片 150×188 -->
-            <div v-if="view === 'grid' && groupCollections(group.id).length > 0" class="collection-grid">
+            <div
+              v-if="view === 'grid' && groupCollections(group.id).length > 0"
+              class="collection-grid"
+            >
               <article
                 v-for="item in groupCollections(group.id)"
                 :key="item.id"
@@ -594,7 +626,9 @@ function collectionTypeLabel(collection: CollectionView): string {
                       :aria-label="item.name"
                       @update:checked="toggleSelect(item.id)"
                     />
-                    <NIcon v-else :size="16" class="collection-card__lock"><AppIcon name="lock" /></NIcon>
+                    <NIcon v-else :size="16" class="collection-card__lock"
+                      ><AppIcon name="lock"
+                    /></NIcon>
                   </span>
                   <NTag size="small" :bordered="false" class="collection-card__type">
                     {{ isSystem(item) ? t('pages.collection.sysTag') : collectionTypeLabel(item) }}
@@ -608,8 +642,7 @@ function collectionTypeLabel(collection: CollectionView): string {
                       { label: t('common.delete'), key: 'delete' }
                     ]"
                     @select="
-                      (key: string) =>
-                        key === 'delete' ? deleteCollection(item) : openEdit(item)
+                      (key: string) => (key === 'delete' ? deleteCollection(item) : openEdit(item))
                     "
                   >
                     <button
@@ -642,7 +675,9 @@ function collectionTypeLabel(collection: CollectionView): string {
                   <th>{{ t('pages.collection.columns.description') }}</th>
                   <th class="collection-table__type">{{ t('pages.collection.columns.type') }}</th>
                   <th class="collection-table__num">{{ t('pages.collection.columns.count') }}</th>
-                  <th class="collection-table__time">{{ t('pages.collection.columns.updatedAt') }}</th>
+                  <th class="collection-table__time">
+                    {{ t('pages.collection.columns.updatedAt') }}
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -665,7 +700,9 @@ function collectionTypeLabel(collection: CollectionView): string {
                     <NTag size="small" :bordered="false">{{ collectionTypeLabel(item) }}</NTag>
                   </td>
                   <td class="collection-table__num vt-num">{{ item.items.length }}</td>
-                  <td class="collection-table__time vt-num">{{ new Date(item.updatedAt).toLocaleString('zh-CN') }}</td>
+                  <td class="collection-table__time vt-num">
+                    {{ new Date(item.updatedAt).toLocaleString('zh-CN') }}
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -805,7 +842,10 @@ function collectionTypeLabel(collection: CollectionView): string {
       :title="t('pages.collection.newGroup')"
       style="width: 380px"
     >
-      <NInput v-model:value="newGroupName" :placeholder="t('pages.collection.groupNamePlaceholder')" />
+      <NInput
+        v-model:value="newGroupName"
+        :placeholder="t('pages.collection.groupNamePlaceholder')"
+      />
       <template #footer>
         <div class="collection-form__footer">
           <NButton @click="showNewGroup = false">{{ t('common.cancel') }}</NButton>
@@ -815,7 +855,6 @@ function collectionTypeLabel(collection: CollectionView): string {
         </div>
       </template>
     </NModal>
-
 
     <!-- 备份还原（原版「备份还原」弹窗：备份数据 / 恢复数据 / 从按需启动导入） -->
     <NModal
@@ -847,9 +886,11 @@ function collectionTypeLabel(collection: CollectionView): string {
         <div class="collection-backup__row">
           <div>
             <div class="collection-backup__name">{{ t('pages.collection.backup.fromDemand') }}</div>
-            <div class="collection-backup__desc">{{ t('pages.collection.backup.fromDemandHint') }}</div>
+            <div class="collection-backup__desc">
+              {{ t('pages.collection.backup.fromDemandHint') }}
+            </div>
           </div>
-          <NButton size="small" @click="showBackup = false; router.push('/launch/demand')">
+          <NButton size="small" @click="closeBackupAndGoDemand()">
             {{ t('pages.collection.backup.fromDemandAction') }}
           </NButton>
         </div>
@@ -1051,7 +1092,9 @@ function collectionTypeLabel(collection: CollectionView): string {
   background: var(--vt-bg-elevated);
   border: 1px solid var(--vt-border);
   border-radius: 3px;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .collection-card:hover {

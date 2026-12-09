@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  extractDependenciesFromJsonText,
-  extractDependenciesFromText
-} from '../src/deps/extract'
+import { extractDependenciesFromJsonText, extractDependenciesFromText } from '../src/deps/extract'
 
 describe('依赖文本抽取', () => {
   it('匹配数字、latest、minN 与多点包名，并剔除纯数字伪匹配', () => {
@@ -23,9 +20,10 @@ describe('依赖文本抽取', () => {
   })
 
   it('保持首次出现顺序并去重', () => {
-    expect(
-      extractDependenciesFromText('"Creator.Pkg.2" "Creator.Pkg.2" "Creator.Pkg.1"')
-    ).toEqual(['Creator.Pkg.2', 'Creator.Pkg.1'])
+    expect(extractDependenciesFromText('"Creator.Pkg.2" "Creator.Pkg.2" "Creator.Pkg.1"')).toEqual([
+      'Creator.Pkg.2',
+      'Creator.Pkg.1'
+    ])
   })
 
   it('结构化规则接收 name.version:/path 写法', () => {

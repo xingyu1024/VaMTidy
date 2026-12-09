@@ -71,8 +71,7 @@ export async function readClothingPrefs(gameRoot: string, vamPath: string): Prom
           : []
     return {
       userTags: normalizeUserTags(rawTags),
-      replaceBuiltInTags:
-        row.replaceBuiltInTags === true || row.replaceBuiltInTags === 'true',
+      replaceBuiltInTags: row.replaceBuiltInTags === true || row.replaceBuiltInTags === 'true',
       found: true
     }
   } catch {

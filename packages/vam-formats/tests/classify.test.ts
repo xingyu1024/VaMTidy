@@ -55,9 +55,9 @@ describe('collectSignals', () => {
   })
 
   it('不把贴图/普通 json 当信号', () => {
-    expect(
-      collectSignals(['Custom/Clothing/Female/Acme/tex.png', 'Saves/Scene/a.txt'])
-    ).toEqual(EMPTY)
+    expect(collectSignals(['Custom/Clothing/Female/Acme/tex.png', 'Saves/Scene/a.txt'])).toEqual(
+      EMPTY
+    )
   })
 })
 
@@ -104,7 +104,10 @@ describe('classifySignals（§2.3 优先级）', () => {
   })
 
   it('纯插件/外观/音效/变形', () => {
-    expect(classifySignals(signals({ script: 1 }))).toEqual({ category: 'plugins', confidence: 0.9 })
+    expect(classifySignals(signals({ script: 1 }))).toEqual({
+      category: 'plugins',
+      confidence: 0.9
+    })
     expect(classifySignals(signals({ appearPreset: 1 }))).toEqual({
       category: 'appearance',
       confidence: 0.9
@@ -149,10 +152,10 @@ describe('planClassification（K-2）', () => {
   }
 
   it('类型优先：<Category>/<Author>/<file>', () => {
-    const plan = planClassification(
-      [input('F:/VAM/AddonPackages/Eros/Eros.Monika.1.var')],
-      { addonRoot: root, layout: 'categoryFirst' }
-    )
+    const plan = planClassification([input('F:/VAM/AddonPackages/Eros/Eros.Monika.1.var')], {
+      addonRoot: root,
+      layout: 'categoryFirst'
+    })
 
     expect(plan.moves).toEqual([
       {
@@ -223,12 +226,18 @@ describe('planClassification（K-2）', () => {
       signals: signals({ clothItem: 1 })
     })
     expect(
-      planClassification([oneItem], { addonRoot: root, layout: 'categoryFirst', minConfidence: 0.9 })
-        .moves
+      planClassification([oneItem], {
+        addonRoot: root,
+        layout: 'categoryFirst',
+        minConfidence: 0.9
+      }).moves
     ).toHaveLength(0)
     expect(
-      planClassification([oneItem], { addonRoot: root, layout: 'categoryFirst', minConfidence: 0.8 })
-        .moves
+      planClassification([oneItem], {
+        addonRoot: root,
+        layout: 'categoryFirst',
+        minConfidence: 0.8
+      }).moves
     ).toHaveLength(1)
   })
 

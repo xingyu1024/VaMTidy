@@ -22,7 +22,9 @@ describe('pickMetaCreateTime（原版「创建时间」= meta.json 条目的 zip
 
   it('旧清单没有条目时间 / 没有 meta.json 时退回 fallback', () => {
     expect(pickMetaCreateTime({ entries: [{ path: 'meta.json', size: 2, crc: 0 }] }, 42)).toBe(42)
-    expect(pickMetaCreateTime({ entries: [{ path: 'Custom/a.vap', size: 2, crc: 0, time: 1 }] }, 7)).toBe(7)
+    expect(
+      pickMetaCreateTime({ entries: [{ path: 'Custom/a.vap', size: 2, crc: 0, time: 1 }] }, 7)
+    ).toBe(7)
     expect(pickMetaCreateTime({ entries: [] }, 0)).toBe(0)
   })
 })

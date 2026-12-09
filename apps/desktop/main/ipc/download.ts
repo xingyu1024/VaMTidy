@@ -101,10 +101,7 @@ function getBrowserBatch(): BrowserBatchDownloader {
 function createQueue(): DownloadQueue {
   const store = getStore()
   const concurrency = clampInteger(store.get(STORE_KEY.downloadConcurrency), 3, 1, 16)
-  const speedLimitKBps = Math.max(
-    0,
-    Number(store.get(STORE_KEY.downloadSpeedLimitKBps)) || 0
-  )
+  const speedLimitKBps = Math.max(0, Number(store.get(STORE_KEY.downloadSpeedLimitKBps)) || 0)
   return new DownloadQueue({
     concurrency,
     speedLimitKBps,

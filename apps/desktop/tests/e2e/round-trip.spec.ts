@@ -73,7 +73,11 @@ function writeVar(root: string, name: string, deps: string[] = []): void {
       },
       {
         name: 'Custom/Clothing/Female/Acme/DressA/Dress.vam',
-        content: JSON.stringify({ itemType: 'ClothingFemale', uid: 'Acme:DressA', displayName: 'Dress' })
+        content: JSON.stringify({
+          itemType: 'ClothingFemale',
+          uid: 'Acme:DressA',
+          displayName: 'Dress'
+        })
       }
     ])
   )
@@ -94,9 +98,7 @@ test('A3 收藏：VAR 页点星标后收藏页出现该包，且写出 .fav 标�
     await expect(star).toHaveClass(/var-card__star--on/)
 
     const favPath = join(root, 'AddonPackagesFilePrefs', 'Acme.Dress.1.var.fav')
-    await expect
-      .poll(() => existsSync(favPath), { timeout: 5_000 })
-      .toBe(true)
+    await expect.poll(() => existsSync(favPath), { timeout: 5_000 }).toBe(true)
 
     // 收藏页应列出该引用文件
     await openRoute(page, 'resources/favorites')
@@ -125,7 +127,10 @@ test('预设导出「带上依赖」：依赖 VAR 落到 presets-export/dependen
     join(presetDir, 'P1.vap'),
     JSON.stringify({
       storables: [
-        { id: 'geometry', clothing: [{ id: 'Acme.Dep.1:/Custom/Clothing/Female/Acme/DressA/Dress.vam' }] }
+        {
+          id: 'geometry',
+          clothing: [{ id: 'Acme.Dep.1:/Custom/Clothing/Female/Acme/DressA/Dress.vam' }]
+        }
       ]
     })
   )
@@ -212,7 +217,9 @@ test('按需启动：生成链接重建 link-packages / depend / link-folders', 
     // 链接：建成功则目录里有包；否则失败的码必须是权限/不支持类
     expect(result).not.toBeNull()
     if (result!.linked > 0) {
-      expect(readdirSync(join(root, 'AddonPackages', 'link-packages'))).toContain('Acme.DemandPkg.1.var')
+      expect(readdirSync(join(root, 'AddonPackages', 'link-packages'))).toContain(
+        'Acme.DemandPkg.1.var'
+      )
     } else {
       expect(result!.failed.map((row) => row.code)).toContain('EPERM')
     }

@@ -25,28 +25,34 @@ export function registerDialogHandlers(): void {
     const result = win
       ? await dialog.showOpenDialog(win, { properties: ['openFile'], ...options })
       : await dialog.showOpenDialog({ properties: ['openFile'], ...options })
-    return result.canceled ? null : result.filePaths[0] ?? null
+    return result.canceled ? null : (result.filePaths[0] ?? null)
   })
 
   handle(CHANNEL.pathSelectFile, async (_e, filters?: Electron.FileFilter[]) => {
     const win = windowOrNull()
     const options: Electron.OpenDialogOptions = { properties: ['openFile'] }
     if (filters) options.filters = filters
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    return result.canceled ? null : result.filePaths[0] ?? null
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
+    return result.canceled ? null : (result.filePaths[0] ?? null)
   })
 
   handle(CHANNEL.pathSelectFolder, async (_e) => {
     const win = windowOrNull()
     const options: Electron.OpenDialogOptions = { properties: ['openDirectory'] }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    return result.canceled ? null : result.filePaths[0] ?? null
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
+    return result.canceled ? null : (result.filePaths[0] ?? null)
   })
 
   handle(CHANNEL.pathSelectFolders, async (_e) => {
     const win = windowOrNull()
     const options: Electron.OpenDialogOptions = { properties: ['openDirectory', 'multiSelections'] }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    const result = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
     return result.canceled ? [] : result.filePaths
   })
 
@@ -60,7 +66,9 @@ export function registerDialogHandlers(): void {
   handle(CHANNEL.pathSaveTextFile, async (_e, defaultName: string, content: string) => {
     const win = windowOrNull()
     const options: Electron.SaveDialogOptions = { defaultPath: defaultName }
-    const result = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
+    const result = win
+      ? await dialog.showSaveDialog(win, options)
+      : await dialog.showSaveDialog(options)
     if (result.canceled || !result.filePath) return null
     const { writeFile } = await import('node:fs/promises')
     await writeFile(result.filePath, content, 'utf8')

@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { isInside, assertInside, assertInsideAny, pathKey, samePath } from '../../main/util/path-guard'
+import {
+  isInside,
+  assertInside,
+  assertInsideAny,
+  pathKey,
+  samePath
+} from '../../main/util/path-guard'
 import { AppError, ERROR_CODE } from '@vamtidy/contracts'
 
 const ROOT = process.platform === 'win32' ? 'C:\\VaM' : '/vam'

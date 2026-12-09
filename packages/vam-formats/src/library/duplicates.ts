@@ -1,8 +1,4 @@
-import type {
-  DuplicateGroup,
-  LibraryVarFile,
-  VarPackageId
-} from '@vamtidy/contracts'
+import type { DuplicateGroup, LibraryVarFile, VarPackageId } from '@vamtidy/contracts'
 import { compareVarVersion } from '../var-name'
 
 export function varPackageKey(id: VarPackageId, includeVersion = true): string {
@@ -40,9 +36,7 @@ export function buildDuplicateGroups(
     const sorted = [...candidates].sort(compareCandidates)
     const first = sorted[0].packageId!
     const hash = sorted[0].hash
-    const identical = Boolean(
-      hash && sorted.every((file) => file.hash === hash)
-    )
+    const identical = Boolean(hash && sorted.every((file) => file.hash === hash))
     groups.push({
       id: key,
       packageName: `${first.creator}.${first.packageName}`,
@@ -55,10 +49,7 @@ export function buildDuplicateGroups(
   return groups.sort((a, b) => a.packageName.localeCompare(b.packageName))
 }
 
-export function setDuplicateKeeper(
-  group: DuplicateGroup,
-  keeperPath: string
-): DuplicateGroup {
+export function setDuplicateKeeper(group: DuplicateGroup, keeperPath: string): DuplicateGroup {
   if (!group.files.some((file) => file.filePath === keeperPath)) {
     throw new Error('保留项必须属于当前重复组')
   }
@@ -96,7 +87,9 @@ export function collectDuplicateDeletionPaths(
       if (!file?.packageId) continue
       const key = varPackageKey(file.packageId, false)
       if ((remaining.get(key) ?? 0) === 0) {
-        throw new Error(`删除后会缺失依赖包：${file.packageId.creator}.${file.packageId.packageName}`)
+        throw new Error(
+          `删除后会缺失依赖包：${file.packageId.creator}.${file.packageId.packageName}`
+        )
       }
     }
   }

@@ -65,16 +65,8 @@ describe('diffEntries 集合差异', () => {
   })
 
   it('混合场景：added/removed/modified/unchanged 同时存在且计数正确', () => {
-    const a = [
-      entry('same.json', 5, 5),
-      entry('gone.json', 1, 1),
-      entry('changed.json', 2, 2)
-    ]
-    const b = [
-      entry('same.json', 5, 5),
-      entry('fresh.json', 3, 3),
-      entry('changed.json', 2, 9)
-    ]
+    const a = [entry('same.json', 5, 5), entry('gone.json', 1, 1), entry('changed.json', 2, 2)]
+    const b = [entry('same.json', 5, 5), entry('fresh.json', 3, 3), entry('changed.json', 2, 9)]
     const result = diffEntries(a, b)
     expect(result.unchanged).toBe(1)
     expect(result.added.map((x) => x.path)).toEqual(['fresh.json'])

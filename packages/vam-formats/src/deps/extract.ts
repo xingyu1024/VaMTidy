@@ -1,6 +1,5 @@
 const TEXT_PATTERN = /[^"\r\n/]+?\.[^"\r\n/]+?\.(\d+|latest|min\d+)/g
-const STRUCTURED_PATTERN =
-  /"([^"\r\n]+?\.[^"\r\n]+?\.(\d+|latest|min\d+)):(\/[^"\r\n]*)"/gi
+const STRUCTURED_PATTERN = /"([^"\r\n]+?\.[^"\r\n]+?\.(\d+|latest|min\d+)):(\/[^"\r\n]*)"/gi
 
 function isNumericVersion(value: string): boolean {
   return value.split('.').every((part) => /^\d+$/.test(part))
@@ -13,9 +12,11 @@ function unique(values: string[]): string[] {
 export function extractDependenciesFromText(text: string): string[] {
   const marker = text.indexOf('"dependencies"')
   const segment = marker === -1 ? text : text.slice(marker)
-  return unique([...segment.matchAll(TEXT_PATTERN)]
-    .map((match) => match[0])
-    .filter((value) => !isNumericVersion(value)))
+  return unique(
+    [...segment.matchAll(TEXT_PATTERN)]
+      .map((match) => match[0])
+      .filter((value) => !isNumericVersion(value))
+  )
 }
 
 export function extractDependenciesFromJsonText(text: string): string[] {

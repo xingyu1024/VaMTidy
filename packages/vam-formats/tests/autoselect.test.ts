@@ -34,9 +34,9 @@ describe('rankAutoSelect 决策顺序', () => {
   it('conflict 组默认整组跳过', () => {
     const groups = [group([candidate('a'), candidate('b')], 'conflict')]
     expect(rankAutoSelect(groups, { sizePreference: 'none', includeConflict: false })).toEqual([])
-    expect(
-      rankAutoSelect(groups, { sizePreference: 'none', includeConflict: true })
-    ).toHaveLength(1)
+    expect(rankAutoSelect(groups, { sizePreference: 'none', includeConflict: true })).toHaveLength(
+      1
+    )
   })
 
   it('saveMatched 优先于「不在删除目录」', () => {
@@ -53,7 +53,10 @@ describe('rankAutoSelect 决策顺序', () => {
     const inDelete = candidate('delete-me', { deletePriority: 1, size: 999 })
     const other = candidate('other', { size: 1, pathSortRank: 5 })
     expect(
-      rankAutoSelect([group([inDelete, other])], { sizePreference: 'largest', includeConflict: false })
+      rankAutoSelect([group([inDelete, other])], {
+        sizePreference: 'largest',
+        includeConflict: false
+      })
     ).toEqual(['other'])
   })
 

@@ -392,7 +392,8 @@ export class DownloadQueue {
   }
 
   private emitProgress(): void {
-    const current = this.finishedBytes + [...this.active.values()].reduce((sum, f) => sum + f.downloaded, 0)
+    const current =
+      this.finishedBytes + [...this.active.values()].reduce((sum, f) => sum + f.downloaded, 0)
     const elapsed = (this.now() - this.lastSampleAt) / 1000
     const delta = Math.max(0, current - this.lastSampleBytes)
     const kbps = elapsed > 0 ? delta / 1024 / elapsed : 0
@@ -407,7 +408,10 @@ export class DownloadQueue {
 
     this.onEvent({
       type: 'message',
-      message: this.totalBytes > 0 ? `${formatSize(current)} / ${formatSize(this.totalBytes)}` : formatSize(current)
+      message:
+        this.totalBytes > 0
+          ? `${formatSize(current)} / ${formatSize(this.totalBytes)}`
+          : formatSize(current)
     })
     this.onEvent({ type: 'percent', percent })
     this.onEvent({ type: 'eta', seconds: eta })
@@ -599,9 +603,7 @@ export class DownloadQueue {
       }
     }
 
-    throw lastError instanceof Error
-      ? lastError
-      : networkError(errorText(lastError ?? '下载失败'))
+    throw lastError instanceof Error ? lastError : networkError(errorText(lastError ?? '下载失败'))
   }
 
   private async fetchWithRedirects(
@@ -637,7 +639,10 @@ export class DownloadQueue {
    * 时它会回一张 200 的同意条款 HTML 页，之前就会被当成文件存成 `download`。
    * 与 1.2.2 一致：Cookie 只发给 Hub，不随重定向泄漏给 CDN。
    */
-  private requestHeaders(url: string, extraHeaders: Record<string, string>): Record<string, string> {
+  private requestHeaders(
+    url: string,
+    extraHeaders: Record<string, string>
+  ): Record<string, string> {
     const headers: Record<string, string> = {
       'User-Agent': USER_AGENT,
       Accept: '*/*',

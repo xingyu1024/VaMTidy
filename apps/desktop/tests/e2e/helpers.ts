@@ -22,7 +22,11 @@ export async function switchToVarGridView(page: Page): Promise<void> {
   const btn = page.getByRole('button', { name: '图片视图' })
   if ((await btn.getAttribute('aria-pressed')) !== 'true') {
     await btn.click()
-    await page.locator('.var-card').first().waitFor({ state: 'visible', timeout: 10000 }).catch(() => {})
+    await page
+      .locator('.var-card')
+      .first()
+      .waitFor({ state: 'visible', timeout: 10000 })
+      .catch(() => {})
   }
 }
 

@@ -199,7 +199,9 @@ export function registerFsWriteHandlers(): void {
       try {
         assertInsideAny(getGameRoots(), target, '删除目标')
         const removed = await removeFileIfExists(target)
-        results.push(removed ? { path: target, ok: true } : { path: target, ok: false, missing: true })
+        results.push(
+          removed ? { path: target, ok: true } : { path: target, ok: false, missing: true }
+        )
       } catch (err) {
         results.push({ path: target, ok: false, reason: (err as Error).message })
       }

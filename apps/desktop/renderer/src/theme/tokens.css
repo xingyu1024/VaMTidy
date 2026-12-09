@@ -113,8 +113,12 @@
   --vt-page-padding: 24px;
 
   /* ── 字体（原版内嵌 AlibabaPuHuiTi-3） ── */
-  --vt-font-family: 'AlibabaPuHuiTi-3-Regular', 'Alibaba PuHuiTi 3', 'MiSans', 'Microsoft YaHei', system-ui, sans-serif;
-  --vt-font-family-bold: 'AlibabaPuHuiTi-3-ExtraBold', 'AlibabaPuHuiTi-3-Regular', 'Microsoft YaHei', system-ui, sans-serif;
+  --vt-font-family:
+    'AlibabaPuHuiTi-3-Regular', 'Alibaba PuHuiTi 3', 'MiSans', 'Microsoft YaHei', system-ui,
+    sans-serif;
+  --vt-font-family-bold:
+    'AlibabaPuHuiTi-3-ExtraBold', 'AlibabaPuHuiTi-3-Regular', 'Microsoft YaHei', system-ui,
+    sans-serif;
   --vt-font-mono: 'Cascadia Code', 'Consolas', 'Monaco', monospace;
   /* 保留 1..5 原序号含义以兼容既有页面 */
   --vt-font-size-xs: 10px;

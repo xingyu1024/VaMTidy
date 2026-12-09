@@ -1,5 +1,9 @@
 import { stat } from 'node:fs/promises'
-import type { ClassifyApplyFailure, ClassifyApplyMove, ClassifyApplyResult } from '@vamtidy/contracts'
+import type {
+  ClassifyApplyFailure,
+  ClassifyApplyMove,
+  ClassifyApplyResult
+} from '@vamtidy/contracts'
 import { pathKey } from '../../util/path-guard'
 import { ensureParentDir, moveFileAbortable } from '../fs-transfer'
 

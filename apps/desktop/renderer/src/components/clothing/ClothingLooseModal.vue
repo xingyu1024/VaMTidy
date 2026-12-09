@@ -65,7 +65,8 @@ async function loadThumb(item: ClothingItem): Promise<void> {
       base64: string
       mime: string
     } | null
-    if (result) thumbs.value = { ...thumbs.value, [key]: `data:${result.mime};base64,${result.base64}` }
+    if (result)
+      thumbs.value = { ...thumbs.value, [key]: `data:${result.mime};base64,${result.base64}` }
   } catch {
     // 单张缩略图失败不影响清单
   }
@@ -115,7 +116,11 @@ watch(
     preset="card"
     :title="t('pages.clothing.loose.title')"
     style="width: 720px"
-    @update:show="(value: boolean) => { if (!value) close() }"
+    @update:show="
+      (value: boolean) => {
+        if (!value) close()
+      }
+    "
   >
     <div class="loose">
       <p class="loose__hint">{{ t('pages.clothing.loose.hint') }}</p>

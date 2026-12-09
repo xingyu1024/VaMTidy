@@ -220,7 +220,10 @@ function oldThumbOf(key: string): string | undefined {
 
 async function loadOldThumbs(groups: OldVersionGroup[], token: number): Promise<void> {
   const requests = groups
-    .map((group) => ({ key: group.key, filePath: group.versions[group.versions.length - 1]?.filePath }))
+    .map((group) => ({
+      key: group.key,
+      filePath: group.versions[group.versions.length - 1]?.filePath
+    }))
     .filter((entry): entry is { key: string; filePath: string } => Boolean(entry.filePath))
   await mapConcurrent(requests, 4, async (entry) => {
     if (token !== oldLoadToken) return
@@ -282,6 +285,19 @@ function removeOldSelection(filePath: string): void {
 function clearOldSelection(): void {
   oldSelected.value = []
   message.success(t('pages.sweep.oldCancelledAll'))
+}
+
+/**
+ * 「选择规则」弹窗里的「一键选择」：执行后关闭弹窗。
+ *
+ * 原本是模板内联的两条语句 `pickOldOne(); showOldRules = false`。
+ * Prettier 折行时会丢掉分号（Vue 模板内联表达式不会自动补），构建直接失败。
+ * 多语句内联与 Prettier 不兼容，必须抽成方法——`template-inline-handler.test.ts`
+ * 会拦住再写回来的情况。
+ */
+function pickOldOneAndCloseRules(): void {
+  pickOldOne()
+  showOldRules.value = false
 }
 
 /**
@@ -384,7 +400,9 @@ async function performDeleteOld(): Promise<void> {
     const failed = result.filter((row) => !row.ok && !row.missing)
     await forgetPackagesByPath(removedPaths)
     if (failed.length > 0) {
-      message.error(t('pages.sweep.deletePartial', { deleted: removedPaths.length, failed: failed.length }))
+      message.error(
+        t('pages.sweep.deletePartial', { deleted: removedPaths.length, failed: failed.length })
+      )
     } else {
       message.success(t('pages.sweep.oldDeleted', { n: removedPaths.length }))
     }
@@ -445,7 +463,6 @@ async function confirmOldMove(): Promise<void> {
 /** 不被需要的包：原版「扫描目录」与「被需要来源」两组多选（默认当前库根）。 */
 const unusedScanRoots = ref<string[]>([...appStore.gameRoots])
 const unusedSourceRoots = ref<string[]>([...appStore.gameRoots])
-
 
 watch(
   () => appStore.gameRoots,
@@ -574,12 +591,10 @@ const unusedCategoryOptions = computed(() => {
   return [...set]
     .sort(
       (a, b) =>
-        VAR_CATEGORY_ORDER.indexOf(a as VarCategory) -
-        VAR_CATEGORY_ORDER.indexOf(b as VarCategory)
+        VAR_CATEGORY_ORDER.indexOf(a as VarCategory) - VAR_CATEGORY_ORDER.indexOf(b as VarCategory)
     )
     .map((value) => ({ label: t(`pages.varfile.categories.${value}`), value }))
 })
-
 
 /** 目录展示名：库根名 + AddonPackages 下相对路径（实现见 utils/sweep-paths）。 */
 function folderLabel(folder: string): string {
@@ -643,13 +658,11 @@ const unusedPageSelectedCount = computed(
 )
 const unusedPageAllSelected = computed(
   () =>
-    unusedPageRows.value.length > 0 &&
-    unusedPageSelectedCount.value === unusedPageRows.value.length
+    unusedPageRows.value.length > 0 && unusedPageSelectedCount.value === unusedPageRows.value.length
 )
 const unusedPageIndeterminate = computed(
   () =>
-    unusedPageSelectedCount.value > 0 &&
-    unusedPageSelectedCount.value < unusedPageRows.value.length
+    unusedPageSelectedCount.value > 0 && unusedPageSelectedCount.value < unusedPageRows.value.length
 )
 
 watch([unusedSearchText, unusedCategories, unusedFolders, unusedPageSize], () => {
@@ -761,7 +774,9 @@ async function confirmUnusedDelete(): Promise<void> {
     showUnusedDelete.value = false
     unusedSelected.value = []
     if (failed.length > 0) {
-      message.error(t('pages.sweep.deletePartial', { deleted: removed.length, failed: failed.length }))
+      message.error(
+        t('pages.sweep.deletePartial', { deleted: removed.length, failed: failed.length })
+      )
     } else {
       message.success(t('pages.sweep.unusedDeleted', { n: removed.length }))
     }
@@ -866,9 +881,7 @@ async function openUnusedDrawer(row: UnusedPackageEntry): Promise<void> {
     ])
     unusedDrawerDeps.value = deps.get(stemOf(row.fileName)) ?? []
     unusedDrawerDependents.value = dependents
-    unusedDrawerOwned.value = new Set(
-      all.map((pkg) => stemOf(pkg.fileName).toLowerCase())
-    )
+    unusedDrawerOwned.value = new Set(all.map((pkg) => stemOf(pkg.fileName).toLowerCase()))
   } catch {
     unusedDrawerDeps.value = []
     unusedDrawerDependents.value = []
@@ -1014,7 +1027,8 @@ async function listMorphCandidates(): Promise<{ varPath: string; fileName: strin
     )
   )
   const byPath = new Map<string, { varPath: string; fileName: string }>()
-  for (const list of lists) for (const row of list) if (!byPath.has(row.varPath)) byPath.set(row.varPath, row)
+  for (const list of lists)
+    for (const row of list) if (!byPath.has(row.varPath)) byPath.set(row.varPath, row)
   return [...byPath.values()].sort((a, b) => a.fileName.localeCompare(b.fileName))
 }
 
@@ -1031,11 +1045,15 @@ async function runMorphScan(): Promise<void> {
       morphRows.value = []
       return
     }
-    const { sessionId } = (await api.capsule.morphBegin(
-      candidates.map((row) => row.varPath)
-    )) as { sessionId: string }
+    const { sessionId } = (await api.capsule.morphBegin(candidates.map((row) => row.varPath))) as {
+      sessionId: string
+    }
     const rows: MorphRow[] = []
-    morphProgress.value = { done: 0, total: candidates.length, current: candidates[0]?.fileName ?? '' }
+    morphProgress.value = {
+      done: 0,
+      total: candidates.length,
+      current: candidates[0]?.fileName ?? ''
+    }
     for (const candidate of candidates) {
       try {
         const summary = (await api.capsule.morphAnalyze(
@@ -1043,10 +1061,7 @@ async function runMorphScan(): Promise<void> {
           candidate.varPath
         )) as MorphSummary
         if (summary.morphCount === 0) continue
-        const items = (await api.capsule.morphList(
-          sessionId,
-          candidate.varPath
-        )) as MorphItem[]
+        const items = (await api.capsule.morphList(sessionId, candidate.varPath)) as MorphItem[]
         rows.push({
           varPath: candidate.varPath,
           fileName: candidate.fileName,
@@ -1192,7 +1207,11 @@ async function runMorphDupScan(): Promise<void> {
   try {
     const candidates = await listMorphCandidates()
     if (candidates.length === 0) return
-    morphDupProgress.value = { done: 0, total: candidates.length, current: candidates[0]?.fileName ?? '' }
+    morphDupProgress.value = {
+      done: 0,
+      total: candidates.length,
+      current: candidates[0]?.fileName ?? ''
+    }
     const byKey = new Map<string, MorphDupOccurrence[]>()
     let done = 0
     await mapConcurrent(candidates, 6, async (candidate) => {
@@ -1226,7 +1245,9 @@ async function runMorphDupScan(): Promise<void> {
       }
     })
 
-    const candidateGroups = [...byKey.entries()].filter(([, occurrences]) => occurrences.length >= 2)
+    const candidateGroups = [...byKey.entries()].filter(
+      ([, occurrences]) => occurrences.length >= 2
+    )
     const hashTasks = candidateGroups.flatMap(([key, occurrences]) =>
       occurrences.map((occurrence) => ({ key, occurrence }))
     )
@@ -1333,6 +1354,11 @@ const classifySelectedMoves = computed(() =>
 const classifySelectedBytes = computed(() =>
   classifySelectedMoves.value.reduce((sum, move) => sum + move.sizeBytes, 0)
 )
+
+/** 点击分类行的「查看」：展开该分类的明细，再点一次收起。 */
+function toggleClassifyDetail(category: ClassifyCategory): void {
+  classifyDetail.value = classifyDetail.value === category ? null : category
+}
 const classifyDetailMoves = computed(() =>
   classifyDetail.value
     ? (classifyPlan.value?.moves ?? []).filter((move) => move.category === classifyDetail.value)
@@ -1356,8 +1382,7 @@ function replanClassify(): void {
     classifyPlan.value = null
     return
   }
-  const threshold =
-    typeof classifyThreshold.value === 'number' ? classifyThreshold.value : 0.8
+  const threshold = typeof classifyThreshold.value === 'number' ? classifyThreshold.value : 0.8
   const plan = buildClassifyPlan(
     classifyInputs.value,
     `${root.replace(/[\\/]+$/, '')}/AddonPackages`,
@@ -1374,7 +1399,10 @@ function replanClassify(): void {
     const present = new Set(plan.categories.map((entry) => entry.category))
     classifyChecked.value = classifyChecked.value.filter((category) => present.has(category))
   }
-  if (classifyDetail.value && !plan.categories.some((entry) => entry.category === classifyDetail.value)) {
+  if (
+    classifyDetail.value &&
+    !plan.categories.some((entry) => entry.category === classifyDetail.value)
+  ) {
     classifyDetail.value = null
   }
 }
@@ -1475,9 +1503,7 @@ async function performClassifyApply(
       }
     }
     if (result.ledgerWarning) {
-      message.warning(
-        t('pages.sweep.classifyLedgerWarning', { message: result.ledgerWarning })
-      )
+      message.warning(t('pages.sweep.classifyLedgerWarning', { message: result.ledgerWarning }))
     } else if (result.failed.length > 0) {
       message.warning(
         t('pages.sweep.classifyResultPartial', {
@@ -1605,8 +1631,7 @@ async function loadClassifyLedger(): Promise<void> {
     }
     const raw = await api.fs.readTextFile(path)
     const parsed = JSON.parse(raw) as ClassifyLedger
-    classifyLedger.value =
-      parsed?.version === 1 && Array.isArray(parsed.moves) ? parsed : null
+    classifyLedger.value = parsed?.version === 1 && Array.isArray(parsed.moves) ? parsed : null
   } catch {
     // 台账损坏/被占用不影响分析；撤销按钮不出现即可。
     classifyLedger.value = null
@@ -1635,9 +1660,7 @@ async function performUndoClassify(): Promise<void> {
         classifyLedger.value = null
         message.success(t('pages.sweep.classifyUndoDone', { n: 0 }))
       } else {
-        message.warning(
-          t('pages.sweep.classifyUndoBlocked', { n: blocked + missing })
-        )
+        message.warning(t('pages.sweep.classifyUndoBlocked', { n: blocked + missing }))
       }
       return
     }
@@ -1881,7 +1904,9 @@ async function runAutoSelect(): Promise<void> {
     autoRunning.value = false
   }
 }
-const fileByPath = computed(() => new Map(libraryStore.result?.files.map((file) => [file.filePath, file])))
+const fileByPath = computed(
+  () => new Map(libraryStore.result?.files.map((file) => [file.filePath, file]))
+)
 const deletionPaths = computed(() => {
   try {
     return collectDuplicateDeletionPaths(
@@ -2074,7 +2099,9 @@ watch(
             :disabled="!hasRoot"
             @click="startScan"
           >
-            <template #icon><NIcon :size="15"><AppIcon name="search" /></NIcon></template>
+            <template #icon
+              ><NIcon :size="15"><AppIcon name="search" /></NIcon
+            ></template>
             {{ t('pages.sweep.scanStart') }}
           </NButton>
           <NButton class="sweep__scan-scope" :disabled="!hasRoot" @click="showScanScope = true">
@@ -2092,7 +2119,9 @@ watch(
           :disabled="selectedFileCount === 0"
           @click="confirmDelete"
         >
-          <template #icon><NIcon :size="15"><AppIcon name="trash" /></NIcon></template>
+          <template #icon
+            ><NIcon :size="15"><AppIcon name="trash" /></NIcon
+          ></template>
           {{ t('pages.sweep.deleteSelectedShort') }}
         </NButton>
       </div>
@@ -2117,7 +2146,9 @@ watch(
             ]"
           />
           <NButton @click="showTolerance = true">
-            <template #icon><NIcon :size="15"><AppIcon name="sliders" /></NIcon></template>
+            <template #icon
+              ><NIcon :size="15"><AppIcon name="sliders" /></NIcon
+            ></template>
             {{ t('pages.sweep.modifyTolerance') }}
           </NButton>
           <div class="sweep__filter-spacer" />
@@ -2141,7 +2172,9 @@ watch(
           :percent="progressPercent"
           :done="progress.done"
           :total="progress.total ?? undefined"
-          :label="progress.phase === 'hashing' ? t('pages.sweep.hashing') : t('pages.sweep.scanning')"
+          :label="
+            progress.phase === 'hashing' ? t('pages.sweep.hashing') : t('pages.sweep.scanning')
+          "
           :current="progress.current"
           :stop-text="t('pages.sweep.stopScan')"
           @stop="libraryStore.cancel()"
@@ -2164,7 +2197,11 @@ watch(
                     :bordered="false"
                     :type="group.type === 'identical' ? 'default' : 'warning'"
                   >
-                    {{ group.type === 'identical' ? t('pages.sweep.typeIdentical') : t('pages.sweep.typeConflict') }}
+                    {{
+                      group.type === 'identical'
+                        ? t('pages.sweep.typeIdentical')
+                        : t('pages.sweep.typeConflict')
+                    }}
                   </NTag>
                   <span class="sweep__morph-filename">{{ group.files[0]?.fileName }}</span>
                 </span>
@@ -2204,7 +2241,11 @@ watch(
                 <span class="sweep__occ-meta">
                   <span class="sweep__occ-size vt-num">{{ fileSize(file) }}</span>
                   <span class="sweep__occ-hint">
-                    {{ file.filePath === group.keeperPath ? t('pages.sweep.keep') : t('pages.sweep.setKeeper') }}
+                    {{
+                      file.filePath === group.keeperPath
+                        ? t('pages.sweep.keep')
+                        : t('pages.sweep.setKeeper')
+                    }}
                   </span>
                 </span>
               </button>
@@ -2319,7 +2360,9 @@ watch(
             </div>
             <div v-for="(dir, index) in autoSettings.saveDirs" :key="dir" class="sweep__dir-item">
               <span class="sweep__dir-path" :title="dir">{{ dir }}</span>
-              <button type="button" class="sweep__dir-remove" @click="removeDir('save', index)">×</button>
+              <button type="button" class="sweep__dir-remove" @click="removeDir('save', index)">
+                ×
+              </button>
             </div>
           </div>
           <div class="sweep__option">
@@ -2335,13 +2378,11 @@ watch(
                 {{ t('pages.sweep.autoAddDir') }}
               </NButton>
             </div>
-            <div
-              v-for="(dir, index) in autoSettings.deleteDirs"
-              :key="dir"
-              class="sweep__dir-item"
-            >
+            <div v-for="(dir, index) in autoSettings.deleteDirs" :key="dir" class="sweep__dir-item">
               <span class="sweep__dir-path" :title="dir">{{ dir }}</span>
-              <button type="button" class="sweep__dir-remove" @click="removeDir('delete', index)">×</button>
+              <button type="button" class="sweep__dir-remove" @click="removeDir('delete', index)">
+                ×
+              </button>
             </div>
           </div>
           <p class="sweep__hint">{{ t('pages.sweep.autoSelectHint') }}</p>
@@ -2387,10 +2428,16 @@ watch(
             :disabled="!hasRoot"
             @click="loadOldVersions"
           >
-            <template #icon><NIcon :size="15"><AppIcon name="search" /></NIcon></template>
+            <template #icon
+              ><NIcon :size="15"><AppIcon name="search" /></NIcon
+            ></template>
             {{ t('pages.sweep.scanStart') }}
           </NButton>
-          <NButton class="sweep__scan-scope" :disabled="!hasRoot" @click="showOldScanOptions = true">
+          <NButton
+            class="sweep__scan-scope"
+            :disabled="!hasRoot"
+            @click="showOldScanOptions = true"
+          >
             {{ t('pages.sweep.scanOptions') }}
           </NButton>
           <span class="sweep__scope-inline">
@@ -2459,11 +2506,7 @@ watch(
                     </div>
 
                     <div class="sweep__old-rows">
-                      <div
-                        v-for="row in group.versions"
-                        :key="row.filePath"
-                        class="sweep__old-row"
-                      >
+                      <div v-for="row in group.versions" :key="row.filePath" class="sweep__old-row">
                         <NCheckbox
                           :checked="oldSelected.includes(row.filePath)"
                           :aria-label="row.fileName"
@@ -2736,13 +2779,7 @@ watch(
             <NButton v-if="!unusedSearchText" size="small" @click="openUnusedSearch">
               {{ t('pages.sweep.unusedSearch') }}
             </NButton>
-            <NButton
-              v-else
-              size="small"
-              secondary
-              type="primary"
-              @click="clearUnusedSearch"
-            >
+            <NButton v-else size="small" secondary type="primary" @click="clearUnusedSearch">
               {{ t('pages.sweep.unusedSearchActive', { text: unusedSearchText }) }}
             </NButton>
             <NSelect
@@ -2904,7 +2941,9 @@ watch(
             >
               {{ t('pages.sweep.scanStart') }}
             </NButton>
-            <NButton secondary @click="showWhitelist = true">{{ t('pages.sweep.morphWhitelist', { n: morphWhitelist.length }) }}</NButton>
+            <NButton secondary @click="showWhitelist = true">{{
+              t('pages.sweep.morphWhitelist', { n: morphWhitelist.length })
+            }}</NButton>
           </div>
         </div>
       </Panel>
@@ -2925,17 +2964,24 @@ watch(
             <div class="sweep__morph-row">
               <button type="button" class="sweep__morph-main" @click="toggleMorph(row.varPath)">
                 <span class="sweep__morph-title">
-                  <NTag v-if="row.summary.isMorphOnly" size="small" :bordered="false" type="success">
+                  <NTag
+                    v-if="row.summary.isMorphOnly"
+                    size="small"
+                    :bordered="false"
+                    type="success"
+                  >
                     {{ t('pages.sweep.morphOnly') }}
                   </NTag>
                   <span class="sweep__morph-filename">{{ row.fileName }}</span>
                 </span>
                 <span class="sweep__morph-path">
-                  {{ t('pages.sweep.morphBreakdown', {
-                    female: row.summary.byGender.female,
-                    male: row.summary.byGender.male,
-                    other: row.summary.byGender.other
-                  }) }}
+                  {{
+                    t('pages.sweep.morphBreakdown', {
+                      female: row.summary.byGender.female,
+                      male: row.summary.byGender.male,
+                      other: row.summary.byGender.other
+                    })
+                  }}
                 </span>
               </button>
               <div class="sweep__morph-count vt-num">{{ row.summary.morphCount }}</div>
@@ -2988,14 +3034,12 @@ watch(
               :disabled="!hasRoot"
               @click="runMorphDupScan"
             >
-              <template #icon><NIcon :size="15"><AppIcon name="search" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="15"><AppIcon name="search" /></NIcon
+              ></template>
               {{ t('pages.sweep.scanStart') }}
             </NButton>
-            <NButton
-              class="sweep__scan-scope"
-              :disabled="!hasRoot"
-              @click="showScanScope = true"
-            >
+            <NButton class="sweep__scan-scope" :disabled="!hasRoot" @click="showScanScope = true">
               {{ t('pages.sweep.scanScope') }}
               {{ t('pages.sweep.scopeSelectedPrefix') }}
               <span class="sweep__scope-num vt-num">{{ effectiveScanRoots.length }}</span>
@@ -3225,11 +3269,7 @@ watch(
             <span class="sweep__classify-precision">
               {{ t('pages.sweep.classifyPrecision', { n: Math.round(category.precision * 100) }) }}
             </span>
-            <NButton
-              text
-              size="tiny"
-              @click="classifyDetail = classifyDetail === category.category ? null : category.category"
-            >
+            <NButton text size="tiny" @click="toggleClassifyDetail(category.category)">
               {{ t('pages.sweep.classifyView') }}
             </NButton>
           </div>
@@ -3438,7 +3478,7 @@ watch(
       </div>
       <template #footer>
         <div class="sweep__tolerance-footer">
-          <NButton size="small" type="primary" @click="pickOldOne(); showOldRules = false">
+          <NButton size="small" type="primary" @click="pickOldOneAndCloseRules">
             {{ t('pages.sweep.oldPickOne') }}
           </NButton>
           <NButton size="small" @click="showOldRules = false">
@@ -3870,7 +3910,9 @@ watch(
   background: var(--vt-bg-modal);
   border: 1px solid var(--vt-border);
   border-radius: var(--vt-radius-md);
-  transition: border-color 0.2s ease, background-color 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease;
 }
 
 .sweep__occ:focus-visible {
@@ -4021,7 +4063,6 @@ watch(
   color: var(--vt-text-tertiary);
   background: var(--vt-bg-panel);
 }
-
 
 /* ── 原版清理页版面（U23） ── */
 .sweep__scanbar {
@@ -4756,5 +4797,4 @@ watch(
 .sweep__dup-filter {
   width: 160px;
 }
-
 </style>

@@ -3,7 +3,13 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { readdir } from 'node:fs/promises'
 import { app, nativeTheme, shell } from 'electron'
-import { CHANNEL, AppError, ERROR_CODE, type AppVersions, type ReleaseInfo } from '@vamtidy/contracts'
+import {
+  CHANNEL,
+  AppError,
+  ERROR_CODE,
+  type AppVersions,
+  type ReleaseInfo
+} from '@vamtidy/contracts'
 import { handle } from './router'
 import { getStore, isAllowedKey } from '../store'
 import { STORE_KEY } from '@vamtidy/contracts'
@@ -91,7 +97,6 @@ export function registerAppHandlers(): void {
       throw err
     }
   })
-
 
   handle(CHANNEL.appQuit, () => {
     app.quit()
@@ -270,7 +275,11 @@ export function registerAppHandlers(): void {
 
 function assertKey(key: string): void {
   if (!isAllowedKey(key)) {
-    throw new AppError(ERROR_CODE.invalidArgument, `未声明的配置键：${key}`, '配置键必须在 contracts 中登记')
+    throw new AppError(
+      ERROR_CODE.invalidArgument,
+      `未声明的配置键：${key}`,
+      '配置键必须在 contracts 中登记'
+    )
   }
 }
 

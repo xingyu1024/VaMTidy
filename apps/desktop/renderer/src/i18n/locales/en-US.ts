@@ -141,7 +141,8 @@ export default {
       detectingLaunch: 'Detecting launch file…',
       selectLaunchFile: 'Select launch file',
       launchingTarget: 'Launching',
-      launchMissing: 'No VaM executable found. Select an .exe, .bat or .cmd file in launch settings.',
+      launchMissing:
+        'No VaM executable found. Select an .exe, .bat or .cmd file in launch settings.',
       launchStarted: 'VaM launch requested',
       carousel: {
         label: 'Highlights',
@@ -149,10 +150,12 @@ export default {
         next: 'Next slide',
         goTo: 'Slide {number}',
         guideTitle: 'Tidy your library, then jump into VaM',
-        guideBody: 'Manage library roots and common folders so every launch starts with the content you need.',
+        guideBody:
+          'Manage library roots and common folders so every launch starts with the content you need.',
         guideAction: 'About VaMTidy',
         foldersTitle: 'Your folders, one click away',
-        foldersBody: 'Keep packages, screenshots and presets on the Start page and spend less time searching.',
+        foldersBody:
+          'Keep packages, screenshots and presets on the Start page and spend less time searching.',
         foldersAction: 'Manage library'
       },
       announcements: {
@@ -160,9 +163,11 @@ export default {
         source: 'Local product announcements',
         sourceTag: 'Published',
         startPageTitle: 'A refreshed Start page',
-        startPageBody: 'Switch library roots, manage common folders and launch the game directly from Start.',
+        startPageBody:
+          'Switch library roots, manage common folders and launch the game directly from Start.',
         localTitle: 'Your library stays on this device',
-        localBody: 'Library scans and file organization run locally. Your resource files are never uploaded.'
+        localBody:
+          'Library scans and file organization run locally. Your resource files are never uploaded.'
       },
       folders: {
         label: 'Common folders',
@@ -243,7 +248,8 @@ export default {
       selectAll: 'Select all',
       emptyGroup: 'No schemes in this group',
       emptyScheme: 'No launch schemes yet',
-      emptySchemeHint: 'Create a scheme, then pick packages on the left to build an on-demand launch link.',
+      emptySchemeHint:
+        'Create a scheme, then pick packages on the left to build an on-demand launch link.',
       selectedSchemes: 'Selected ({n})',
       generateLink: 'Generate link',
       clearAll: 'Clear all',
@@ -278,7 +284,8 @@ export default {
       },
       env: {
         admin: 'Administrator rights',
-        adminHint: 'Creating symlinks needs administrator rights; without them on-demand launch falls back to copying.',
+        adminHint:
+          'Creating symlinks needs administrator rights; without them on-demand launch falls back to copying.',
         ntfs: 'NTFS volume',
         ntfsHint: 'Symlinks require NTFS; other volumes can only use copy mode.',
         notNtfs: 'The library volume is not NTFS; symlinks cannot be created',
@@ -337,7 +344,8 @@ export default {
       trendSize: 'Total size',
       trendDup: 'Duplicates',
       trendEmpty: 'No snapshots yet',
-      trendHint: 'A snapshot is recorded after each scan; identical consecutive results are skipped.',
+      trendHint:
+        'A snapshot is recorded after each scan; identical consecutive results are skipped.',
       goCollection: 'Go to collections',
       totalVars: 'Total VARs',
       totalSize: 'Total size',
@@ -377,9 +385,10 @@ export default {
       upToDate: 'Up to date',
       releaseNotes: 'Release notes',
       checkFailed: 'Check failed',
-      githubHint: 'This page shows version info from the GitHub release page; for the full history see',
+      githubHint:
+        'This page shows version info from the GitHub release page; for the full history see',
       githubLink: 'the GitHub release page',
-      viewOnGithub: 'View on GitHub',
+      viewOnGithub: 'View on GitHub'
     },
     libraryDir: {
       title: 'My Library',
@@ -476,7 +485,8 @@ export default {
       empty: 'No VAR packages found',
       emptyHint: 'Make sure the AddonPackages folder under your library root contains .var files.',
       syncPartial: 'Indexed {total} packages, {failed} failed to read (names kept)',
-      syncSummary: 'Index {total} · added {added} · updated {updated} · removed {removed} · skipped {skipped}',
+      syncSummary:
+        'Index {total} · added {added} · updated {updated} · removed {removed} · skipped {skipped}',
       addToCollection: 'Add to collection',
       noCollections: 'No collections',
       filterCollection: 'Filter collection',
@@ -615,7 +625,8 @@ export default {
         importHint: 'Restore collections and groups from a JSON backup made by this tool.',
         importAction: 'Import backup',
         fromDemand: 'Import from On-Demand Launch',
-        fromDemandHint: 'Convert on-demand launch plans into collections (one collection per plan).',
+        fromDemandHint:
+          'Convert on-demand launch plans into collections (one collection per plan).',
         fromDemandAction: 'Import',
         export: 'Export',
         import: 'Import',
@@ -816,12 +827,14 @@ export default {
       step1Title: 'Source',
       step1Sub: 'Add packages or resolve dependencies from a preset',
       step1EmptyTitle: 'Start by adding a package or preset',
-      step1EmptyHint: 'Pick .var packages needing dependencies, or a preset to merge its referenced package names.',
+      step1EmptyHint:
+        'Pick .var packages needing dependencies, or a preset to merge its referenced package names.',
       step2Title: 'Configure scan',
       step2Sub: 'Set a folder to search for dependencies',
       step2H3: 'Search locally',
       step2Total: 'Total dependencies',
-      step2Usage: 'Usage: 1. pick sources above; 2. set the scan folder; 3. set the import folder and click Import.',
+      step2Usage:
+        'Usage: 1. pick sources above; 2. set the scan folder; 3. set the import folder and click Import.',
       scanPath: 'Scan folder:',
       importPath: 'Import folder:',
       setPath: 'Set folder',
@@ -833,7 +846,8 @@ export default {
       selectedPackages: 'Selected packages',
       selectedPresets: 'Selected presets (resolved together)',
       matchedDepsCount: '{n} matched dependencies',
-      importUnderScan: 'The import folder is inside the scan folder. Make sure it will not copy files into itself; using an independent folder such as VaM AddonPackages is recommended.',
+      importUnderScan:
+        'The import folder is inside the scan folder. Make sure it will not copy files into itself; using an independent folder such as VaM AddonPackages is recommended.',
       importSamePath: 'Scan folder and import folder cannot be the same',
       importSelectSourceFirst: 'Select packages or presets in "Source" first',
       importNeedPaths: 'Set the scan folder and import folder first',
@@ -842,7 +856,8 @@ export default {
       importConfirmTitle: 'Confirm local import',
       importProgressTitle: 'Importing',
       importDoneTitle: 'Import complete',
-      importConfirmBody: 'Will match and copy {files} .var files from the scan folder; {existing} targets already exist.',
+      importConfirmBody:
+        'Will match and copy {files} .var files from the scan folder; {existing} targets already exist.',
       importExisting: 'Exists',
       importSkipExisting: 'Skip existing files',
       importOverwrite: 'Overwrite existing files',
@@ -877,7 +892,8 @@ export default {
       depsCount: '{n} dependencies not found in scanned folders',
       depsEmpty: 'No missing dependencies',
       depsEmptyHint: 'Imported .var files are compared against the existing library.',
-      depsSessionFailed: 'Could not start a dependency session: enable dependency scanning in Settings first.',
+      depsSessionFailed:
+        'Could not start a dependency session: enable dependency scanning in Settings first.',
       depsAllPresent: 'All {n} referenced packages are present.',
       depsFound: '{n} missing dependencies found.',
       depsExported: 'Missing list exported.',
@@ -900,7 +916,8 @@ export default {
         missing: 'Find missing dependencies'
       },
       emptyTitle: 'Start by adding a package or preset',
-      emptyHint: 'Click "Add package" or "Add preset"; the selection becomes the starting point and dependency analysis begins automatically.',
+      emptyHint:
+        'Click "Add package" or "Add preset"; the selection becomes the starting point and dependency analysis begins automatically.',
       addVar: 'Add package',
       addPreset: 'Add preset',
       unsureHint: 'Not sure which packages miss dependencies?',
@@ -966,7 +983,8 @@ export default {
       duplicateGroups: '{n} cross-package groups',
       duplicateExtra: '{n} extra entries',
       duplicateSamePackage: '{n} same-package dual-gender groups (excluded)',
-      duplicateHint: 'Whole packages only: entries cannot be deleted inside a ZIP. Detection only; no deletion here.',
+      duplicateHint:
+        'Whole packages only: entries cannot be deleted inside a ZIP. Detection only; no deletion here.',
       noDuplicates: 'No duplicate uid across packages',
       caseVariants: '{n} case variants',
       duplicatePackages: '{n} packages',
@@ -976,7 +994,8 @@ export default {
       usageUsed: 'Used {used} / {known}',
       usageUnused: '{n} never used',
       usageMissing: '{n} missing references',
-      usageHint: 'Usage counts local .vap presets under Custom/Atom/Person/Clothing; scene refs are handled by the dependency page.',
+      usageHint:
+        'Usage counts local .vap presets under Custom/Atom/Person/Clothing; scene refs are handled by the dependency page.',
       noPresets: 'No local clothing presets',
       noPresetsHint: 'Place .vap files under Custom/Atom/Person/Clothing to see them here.',
       presetRefs: '{n} references',
@@ -986,13 +1005,15 @@ export default {
       refUsed: 'Present in library',
       textureCount: '{n} texture-only directories',
       textureMatched: '{n} with same-name matches',
-      textureHint: 'These directories have no .vam/.vaj; they are texture overrides, excluded from clothing totals.',
+      textureHint:
+        'These directories have no .vam/.vaj; they are texture overrides, excluded from clothing totals.',
       noTexturePacks: 'No texture-only override directories',
       findMatch: 'Find matches ({n})',
       moreMatches: '{n} more matches',
       sizeTotal: 'Clothing entries total {size}',
       sizeFiles: 'Top {n} files',
-      sizeHint: 'Counts central-directory entries under Custom/Clothing in indexed VARs; sizes are uncompressed.',
+      sizeHint:
+        'Counts central-directory entries under Custom/Clothing in indexed VARs; sizes are uncompressed.',
       sizeKind: 'Kind',
       sizeCount: 'Files',
       sizeBytes: 'Size',
@@ -1020,8 +1041,7 @@ export default {
       scanAll: 'Scan all clothing',
       scanProgress: 'Scanning {done}/{total}',
       scanUpToDate: 'Clothing index is up to date',
-      warn:
-        'Clothing management is not fully finished yet. Feel free to try it out; suggestions are welcome.',
+      warn: 'Clothing management is not fully finished yet. Feel free to try it out; suggestions are welcome.',
       tagFilterTitle: 'Tag filter',
       selectedTags: 'Selected: {n} tags',
       clearAllFilters: 'Clear all filters',
@@ -1087,8 +1107,7 @@ export default {
         title: 'Loose clothing on disk',
         count: '{n} loose items',
         invalid: '{n} .vam files failed to parse',
-        hint:
-          'Loose clothing lives directly under the game folder Custom/Clothing, not inside VARs. Sizes are measured on disk and never enter the VAR index.',
+        hint: 'Loose clothing lives directly under the game folder Custom/Clothing, not inside VARs. Sizes are measured on disk and never enter the VAR index.',
         empty: 'No loose clothing',
         emptyHint: 'No .vam under Custom/Clothing/<gender>/<author>/<item>/.',
         noRoot: 'Set a library root before scanning loose clothing',
@@ -1115,13 +1134,15 @@ export default {
       filterDiff: 'Filter diff',
       filterAll: 'All',
       toleranceLabel: 'Allowed size difference',
-      toleranceHint: 'Copies within this ratio still count as identical and can be auto-selected; default 0%.',
+      toleranceHint:
+        'Copies within this ratio still count as identical and can be auto-selected; default 0%.',
       modifyTolerance: 'Tolerance',
       autoSelectStart: 'Auto select',
       selectRulesNeedScan: 'Scan first to use auto-select',
       selectRules: 'Rules',
       dupEmptyTitle: 'Click "Start scan" to find duplicate packages',
-      dupEmptyHint1: 'Results are grouped by filename; identical copies can be auto-selected, partial matches need rules or manual review.',
+      dupEmptyHint1:
+        'Results are grouped by filename; identical copies can be auto-selected, partial matches need rules or manual review.',
       dupEmptyHint2: 'Set scope and auto-select rules under "Scan scope" and "Rules".',
       unusedStep1: 'Find unused packages in these library folders:',
       unusedStep2: 'Count usage from packages in these library folders:',
@@ -1135,7 +1156,8 @@ export default {
       unusedResultTitle: 'Results',
       unusedSelectAllResults: 'Select all results',
       unusedSelectAllTooltip: 'Select all results under the current filters',
-      unusedSelectAllDisabledTooltip: 'Apply a filter first to enable select-all and avoid accidental deletion',
+      unusedSelectAllDisabledTooltip:
+        'Apply a filter first to enable select-all and avoid accidental deletion',
       unusedInvert: 'Invert',
       unusedInvertTooltip: 'Invert the current results',
       unusedDeselectAll: 'Deselect all',
@@ -1157,8 +1179,10 @@ export default {
       unusedSearchPlaceholder: 'Search package name',
       unusedDeleteTitle: 'Confirm deletion',
       unusedDeleteWarningTitle: 'Important warning',
-      unusedDeleteWarning: 'Packages that are not required may still be useful; review carefully before deleting.',
-      unusedDeleteConfirm: 'These packages will be moved to the recycle bin. {n} selected. Continue?',
+      unusedDeleteWarning:
+        'Packages that are not required may still be useful; review carefully before deleting.',
+      unusedDeleteConfirm:
+        'These packages will be moved to the recycle bin. {n} selected. Continue?',
       unusedDeleteConfirmAction: 'Delete',
       unusedMoveTitle: 'Move files in bulk',
       unusedMoveHint: 'Choose the target library folder; selected files will be moved there',
@@ -1209,7 +1233,8 @@ export default {
       morphThresholdHint: 'Packages above this count are listed',
       morphWhitelist: 'Whitelist ({n})',
       morphEmptyTitle: 'Click "Start scan" to count morphs',
-      morphEmptyHint1: 'Scans every indexed .var package, counting .vmi morph files and analysing preload config',
+      morphEmptyHint1:
+        'Scans every indexed .var package, counting .vmi morph files and analysing preload config',
       morphEmptyHint2: 'Needs network for the decision algorithm; large libraries may take minutes',
       morphRootFailed: 'Failed to scan library folder {root}; skipped',
       morphDupScanning: 'Scanning duplicate morphs',
@@ -1229,8 +1254,10 @@ export default {
         other: 'Other'
       },
       morphDupEmptyTitle: 'Click "Start scan" to find duplicate morphs',
-      morphDupEmptyHint1: 'Finds byte-identical redundant copies and same-name conflicts that can break looks.',
-      morphDupEmptyHint2: 'Use "Scan scope" to pick library folders; whitelisted names are ignored.',
+      morphDupEmptyHint1:
+        'Finds byte-identical redundant copies and same-name conflicts that can break looks.',
+      morphDupEmptyHint2:
+        'Use "Scan scope" to pick library folders; whitelisted names are ignored.',
       scopeTitle: 'Scan scope',
       scopeHint: 'Pick library folders for this scan; empty falls back to the active library root.',
       scopeEmpty: 'No library root configured yet.',
@@ -1252,8 +1279,10 @@ export default {
       classifyThresholdHint: 'Packages below the threshold stay put; default 0.80.',
       classifyAnalyze: 'Analyze',
       classifyAnalyzing: 'Reading package entries',
-      classifyAnalyzingHint: 'Reads the central directory only; unreadable packages are listed separately.',
-      classifyNoMoveHint: 'Nothing moves until you confirm; existing targets are never overwritten.',
+      classifyAnalyzingHint:
+        'Reads the central directory only; unreadable packages are listed separately.',
+      classifyNoMoveHint:
+        'Nothing moves until you confirm; existing targets are never overwritten.',
       classifySummary: '{n} packages selected · {size}',
       classifyExport: 'Export plan JSON',
       classifyExported: 'Plan exported.',
@@ -1269,10 +1298,12 @@ export default {
       classifyPreviewEmpty: 'The dry run found nothing it can move.',
       classifyUndo: 'Undo last run ({n})',
       classifyUndoTitle: 'Undo last organize run',
-      classifyUndoConfirm: 'Move {n} packages back to their previous paths? Existing files are never overwritten.',
+      classifyUndoConfirm:
+        'Move {n} packages back to their previous paths? Existing files are never overwritten.',
       classifyUndoAction: 'Undo moves',
       classifyUndoDone: 'Restored {n} packages; library index refreshed.',
-      classifyUndoPartial: 'Restored {n}; {failed} could not move. The ledger is kept so you can retry.',
+      classifyUndoPartial:
+        'Restored {n}; {failed} could not move. The ledger is kept so you can retry.',
       classifyUndoBlocked: 'The original paths of {n} packages are occupied; nothing was undone.',
       classifyUndoFailed: 'Undo failed: {message}',
       classifyLedgerWarning: 'Files moved, but the ledger could not be written: {message}',
@@ -1329,10 +1360,12 @@ export default {
       scanOptions: 'Scan options',
       optionOldVersions: 'Scan older versions',
       optionDependencies: 'Check dependencies',
-      optionDependenciesHint: 'Keep at least one copy of every creator and package combination before deleting',
+      optionDependenciesHint:
+        'Keep at least one copy of every creator and package combination before deleting',
       resultPanel: 'Results',
       autoSelectTitle: 'Auto select',
-      autoSelectHint: 'Trim to save dirs, drop delete-dir candidates, then decide by size and path order.',
+      autoSelectHint:
+        'Trim to save dirs, drop delete-dir candidates, then decide by size and path order.',
       autoSelectRun: 'Auto-select keepers',
       autoSelectDone: 'Selected keepers for {n} groups and checked them',
       autoSize: 'Size preference',
@@ -1363,7 +1396,8 @@ export default {
       keep: 'Kept',
       setKeeper: 'Keep this copy',
       scanPartial: 'Scan finished, but {n} folders or files could not be read',
-      skippedSymlinks: 'Skipped {n} symlinked folders; symlinked files count toward statistics but are excluded from deletion',
+      skippedSymlinks:
+        'Skipped {n} symlinked folders; symlinked files count toward statistics but are excluded from deletion',
       deleteSuccess: 'Deleted {deleted} files',
       deletePartial: 'Deleted {deleted} files; {failed} failed',
       confirmDeleteTitle: 'Confirm deletion',
@@ -1399,7 +1433,8 @@ export default {
         colStatus: 'Status',
         colPath: 'Path',
         colSize: 'Size',
-        identicalContent: 'Entry contents match; differences likely come from ZIP packaging (compression, timestamps)',
+        identicalContent:
+          'Entry contents match; differences likely come from ZIP packaging (compression, timestamps)',
         fullyIdentical: 'Both packages are identical',
         crcHint: 'Compared by ZIP central-directory size and CRC32; no extraction',
         loading: 'Comparing…',
@@ -1509,7 +1544,8 @@ export default {
       jumpTo: 'Go to',
       deleteHint: 'Deleting .fav / .hide reference files does not delete the VAR itself.',
       deleted: 'Deleted {n} reference files',
-      emptyHint: 'After you favorite or hide packages inside VaM, the matching .fav / .hide files appear here.'
+      emptyHint:
+        'After you favorite or hide packages inside VaM, the matching .fav / .hide files appear here.'
     },
     setting: {
       title: 'Settings',
@@ -1539,17 +1575,22 @@ export default {
       dependencyModeFallback: 'Partial',
       dependencyModeFull: 'Full',
       dependencyModeOffHint: 'Match by package name only, ignoring dependency relations. Fastest.',
-      dependencyModeFallbackHint: 'Match by package version first, fall back to name matching. Medium speed.',
-      dependencyModeFullHint: 'Match by version first, fall back to scanning all package files. Slowest.',
+      dependencyModeFallbackHint:
+        'Match by package version first, fall back to name matching. Medium speed.',
+      dependencyModeFullHint:
+        'Match by version first, fall back to scanning all package files. Slowest.',
       resetDefaults: 'Reset to defaults',
-      resetDefaultsHint: 'Resets theme, language, download and dependency preferences. No files are deleted.',
+      resetDefaultsHint:
+        'Resets theme, language, download and dependency preferences. No files are deleted.',
       resetDefaultsDone: 'Defaults restored',
       logAndDiag: 'Logs & diagnostics',
       logAndDiagHint: 'Open the local log folder to troubleshoot problems.',
       openLogs: 'Open log folder',
-      dataManagementHint: 'Index data lives in IndexedDB (same databases and tables as 1.2.2). Clearing requires a rescan to repopulate lists; settings are unaffected.',
+      dataManagementHint:
+        'Index data lives in IndexedDB (same databases and tables as 1.2.2). Clearing requires a rescan to repopulate lists; settings are unaffected.',
       clearPackages: 'Clear package index',
-      clearPackagesHint: 'Deletes VAR index and dependency records, then rescans the active library root.',
+      clearPackagesHint:
+        'Deletes VAR index and dependency records, then rescans the active library root.',
       clearPresets: 'Clear preset index',
       clearPresetsHint: 'Deletes scanned preset records; the preset page will rescan next time.',
       clearCollections: 'Clear collections & plans',
@@ -1586,11 +1627,26 @@ export default {
       checkUpdate: 'Check for updates',
       highlights: 'Highlights',
       features: {
-        demand: { title: 'On-Demand Launch', desc: 'Load only what you need for a lighter, faster start.' },
-        library: { title: 'Library & Var', desc: 'Browse, filter and organize library folders and Var packages.' },
-        download: { title: 'Downloads', desc: 'Fetch resources and dependencies with centralized progress.' },
-        preset: { title: 'Presets & Cleanup', desc: 'Preset dependency checks and duplicate cleanup made easy.' },
-        collection: { title: 'Collection Tags', desc: 'Create and tag collections to organize and find content.' },
+        demand: {
+          title: 'On-Demand Launch',
+          desc: 'Load only what you need for a lighter, faster start.'
+        },
+        library: {
+          title: 'Library & Var',
+          desc: 'Browse, filter and organize library folders and Var packages.'
+        },
+        download: {
+          title: 'Downloads',
+          desc: 'Fetch resources and dependencies with centralized progress.'
+        },
+        preset: {
+          title: 'Presets & Cleanup',
+          desc: 'Preset dependency checks and duplicate cleanup made easy.'
+        },
+        collection: {
+          title: 'Collection Tags',
+          desc: 'Create and tag collections to organize and find content.'
+        },
         statistics: { title: 'Statistics', desc: 'Insight into library size, usage and health.' }
       },
       versions: 'Versions',
@@ -1601,7 +1657,8 @@ export default {
       compliance: 'Compliance',
       legal: 'Legal',
       authorRole: 'Maintainer of this project',
-      copyright: 'Independent implementation. Interface and behavior are re-authored from publicly observable results.',
+      copyright:
+        'Independent implementation. Interface and behavior are re-authored from publicly observable results.',
       complianceText:
         'This software is an independent implementation. It reproduces publicly observable behavior and UI only, and contains no license checks, payments or private backend from the original.'
     }

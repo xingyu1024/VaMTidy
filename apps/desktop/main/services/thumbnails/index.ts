@@ -43,10 +43,7 @@ export function detectImageMime(buffer: Buffer): 'image/png' | 'image/jpeg' | nu
 let ready: Promise<{
   decodePng: (data: ArrayBuffer) => Promise<ImageData>
   decodeJpeg: (data: ArrayBuffer) => Promise<ImageData>
-  resize: (
-    data: ImageData,
-    options: { width: number; height: number }
-  ) => Promise<ImageData>
+  resize: (data: ImageData, options: { width: number; height: number }) => Promise<ImageData>
   encodeWebp: (data: ImageData, options: { quality: number }) => Promise<ArrayBuffer>
 }> | null = null
 
@@ -126,11 +123,14 @@ export async function compressThumbnail(
     const width = Math.max(1, Math.round(decoded.width * scale))
     const height = Math.max(1, Math.round(decoded.height * scale))
     // 已经够小就不放大（放大只会变大且更糊）
-    const resized =
-      scale < 1 ? await tools.resize(decoded, { width, height }) : decoded
+    const resized = scale < 1 ? await tools.resize(decoded, { width, height }) : decoded
 
     const encoded = await tools.encodeWebp(
-      { data: new Uint8ClampedArray(resized.data), width: resized.width, height: resized.height } as ImageData,
+      {
+        data: new Uint8ClampedArray(resized.data),
+        width: resized.width,
+        height: resized.height
+      } as ImageData,
       { quality: WEBP_QUALITY }
     )
     return {
@@ -191,7 +191,8 @@ export function pickThumbnailEntry(
   if (rootImage) return rootImage
 
   // 贴图关键词：这些名字在实测里大量重复出现，基本都是材质贴图而非预览图
-  const TEXTURE_RE = /(normal|_n\.|diffuse|_d\.|spec|mask|alpha|subdermal|eyes|limb|face|torso|heads?|mouth|teeth|tongue|nails?)/i
+  const TEXTURE_RE =
+    /(normal|_n\.|diffuse|_d\.|spec|mask|alpha|subdermal|eyes|limb|face|torso|heads?|mouth|teeth|tongue|nails?)/i
   const previews = images
     .filter((entry) => !TEXTURE_RE.test(entry.path))
     .sort((a, b) => a.path.localeCompare(b.path))

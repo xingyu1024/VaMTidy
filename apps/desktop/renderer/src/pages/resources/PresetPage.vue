@@ -194,7 +194,6 @@ const pendingUpdate = computed(() => {
   return local !== db ? { db, local } : null
 })
 
-
 const filtered = computed(() => {
   const q = keyword.value.trim().toLowerCase()
   const list = rows.value.filter((row) => {
@@ -312,8 +311,7 @@ function applyThumbnail(row: PresetRow, value: string): void {
 async function loadPageThumbnails(): Promise<void> {
   if (view.value !== 'card') return
   const pending = paged.value.filter(
-    (row) =>
-      row.thumbnail === undefined && !thumbnailLoading.has(thumbnailKey(row.id, row.mtime))
+    (row) => row.thumbnail === undefined && !thumbnailLoading.has(thumbnailKey(row.id, row.mtime))
   )
   if (pending.length === 0) return
   for (const row of pending) thumbnailLoading.add(thumbnailKey(row.id, row.mtime))
@@ -367,14 +365,11 @@ const columns = computed<DataTableColumns<PresetRow>>(() => [
         )
       }
       return row.missingDeps > 0
-        ? h(
-            DepsMissingPopover,
-            {
-              missing: row.missingList ?? [],
-              total: row.missingDeps,
-              onViewAll: () => openMissingDialog(row)
-            }
-          )
+        ? h(DepsMissingPopover, {
+            missing: row.missingList ?? [],
+            total: row.missingDeps,
+            onViewAll: () => openMissingDialog(row)
+          })
         : h(
             NTag,
             { size: 'small', type: 'success', bordered: false },
@@ -439,10 +434,7 @@ async function rescan(): Promise<void> {
     const errors = new Map<string, string>()
     await mapConcurrent(presetFiles, 3, async (file) => {
       try {
-        const result = (await api.capsule.presetDepsGet(
-          sessionId,
-          file
-        )) as DepParseResult
+        const result = (await api.capsule.presetDepsGet(sessionId, file)) as DepParseResult
         parsed.set(file, result)
       } catch (error) {
         errors.set(file, error instanceof Error ? error.message : String(error))
@@ -452,12 +444,15 @@ async function rescan(): Promise<void> {
     if (appStore.activeGameRoot !== root) return
     rows.value = details.map(({ file, size, mtime }) => {
       const result = parsed.get(file)
-      const missing = result
-        ? findMissingDependencies(result.dependencies, installedVarFiles)
-        : []
+      const missing = result ? findMissingDependencies(result.dependencies, installedVarFiles) : []
       return {
         id: file,
-        name: file.replace(/\\/g, '/').split('/').pop()?.replace(/\.(vap|json)$/i, '') ?? file,
+        name:
+          file
+            .replace(/\\/g, '/')
+            .split('/')
+            .pop()
+            ?.replace(/\.(vap|json)$/i, '') ?? file,
         category: presetCategoryFromPath(file),
         mtime,
         size,
@@ -581,7 +576,9 @@ async function exportSelected(): Promise<void> {
     if (!targetDir) return
     const result = await api.preset.copy(paths, targetDir)
     if (result.failed > 0) {
-      message.warning(t('pages.preset.exportPartial', { copied: result.copied, failed: result.failed }))
+      message.warning(
+        t('pages.preset.exportPartial', { copied: result.copied, failed: result.failed })
+      )
     } else {
       message.success(t('pages.preset.exportDone', { n: result.copied }))
     }
@@ -686,7 +683,6 @@ function rootName(path: string): string {
 const rootOptions = computed(() =>
   appStore.gameRoots.map((path) => ({ label: rootName(path), value: path }))
 )
-
 </script>
 
 <template>
@@ -723,7 +719,9 @@ const rootOptions = computed(() =>
           :disabled="!appStore.activeGameRoot"
           @click="rescan"
         >
-          <template #icon><NIcon :size="15"><AppIcon name="search" /></NIcon></template>
+          <template #icon
+            ><NIcon :size="15"><AppIcon name="search" /></NIcon
+          ></template>
           {{ t('pages.preset.scan') }}
         </NButton>
         <NButton
@@ -735,7 +733,9 @@ const rootOptions = computed(() =>
           :disabled="!appStore.activeGameRoot"
           @click="rescan"
         >
-          <template #icon><NIcon :size="15"><AppIcon name="refresh" /></NIcon></template>
+          <template #icon
+            ><NIcon :size="15"><AppIcon name="refresh" /></NIcon
+          ></template>
         </NButton>
       </div>
     </header>
@@ -753,12 +753,21 @@ const rootOptions = computed(() =>
               clearable
             />
             <NButton class="preset__search-btn" :aria-label="t('common.search')">
-              <template #icon><NIcon :size="16"><AppIcon name="search" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="16"><AppIcon name="search" /></NIcon
+              ></template>
             </NButton>
           </div>
-          <NButton secondary :aria-label="t('pages.preset.filterByDir')" @click="showDirFilter = true">
-            <template #icon><NIcon :size="15"><AppIcon name="folder" /></NIcon></template>
-            {{ t('pages.preset.filterByDir') }}<template v-if="dirPaths.size > 0">（{{ dirPaths.size }}）</template>
+          <NButton
+            secondary
+            :aria-label="t('pages.preset.filterByDir')"
+            @click="showDirFilter = true"
+          >
+            <template #icon
+              ><NIcon :size="15"><AppIcon name="folder" /></NIcon
+            ></template>
+            {{ t('pages.preset.filterByDir')
+            }}<template v-if="dirPaths.size > 0">（{{ dirPaths.size }}）</template>
           </NButton>
           <NCheckbox v-model:checked="onlyMissing" class="preset__only-missing">
             {{ t('pages.preset.onlyMissing') }}
@@ -779,7 +788,9 @@ const rootOptions = computed(() =>
             :aria-label="t('common.close')"
             @click="selectedIds = []"
           >
-            <template #icon><NIcon :size="15"><AppIcon name="close" /></NIcon></template>
+            <template #icon
+              ><NIcon :size="15"><AppIcon name="close" /></NIcon
+            ></template>
           </NButton>
 
           <div class="preset__spacer" />
@@ -797,7 +808,9 @@ const rootOptions = computed(() =>
             :disabled="selectedIds.length === 0"
             @click="exportSelected"
           >
-            <template #icon><NIcon :size="15"><AppIcon name="export" /></NIcon></template>
+            <template #icon
+              ><NIcon :size="15"><AppIcon name="export" /></NIcon
+            ></template>
             {{ t('pages.preset.export') }}
           </NButton>
           <NButton
@@ -896,7 +909,9 @@ const rootOptions = computed(() =>
           </div>
 
           <div class="preset__head-row">
-            <span class="preset__total vt-num">{{ t('pages.preset.totalCount', { n: filtered.length }) }}</span>
+            <span class="preset__total vt-num">{{
+              t('pages.preset.totalCount', { n: filtered.length })
+            }}</span>
             <NPagination
               v-if="filtered.length > 0"
               v-model:page="page"
@@ -980,7 +995,11 @@ const rootOptions = computed(() =>
                       :total="item.missingDeps"
                       @view-all="openMissingDialog(item)"
                     />
-                    <span v-else-if="item.depError" class="preset__card-warn" :title="item.depError">
+                    <span
+                      v-else-if="item.depError"
+                      class="preset__card-warn"
+                      :title="item.depError"
+                    >
                       {{ t('pages.preset.depsError') }}
                     </span>
                     <span v-else-if="item.depMode === 'off'">{{ t('pages.preset.depsOff') }}</span>
@@ -1028,7 +1047,11 @@ const rootOptions = computed(() =>
       preset="card"
       :title="t('pages.preset.missingDialogTitle')"
       style="width: 520px"
-      @update:show="(value: boolean) => { if (!value) missingDialogRow = null }"
+      @update:show="
+        (value: boolean) => {
+          if (!value) missingDialogRow = null
+        }
+      "
     >
       <template v-if="missingDialogRow">
         <p class="preset__missing-name" :title="missingDialogRow.id">{{ missingDialogRow.name }}</p>
@@ -1038,7 +1061,10 @@ const rootOptions = computed(() =>
         <ul class="preset__missing-list">
           <li v-for="name in missingDialogRow.missingList ?? []" :key="name">{{ name }}</li>
         </ul>
-        <p v-if="missingDialogRow.missingDeps > (missingDialogRow.missingList?.length ?? 0)" class="preset__missing-more">
+        <p
+          v-if="missingDialogRow.missingDeps > (missingDialogRow.missingList?.length ?? 0)"
+          class="preset__missing-more"
+        >
           {{
             t('pages.preset.missingMore', {
               n: missingDialogRow.missingDeps - (missingDialogRow.missingList?.length ?? 0)
@@ -1057,7 +1083,12 @@ const rootOptions = computed(() =>
     </NModal>
 
     <!-- 按目录筛选（原版按物理扫描目录多选；D-39 遗留项） -->
-    <NModal v-model:show="showDirFilter" preset="card" :title="t('pages.preset.filterByDir')" style="width: 520px">
+    <NModal
+      v-model:show="showDirFilter"
+      preset="card"
+      :title="t('pages.preset.filterByDir')"
+      style="width: 520px"
+    >
       <div class="preset__dir-filter">
         <p v-if="scanDirs.length === 0" class="preset__missing-more">
           {{ t('pages.preset.noPresets') }}
@@ -1126,8 +1157,6 @@ const rootOptions = computed(() =>
   font-size: var(--vt-font-size-md);
   color: var(--vt-warning);
 }
-
-
 
 /* 操作条：卡片内 12px 16px 内边距、两行、行间距 12px */
 .preset__actions {
@@ -1218,7 +1247,9 @@ const rootOptions = computed(() =>
   cursor: pointer;
   background: transparent;
   border: 0;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .preset__type-icon {
@@ -1245,8 +1276,6 @@ const rootOptions = computed(() =>
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-
 
 .preset__main {
   display: flex;

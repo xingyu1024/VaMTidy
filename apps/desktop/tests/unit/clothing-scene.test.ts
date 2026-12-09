@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  matchSceneClothing,
-  parseSceneClothingRefs
-} from '../../main/services/clothing/custom'
+import { matchSceneClothing, parseSceneClothingRefs } from '../../main/services/clothing/custom'
 
 /**
  * 场景服饰引用解析（alignment-plan A7 第 4 项）。
@@ -55,8 +52,16 @@ describe('parseSceneClothingRefs', () => {
   it('同一 internalId 跨多个 atom 只留一条', () => {
     const twice = JSON.stringify({
       atoms: [
-        { storables: [{ id: 'geometry', clothing: [{ internalId: 'A:b', id: 'p', enabled: 'true' }] }] },
-        { storables: [{ id: 'geometry', clothing: [{ internalId: 'a:B', id: 'q', enabled: 'true' }] }] }
+        {
+          storables: [
+            { id: 'geometry', clothing: [{ internalId: 'A:b', id: 'p', enabled: 'true' }] }
+          ]
+        },
+        {
+          storables: [
+            { id: 'geometry', clothing: [{ internalId: 'a:B', id: 'q', enabled: 'true' }] }
+          ]
+        }
       ]
     })
     expect(parseSceneClothingRefs(twice)).toHaveLength(1)

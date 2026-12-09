@@ -90,7 +90,10 @@ function stemOf(path: string): string {
  * 名次按 `relPath` 字典序，保证两次分析结果一致。
  */
 export function listMorphItems(entries: readonly MorphPathEntry[]): MorphItem[] {
-  const byStem = new Map<string, { gender: MorphGender; relPath: string; size: number; hasVmi: boolean }>()
+  const byStem = new Map<
+    string,
+    { gender: MorphGender; relPath: string; size: number; hasVmi: boolean }
+  >()
 
   for (const entry of entries) {
     const gender = classifyMorphPath(entry.path)

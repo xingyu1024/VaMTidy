@@ -324,8 +324,7 @@ export class CollectionDatabase extends Dexie {
   constructor() {
     super('CollectionDatabase')
     this.version(1).stores({
-      collectionTable:
-        'id,name,parentId,type,source,exclusive,createdAt,updatedAt,sortOrder',
+      collectionTable: 'id,name,parentId,type,source,exclusive,createdAt,updatedAt,sortOrder',
       collectionItemTable: 'id,collectionId,varFilename,[collectionId+varFilename]',
       dynamicRuleTable: 'id,collectionId',
       varAnnotationTable: 'filename,rating,updatedAt',

@@ -12,9 +12,7 @@ import { AppError, ERROR_CODE } from '@vamtidy/contracts'
 describe('网络白名单', () => {
   it('允许 VaM Hub、GitHub API 与 Hub 下载 CDN', () => {
     expect(isHostAllowed('https://hub.virtamate.com/citizenx/api.php')).toBe(true)
-    expect(
-      isHostAllowed('https://api.github.com/repos/x/y/releases/latest')
-    ).toBe(true)
+    expect(isHostAllowed('https://api.github.com/repos/x/y/releases/latest')).toBe(true)
     expect(
       isHostAllowed('https://1424104733.rsc.cdn77.org/internal_data/attachments/26/x.data')
     ).toBe(true)

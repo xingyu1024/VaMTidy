@@ -127,7 +127,10 @@ async function linkFolder(linkPath: string, targetPath: string): Promise<void> {
 }
 
 /** 同名包去重：目标文件名已存在于 `AddonPackages` 时跳过。 */
-function dedupeByBasename(paths: readonly string[], existing: ReadonlySet<string>): {
+function dedupeByBasename(
+  paths: readonly string[],
+  existing: ReadonlySet<string>
+): {
   kept: string[]
   skipped: number
 } {

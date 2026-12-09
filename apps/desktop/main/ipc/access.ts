@@ -140,9 +140,7 @@ export function registerAccessHandlers(): void {
    * `preloadMorphs` 恒为 `null` —— 实测 1,206 个 `meta.json` 无一带该字段，
    * 不拿默认值冒充结论（见 `vam-formats/morph/classify.ts` 注释）。
    */
-  handle(CHANNEL.capsuleMorphBegin, (_e, paths: string[]) =>
-    getMorphSessionService().begin(paths)
-  )
+  handle(CHANNEL.capsuleMorphBegin, (_e, paths: string[]) => getMorphSessionService().begin(paths))
   handle(CHANNEL.capsuleMorphEnd, (_e, sessionId: string) =>
     getMorphSessionService().end(sessionId)
   )
@@ -153,7 +151,9 @@ export function registerAccessHandlers(): void {
     getMorphSessionService().list(sessionId, varPath)
   )
   // 预设依赖解析复用胶囊通道组；本仓按本地三态规则解析，不做授权或配额判定。
-  handle(CHANNEL.capsulePresetDepsBegin, (_e, paths: string[]) => getDependencySessions().begin(paths))
+  handle(CHANNEL.capsulePresetDepsBegin, (_e, paths: string[]) =>
+    getDependencySessions().begin(paths)
+  )
   handle(CHANNEL.capsulePresetDepsGet, (_e, sessionId: string, filePath: string) =>
     getDependencySessions().get(sessionId, filePath)
   )

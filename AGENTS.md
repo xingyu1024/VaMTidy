@@ -132,9 +132,14 @@ pnpm dist:portable   # 便携版
 > **E2E 不进 CI**（需真实 Electron 窗口、单次 4–5 分钟），提交前本地跑
 > `pnpm build && pnpm test:e2e`。
 >
-> **`format:check` 目前不是 0 基线**：全仓一次性 `prettier --write` 会产生
-> 152 文件 / 2900 行的纯排版 diff，淹没真正的改动。配置已就位，
-> 新文件按该风格写即可；是否做全量格式化留待单独一次「无逻辑改动」提交。
+> **`format:check` 是 0 基线**（2026-12-10 全仓格式化一次后收口）。
+> 提交前请保证 `pnpm format:check` 通过；`*.md` 有意排除（中文混排 +
+> 手工对齐的表格，Prettier 会打乱），见 `.prettierignore`。
+>
+> **模板里不要写多语句内联处理器**：Vue 模板的内联表达式不会自动补分号，
+> Prettier 折行时会把 `a(); b()` 变成两行独立语句，编译直接失败
+> （`Error parsing JavaScript expression`），而 tsc / vue-tsc / eslint 都不报。
+> 抽成方法即可。`tests/contract/template-inline-handler.test.ts` 会拦住这种写法。
 
 > **E2E 跑的是 `out/` 里的构建产物**，不是源码。改完 main/preload/renderer
 > 必须先 `pnpm build` 再 `pnpm test:e2e`，否则断言的是上一版行为

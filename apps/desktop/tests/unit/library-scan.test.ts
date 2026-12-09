@@ -2,12 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { DirDetailEntry } from '@vamtidy/contracts'
 import { scanLibrary, type LibraryScanDeps } from '../../renderer/src/utils/library-scan'
 
-function entry(
-  path: string,
-  isDirectory = false,
-  size = 0,
-  isSymlink = false
-): DirDetailEntry {
+function entry(path: string, isDirectory = false, size = 0, isSymlink = false): DirDetailEntry {
   const name = path.replace(/\\/g, '/').split('/').pop() ?? path
   return {
     name,

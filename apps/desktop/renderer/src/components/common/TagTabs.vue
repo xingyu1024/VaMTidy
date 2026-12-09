@@ -32,7 +32,9 @@ defineEmits<{ 'update:value': [key: string] }>()
       @click="$emit('update:value', item.key)"
     >
       <span>{{ item.label }}</span>
-      <span v-if="typeof item.count === 'number'" class="tag-tabs__count vt-num">{{ item.count }}</span>
+      <span v-if="typeof item.count === 'number'" class="tag-tabs__count vt-num">{{
+        item.count
+      }}</span>
     </button>
   </div>
 </template>
@@ -63,7 +65,9 @@ defineEmits<{ 'update:value': [key: string] }>()
   background: transparent;
   border: 0;
   border-bottom: 2px solid transparent;
-  transition: color 0.15s ease, border-color 0.15s ease;
+  transition:
+    color 0.15s ease,
+    border-color 0.15s ease;
 }
 
 .tag-tabs__item:hover {

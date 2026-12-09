@@ -86,7 +86,9 @@ async function pickScene(): Promise<void> {
 
     <div class="scene-modal__picker">
       <NButton type="primary" size="small" :loading="scanning" @click="pickScene">
-        {{ scenePath ? t('pages.clothing.sceneModal.change') : t('pages.clothing.sceneModal.pick') }}
+        {{
+          scenePath ? t('pages.clothing.sceneModal.change') : t('pages.clothing.sceneModal.pick')
+        }}
       </NButton>
       <span v-if="scenePath" class="scene-modal__file" :title="scenePath">
         {{ t('pages.clothing.sceneModal.file') }}：{{ fileName }}

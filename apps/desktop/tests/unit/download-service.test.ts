@@ -11,7 +11,10 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ERROR_CODE } from '@vamtidy/contracts'
-import { BrowserBatchDownloader, type BrowserBatchEvent } from '../../main/services/download/browser-batch'
+import {
+  BrowserBatchDownloader,
+  type BrowserBatchEvent
+} from '../../main/services/download/browser-batch'
 import { fetchHubPackages, HUB_API_URL } from '../../main/services/download/hub'
 import {
   DownloadQueue,
@@ -37,11 +40,7 @@ function tempDir(): string {
 
 const encoder = new TextEncoder()
 
-function response(
-  chunks: string[],
-  headers: Record<string, string> = {},
-  status = 200
-): Response {
+function response(chunks: string[], headers: Record<string, string> = {}, status = 200): Response {
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
       for (const chunk of chunks) controller.enqueue(encoder.encode(chunk))
@@ -76,7 +75,9 @@ describe('DownloadQueue', () => {
 
     expect(result).toEqual({ started: 1, completed: 1, failed: 0, skipped: 0 })
     expect(readFileSync(join(dir, 'a.var'), 'utf8')).toBe('hello')
-    expect(events.some((event) => event.type === 'filename' && event.filename === 'a.var')).toBe(true)
+    expect(events.some((event) => event.type === 'filename' && event.filename === 'a.var')).toBe(
+      true
+    )
     expect(events.some((event) => event.type === 'percent' && event.percent === 100)).toBe(true)
     expect(events.some((event) => event.type === 'indexSuccess' && event.index === 0)).toBe(true)
     expect(events.some((event) => event.type === 'finished')).toBe(true)
@@ -91,11 +92,9 @@ describe('DownloadQueue', () => {
       fetchImpl: async () => response(['data'], { 'content-length': '4' })
     })
 
-    const result = await queue.run(
-      ['https://hub.virtamate.com/resources/1/download?file=2'],
-      dir,
-      ['Creator.Pkg.1.var']
-    )
+    const result = await queue.run(['https://hub.virtamate.com/resources/1/download?file=2'], dir, [
+      'Creator.Pkg.1.var'
+    ])
 
     expect(result.completed).toBe(1)
     expect(readdirSync(dir)).toEqual(['Creator.Pkg.1.var'])
@@ -125,7 +124,10 @@ describe('DownloadQueue', () => {
       }
     })
 
-    await queue.run(['https://hub.virtamate.com/resources/94/version/5006/download?file=26569'], dir)
+    await queue.run(
+      ['https://hub.virtamate.com/resources/94/version/5006/download?file=26569'],
+      dir
+    )
 
     expect(seen).toHaveLength(2)
     expect(seen[0].headers.Cookie).toContain('vamhubconsent=yes')
@@ -153,7 +155,9 @@ describe('DownloadQueue', () => {
 
     expect(calls).toBe(1)
     expect(result).toEqual({ started: 1, completed: 1, failed: 0, skipped: 1 })
-    expect(events.some((event) => event.type === 'skipped' && event.filename === 'a.var')).toBe(true)
+    expect(events.some((event) => event.type === 'skipped' && event.filename === 'a.var')).toBe(
+      true
+    )
   })
 
   it('失败后按退避重试，第二次成功', async () => {
@@ -318,9 +322,9 @@ describe('DownloadQueue', () => {
 
 describe('download filename helpers', () => {
   it('解析 UTF-8 与普通 quoted filename', () => {
-    expect(
-      filenameFromDisposition("attachment; filename*=UTF-8''%E4%B8%AD%E6%96%87.var")
-    ).toBe('中文.var')
+    expect(filenameFromDisposition("attachment; filename*=UTF-8''%E4%B8%AD%E6%96%87.var")).toBe(
+      '中文.var'
+    )
     expect(filenameFromDisposition('attachment; filename="a b.var"')).toBe('a b.var')
     expect(filenameFromDisposition(null)).toBeNull()
   })

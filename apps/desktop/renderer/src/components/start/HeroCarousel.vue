@@ -27,9 +27,10 @@ const items = ref<CarouselItem[]>([])
 const active = ref(0)
 const hovered = ref(false)
 const focusWithin = ref(false)
-const motionQuery = typeof window.matchMedia === 'function'
-  ? window.matchMedia('(prefers-reduced-motion: reduce)')
-  : null
+const motionQuery =
+  typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null
 const reducedMotion = ref(motionQuery?.matches ?? false)
 let timer: ReturnType<typeof setInterval> | null = null
 
@@ -53,7 +54,8 @@ function syncTimer(): void {
 }
 
 function previous(): void {
-  if (items.value.length) active.value = (active.value - 1 + items.value.length) % items.value.length
+  if (items.value.length)
+    active.value = (active.value - 1 + items.value.length) % items.value.length
   syncTimer()
 }
 
@@ -114,7 +116,12 @@ void load().catch((error) => message.error(error instanceof Error ? error.messag
       <div class="hero-slide__copy">
         <h2 class="hero-slide__title">{{ t(item.titleKey) }}</h2>
         <p class="hero-slide__desc">{{ t(item.descriptionKey) }}</p>
-        <button type="button" class="hero-slide__cta" :tabindex="active === index ? 0 : -1" @click="router.push(item.route)">
+        <button
+          type="button"
+          class="hero-slide__cta"
+          :tabindex="active === index ? 0 : -1"
+          @click="router.push(item.route)"
+        >
           {{ t(item.actionLabelKey) }}
         </button>
       </div>
@@ -133,8 +140,22 @@ void load().catch((error) => message.error(error instanceof Error ? error.messag
     </div>
 
     <div class="hero-arrows">
-      <button type="button" class="hero-arrow" :aria-label="t('pages.start.carousel.previous')" @click="previous">‹</button>
-      <button type="button" class="hero-arrow" :aria-label="t('pages.start.carousel.next')" @click="next">›</button>
+      <button
+        type="button"
+        class="hero-arrow"
+        :aria-label="t('pages.start.carousel.previous')"
+        @click="previous"
+      >
+        ‹
+      </button>
+      <button
+        type="button"
+        class="hero-arrow"
+        :aria-label="t('pages.start.carousel.next')"
+        @click="next"
+      >
+        ›
+      </button>
     </div>
   </section>
 </template>
@@ -167,7 +188,11 @@ void load().catch((error) => message.error(error instanceof Error ? error.messag
 /* 自制主色渐变视觉（不复制原版美术资源） */
 .hero-slide--rose {
   background:
-    radial-gradient(120% 90% at 78% 18%, color-mix(in srgb, var(--vt-primary) 52%, transparent) 0%, transparent 62%),
+    radial-gradient(
+      120% 90% at 78% 18%,
+      color-mix(in srgb, var(--vt-primary) 52%, transparent) 0%,
+      transparent 62%
+    ),
     linear-gradient(135deg, #1a1120 0%, #0d0d12 72%);
 }
 
@@ -221,7 +246,11 @@ void load().catch((error) => message.error(error instanceof Error ? error.messag
   left: 72px;
   width: 76px;
   height: 76px;
-  background: linear-gradient(145deg, color-mix(in srgb, var(--vt-primary) 68%, white), var(--vt-primary));
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--vt-primary) 68%, white),
+    var(--vt-primary)
+  );
   border-radius: 16px;
   box-shadow: 0 22px 60px color-mix(in srgb, var(--vt-primary) 34%, transparent);
   transform: rotate(-12deg);

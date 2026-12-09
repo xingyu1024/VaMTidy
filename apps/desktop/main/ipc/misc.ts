@@ -76,10 +76,7 @@ export function registerMiscHandlers(): void {
   handle(CHANNEL.updateIsNewerVersion, () => false)
 
   handle(CHANNEL.settingsSetPreciseDependenciesMode, (_e, mode: unknown) => {
-    if (
-      typeof mode !== 'string' ||
-      !DEPENDENCY_SCAN_MODE.includes(mode as DependencyScanMode)
-    ) {
+    if (typeof mode !== 'string' || !DEPENDENCY_SCAN_MODE.includes(mode as DependencyScanMode)) {
       throw new AppError(ERROR_CODE.invalidArgument, '依赖解析模式必须是 off、full 或 fallback')
     }
     setPreciseDependenciesMode(mode as DependencyScanMode)

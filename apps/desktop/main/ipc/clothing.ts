@@ -12,7 +12,11 @@ import { getClothingIndexService } from '../services/clothing'
 import { resolve } from 'node:path'
 import { getGameRoots } from '../store'
 import { assertInsideAny, isInside } from '../util/path-guard'
-import { matchSceneClothing, parseLooseClothing, readSceneClothingRefs } from '../services/clothing/custom'
+import {
+  matchSceneClothing,
+  parseLooseClothing,
+  readSceneClothingRefs
+} from '../services/clothing/custom'
 
 const log = createLogger('ClothingService')
 
@@ -70,8 +74,10 @@ export function registerClothingHandlers(): void {
   handle(CHANNEL.clothingGetThumbnail, async (_e, varPath: string, entryPath: string) =>
     svc().thumbnail(varPath, entryPath)
   )
-  handle(CHANNEL.clothingGetThumbnailBatch, async (_e, requests: { varPath: string; entryPath: string }[]) =>
-    Promise.all(requests.map((r) => svc().thumbnail(r.varPath, r.entryPath)))
+  handle(
+    CHANNEL.clothingGetThumbnailBatch,
+    async (_e, requests: { varPath: string; entryPath: string }[]) =>
+      Promise.all(requests.map((r) => svc().thumbnail(r.varPath, r.entryPath)))
   )
   /**
    * 扫场景/服饰预设 JSON，抽出全部服饰引用（`geometry.clothing[].internalId`）。
@@ -150,10 +156,14 @@ export function registerClothingHandlers(): void {
     return svc().scanBatch(paths, gameRoot, onProgress)
   })
   handle(CHANNEL.clothingGetCacheMeta, async () => svc().getMeta())
-  handle(CHANNEL.clothingGetCachePage, async (_e, request: ClothingPageRequest) => svc().getPage(request))
+  handle(CHANNEL.clothingGetCachePage, async (_e, request: ClothingPageRequest) =>
+    svc().getPage(request)
+  )
   handle(CHANNEL.clothingUnloadCache, () => true)
-  handle(CHANNEL.clothingUpdateCacheItem, async (_e, varPath: string, internalPath: string, tags: string[]) =>
-    svc().updateTags(varPath, internalPath, tags)
+  handle(
+    CHANNEL.clothingUpdateCacheItem,
+    async (_e, varPath: string, internalPath: string, tags: string[]) =>
+      svc().updateTags(varPath, internalPath, tags)
   )
 
   /**

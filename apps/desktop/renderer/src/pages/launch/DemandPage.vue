@@ -21,11 +21,7 @@ import Panel from '../../components/common/Panel.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import { STORE_KEY, type DemandSyncResult } from '@vamtidy/contracts'
-import {
-  BackupFormatError,
-  parseDemandBackup,
-  serializeDemandBackup
-} from '../../utils/backup'
+import { BackupFormatError, parseDemandBackup, serializeDemandBackup } from '../../utils/backup'
 import {
   loadDemand,
   queryPackages,
@@ -96,9 +92,7 @@ const groupOptions = computed(() => [
   ...groups.value.map((group) => ({ label: group.name, value: group.id }))
 ])
 
-const ungroupedCount = computed(
-  () => schemes.value.filter((scheme) => !scheme.groupId).length
-)
+const ungroupedCount = computed(() => schemes.value.filter((scheme) => !scheme.groupId).length)
 
 function schemesOf(groupId: string): Scheme[] {
   const q = keyword.value.trim().toLowerCase()
@@ -106,7 +100,8 @@ function schemesOf(groupId: string): Scheme[] {
     .filter((scheme) => scheme.groupId === groupId)
     .filter((scheme) => (q ? scheme.name.toLowerCase().includes(q) : true))
     .sort((a, b) => {
-      const r = sortKey.value === 'name' ? a.name.localeCompare(b.name, 'zh-CN') : a.createdAt - b.createdAt
+      const r =
+        sortKey.value === 'name' ? a.name.localeCompare(b.name, 'zh-CN') : a.createdAt - b.createdAt
       return sortDesc.value ? -r : r
     })
 }
@@ -301,9 +296,7 @@ async function syncLinks(silent: boolean): Promise<DemandSyncResult | null> {
     const names = selectedVarNames.value
     const paths = await resolveDemandPlanPaths(root, names)
     if (paths.missingVarNames.length > 0 && !silent) {
-      message.warning(
-        t('pages.demand.sync.missingVars', { n: paths.missingVarNames.length })
-      )
+      message.warning(t('pages.demand.sync.missingVars', { n: paths.missingVarNames.length }))
     }
     const result = (await api.demand.syncLinks({
       gameRoot: root,
@@ -448,7 +441,11 @@ const packageOptions = computed(() => {
         : true
     )
     .slice(0, 500)
-    .map((row) => ({ label: row.fileName, value: row.fileName, selected: picked.has(row.fileName) }))
+    .map((row) => ({
+      label: row.fileName,
+      value: row.fileName,
+      selected: picked.has(row.fileName)
+    }))
 })
 
 /** 勾选 / 取消一个包：直接写回 `packageTarget.varNames`（确认时统一落库）。 */
@@ -539,7 +536,9 @@ watch(
           {{ t('pages.demand.manage') }}
         </NButton>
         <NButton size="medium" :disabled="!hasRoot" @click="router.push('/resources/varfile')">
-          <template #icon><NIcon :size="16"><AppIcon name="export" /></NIcon></template>
+          <template #icon
+            ><NIcon :size="16"><AppIcon name="export" /></NIcon
+          ></template>
           {{ t('pages.demand.moveFiles') }}
         </NButton>
       </div>
@@ -576,15 +575,24 @@ watch(
                 :aria-label="t('pages.demand.syncNow')"
                 @click="syncLinks(false)"
               >
-                <template #icon><NIcon :size="15"><AppIcon name="bolt" /></NIcon></template>
+                <template #icon
+                  ><NIcon :size="15"><AppIcon name="bolt" /></NIcon
+                ></template>
               </NButton>
             </template>
             {{ t('pages.demand.syncNowHint') }}
           </NTooltip>
           <NPopover trigger="click" placement="bottom-end" :style="{ width: '300px' }">
             <template #trigger>
-              <NButton size="small" secondary class="demand__icon-btn" :aria-label="t('pages.demand.moreActions')">
-                <template #icon><NIcon :size="15"><AppIcon name="more" /></NIcon></template>
+              <NButton
+                size="small"
+                secondary
+                class="demand__icon-btn"
+                :aria-label="t('pages.demand.moreActions')"
+              >
+                <template #icon
+                  ><NIcon :size="15"><AppIcon name="more" /></NIcon
+                ></template>
               </NButton>
             </template>
             <div class="demand__popover">
@@ -612,14 +620,29 @@ watch(
               { label: t('pages.demand.backup.export'), key: 'export' },
               { label: t('pages.demand.backup.import'), key: 'import' }
             ]"
-            @select="(key: string) => key === 'export' ? exportBackup() : importBackup()"
+            @select="(key: string) => (key === 'export' ? exportBackup() : importBackup())"
           >
-            <NButton size="small" secondary class="demand__icon-btn" :aria-label="t('pages.demand.backup.title')">
-              <template #icon><NIcon :size="15"><AppIcon name="cloud" /></NIcon></template>
+            <NButton
+              size="small"
+              secondary
+              class="demand__icon-btn"
+              :aria-label="t('pages.demand.backup.title')"
+            >
+              <template #icon
+                ><NIcon :size="15"><AppIcon name="cloud" /></NIcon
+              ></template>
             </NButton>
           </NDropdown>
-          <NButton size="small" secondary class="demand__icon-btn" :aria-label="t('common.refresh')" @click="reload">
-            <template #icon><NIcon :size="15"><AppIcon name="refresh" /></NIcon></template>
+          <NButton
+            size="small"
+            secondary
+            class="demand__icon-btn"
+            :aria-label="t('common.refresh')"
+            @click="reload"
+          >
+            <template #icon
+              ><NIcon :size="15"><AppIcon name="refresh" /></NIcon
+            ></template>
           </NButton>
           <NTooltip trigger="hover" :delay="250">
             <template #trigger>
@@ -631,7 +654,9 @@ watch(
                 :aria-label="t('pages.demand.clearLinks')"
                 @click="clearLinks"
               >
-                <template #icon><NIcon :size="15"><AppIcon name="close" /></NIcon></template>
+                <template #icon
+                  ><NIcon :size="15"><AppIcon name="close" /></NIcon
+                ></template>
               </NButton>
             </template>
             {{ t('pages.demand.clearLinks') }}
@@ -649,8 +674,14 @@ watch(
               ]"
               @update:value="(v: 'time' | 'name') => (sortKey = v)"
             />
-            <NButton class="demand__sort-dir" :aria-label="t('pages.demand.sortToggle')" @click="sortDesc = !sortDesc">
-              <template #icon><NIcon :size="15"><AppIcon :name="sortDesc ? 'sortDesc' : 'sortAsc'" /></NIcon></template>
+            <NButton
+              class="demand__sort-dir"
+              :aria-label="t('pages.demand.sortToggle')"
+              @click="sortDesc = !sortDesc"
+            >
+              <template #icon
+                ><NIcon :size="15"><AppIcon :name="sortDesc ? 'sortDesc' : 'sortAsc'" /></NIcon
+              ></template>
             </NButton>
             <!-- 原版：搜索输入 80 + 独立「搜索」按钮 80 -->
             <NInput
@@ -661,23 +692,37 @@ watch(
               :input-props="{ 'aria-label': t('pages.demand.search') }"
             />
             <NButton class="demand__search-btn">
-              <template #icon><NIcon :size="16"><AppIcon name="search" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="16"><AppIcon name="search" /></NIcon
+              ></template>
               {{ t('pages.demand.search') }}
             </NButton>
             <div class="demand__card-spacer" />
             <NButton size="small" type="primary" @click="showNew = true">
-              <template #icon><NIcon :size="15"><AppIcon name="add" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="15"><AppIcon name="add" /></NIcon
+              ></template>
               {{ t('pages.demand.newScheme') }}
             </NButton>
           </div>
 
           <div class="demand__groups">
-            <div v-for="entry in [{ id: '', name: t('pages.demand.ungrouped', { n: ungroupedCount }) }, ...groups]" :key="entry.id" class="demand__group">
+            <div
+              v-for="entry in [
+                { id: '', name: t('pages.demand.ungrouped', { n: ungroupedCount }) },
+                ...groups
+              ]"
+              :key="entry.id"
+              class="demand__group"
+            >
               <div class="demand__group-head">
                 <span class="demand__group-name">{{ entry.name }}</span>
                 <label class="demand__group-check">
                   <NCheckbox
-                    :checked="schemesOf(entry.id).length > 0 && schemesOf(entry.id).every((s) => selected.has(s.id))"
+                    :checked="
+                      schemesOf(entry.id).length > 0 &&
+                      schemesOf(entry.id).every((s) => selected.has(s.id))
+                    "
                     :disabled="schemesOf(entry.id).length === 0"
                     @update:checked="() => selectAllVisible(entry.id)"
                   />
@@ -691,11 +736,15 @@ watch(
                   :aria-label="t('pages.demand.clearSelection')"
                   @click="clearGroupSelection(entry.id)"
                 >
-                  <template #icon><NIcon :size="14"><AppIcon name="close" /></NIcon></template>
+                  <template #icon
+                    ><NIcon :size="14"><AppIcon name="close" /></NIcon
+                  ></template>
                 </NButton>
                 <div class="demand__group-spacer" />
                 <NButton size="small" @click="openNewInGroup(entry.id)">
-                  <template #icon><NIcon :size="14"><AppIcon name="add" /></NIcon></template>
+                  <template #icon
+                    ><NIcon :size="14"><AppIcon name="add" /></NIcon
+                  ></template>
                   {{ t('pages.demand.scheme') }}
                 </NButton>
                 <NButton size="small" @click="toggleGroup(entry.id)">
@@ -727,7 +776,9 @@ watch(
                     :aria-label="t('pages.demand.pickPackages')"
                     @click.stop="openPackages(scheme)"
                   >
-                    <template #icon><NIcon :size="13"><AppIcon name="add" /></NIcon></template>
+                    <template #icon
+                      ><NIcon :size="13"><AppIcon name="add" /></NIcon
+                    ></template>
                   </NButton>
                 </button>
               </div>
@@ -747,12 +798,27 @@ watch(
         <div class="demand__card-body">
           <!-- 原版：生成链接（主色，带链接图标）+ 更多 … 右端「全部取消」 -->
           <div class="demand__picked-actions">
-            <NButton size="small" type="primary" :disabled="selectedSchemes.length === 0" :loading="generating" @click="generateLink">
-              <template #icon><NIcon :size="15"><AppIcon name="link" /></NIcon></template>
+            <NButton
+              size="small"
+              type="primary"
+              :disabled="selectedSchemes.length === 0"
+              :loading="generating"
+              @click="generateLink"
+            >
+              <template #icon
+                ><NIcon :size="15"><AppIcon name="link" /></NIcon
+              ></template>
               {{ t('pages.demand.generateLink') }}
             </NButton>
-            <NButton size="small" secondary class="demand__icon-btn" :aria-label="t('pages.demand.moreActions')">
-              <template #icon><NIcon :size="15"><AppIcon name="more" /></NIcon></template>
+            <NButton
+              size="small"
+              secondary
+              class="demand__icon-btn"
+              :aria-label="t('pages.demand.moreActions')"
+            >
+              <template #icon
+                ><NIcon :size="15"><AppIcon name="more" /></NIcon
+              ></template>
             </NButton>
             <div class="demand__card-spacer" />
             <NButton size="small" :disabled="selectedSchemes.length === 0" @click="clearAll">
@@ -779,9 +845,18 @@ watch(
       </div>
     </div>
 
-    <NModal v-model:show="showNew" preset="card" :title="t('pages.demand.newScheme')" style="width: 420px">
+    <NModal
+      v-model:show="showNew"
+      preset="card"
+      :title="t('pages.demand.newScheme')"
+      style="width: 420px"
+    >
       <div class="demand__modal-body">
-        <NInput v-model:value="newName" :placeholder="t('pages.collection.namePlaceholder')" size="small" />
+        <NInput
+          v-model:value="newName"
+          :placeholder="t('pages.collection.namePlaceholder')"
+          size="small"
+        />
         <NSelect v-model:value="newGroupId" size="small" :options="groupOptions" />
       </div>
       <template #footer>
@@ -997,7 +1072,6 @@ watch(
   flex: 1;
 }
 
-
 .demand__group-body {
   display: flex;
   flex-direction: column;
@@ -1183,7 +1257,6 @@ watch(
   gap: var(--vt-space-2);
   justify-content: flex-end;
 }
-
 
 /* ── 原版按需启动页（U27/U29） ── */
 .demand__card-head {

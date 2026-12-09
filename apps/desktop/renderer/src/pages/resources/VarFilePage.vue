@@ -133,9 +133,7 @@ const filtered = computed(() =>
     keyword: keyword.value,
     dir: dirFilter.value,
     dirOf: relDir,
-    collectionItems: activeCollection.value
-      ? new Set(activeCollection.value.items)
-      : null,
+    collectionItems: activeCollection.value ? new Set(activeCollection.value.items) : null,
     favoriteFilter: favoriteFilter.value,
     hiddenFilter: hiddenFilter.value,
     abnormalOnly: abnormalOnly.value,
@@ -463,7 +461,10 @@ async function refreshCollections(): Promise<void> {
     const data = await loadCollections()
     collections.value = data.collections
     collectionGroups.value = data.groups
-    if (collectionFilter.value && !data.collections.some((item) => item.id === collectionFilter.value)) {
+    if (
+      collectionFilter.value &&
+      !data.collections.some((item) => item.id === collectionFilter.value)
+    ) {
       collectionFilter.value = ''
     }
   } catch {
@@ -524,7 +525,9 @@ function openExport(): void {
   showExport.value = true
 }
 
-async function expandWithDependencies(initial: string[]): Promise<{ files: string[]; missing: number }> {
+async function expandWithDependencies(
+  initial: string[]
+): Promise<{ files: string[]; missing: number }> {
   return expandDependencyFiles(initial, packages.value, queryPackageDependencies)
 }
 
@@ -618,19 +621,18 @@ function confirmDeleteSelected(): void {
     negativeText: t('common.cancel'),
     autoFocus: false,
     onPositiveClick: async () => {
-      const results = (await api.fs.deleteFilesDetailed(
-        targets.map((pkg) => pkg.filePath)
-      )) as { path: string; ok: boolean; missing?: boolean; reason?: string }[]
-      const removed = new Set(
-        results.filter((row) => row.ok || row.missing).map((row) => row.path)
-      )
+      const results = (await api.fs.deleteFilesDetailed(targets.map((pkg) => pkg.filePath))) as {
+        path: string
+        ok: boolean
+        missing?: boolean
+        reason?: string
+      }[]
+      const removed = new Set(results.filter((row) => row.ok || row.missing).map((row) => row.path))
       const failed = results.filter((row) => !row.ok && !row.missing).length
       packages.value = packages.value.filter((pkg) => !removed.has(pkg.filePath))
       selected.value = new Set()
       if (failed > 0) {
-        message.warning(
-          t('pages.varfile.toolbar.deletePartial', { deleted: removed.size, failed })
-        )
+        message.warning(t('pages.varfile.toolbar.deletePartial', { deleted: removed.size, failed }))
       } else {
         message.success(t('pages.varfile.toolbar.deleteDone', { n: removed.size }))
       }
@@ -740,7 +742,10 @@ function categoryTag(row: VarRow) {
     {
       size: 'small',
       bordered: false,
-      color: { color: VAR_CATEGORY_COLORS[category] ?? VAR_CATEGORY_COLORS.other, textColor: '#fff' },
+      color: {
+        color: VAR_CATEGORY_COLORS[category] ?? VAR_CATEGORY_COLORS.other,
+        textColor: '#fff'
+      },
       style: 'font-weight: 600;border-radius:2px'
     },
     { default: () => t(`pages.varfile.categories.${category}`) }
@@ -758,7 +763,11 @@ function thumbCell(row: VarRow) {
     },
     src
       ? [h('img', { src, alt: row.packageName, style: 'width:100%;height:100%;object-fit:cover' })]
-      : [h(NIcon, { size: 14, style: 'color:rgba(255,255,255,.5)' }, () => h(AppIcon, { name: 'cube' }))]
+      : [
+          h(NIcon, { size: 14, style: 'color:rgba(255,255,255,.5)' }, () =>
+            h(AppIcon, { name: 'cube' })
+          )
+        ]
   )
 }
 
@@ -777,89 +786,90 @@ const varDateFormatter = new Intl.DateTimeFormat('zh-CN', {
   day: '2-digit'
 })
 function formatVarDate(ms: number): string {
-  return Number.isFinite(ms) && ms > 0
-    ? varDateFormatter.format(new Date(ms))
-    : '—'
+  return Number.isFinite(ms) && ms > 0 ? varDateFormatter.format(new Date(ms)) : '—'
 }
 
-const columns = computed<DataTableColumns<VarRow>>(() => [
-  {
-    type: 'selection',
-    width: 58
-  },
-  {
-    title: t('pages.varfile.columns.thumb'),
-    key: 'thumb',
-    width: 69,
-      render: (row) => thumbCell(row)
-    },
-    {
-      title: t('pages.varfile.columns.name'),
-      key: 'fileName',
-      minWidth: 300,
-      ellipsis: { tooltip: true },
-      render: (row) =>
-        h('span', null, [
+const columns = computed<DataTableColumns<VarRow>>(
+  () =>
+    [
+      {
+        type: 'selection',
+        width: 58
+      },
+      {
+        title: t('pages.varfile.columns.thumb'),
+        key: 'thumb',
+        width: 69,
+        render: (row) => thumbCell(row)
+      },
+      {
+        title: t('pages.varfile.columns.name'),
+        key: 'fileName',
+        minWidth: 300,
+        ellipsis: { tooltip: true },
+        render: (row) =>
+          h('span', null, [
+            h(
+              'span',
+              { style: 'font-family:var(--vt-font-family-bold);color:var(--vt-primary-text)' },
+              `${row.creator}.`
+            ),
+            row.packageName,
+            `.${row.version}`
+          ])
+      },
+      {
+        title: t('pages.varfile.columns.type'),
+        key: 'category',
+        width: 107,
+        render: (row) => categoryTag(row)
+      },
+      {
+        title: t('pages.varfile.size'),
+        key: 'size',
+        width: 107,
+        render: (row) => formatBytes(row.size)
+      },
+      {
+        title: t('pages.varfile.columns.status'),
+        key: 'status',
+        width: 107,
+        render: (row) =>
           h(
-            'span',
-            { style: 'font-family:var(--vt-font-family-bold);color:var(--vt-primary-text)' },
-            `${row.creator}.`
-          ),
-          row.packageName,
-          `.${row.version}`
-        ])
-    },
-    {
-      title: t('pages.varfile.columns.type'),
-      key: 'category',
-      width: 107,
-      render: (row) => categoryTag(row)
-    },
-    {
-      title: t('pages.varfile.size'),
-      key: 'size',
-      width: 107,
-      render: (row) => formatBytes(row.size)
-    },
-    {
-      title: t('pages.varfile.columns.status'),
-      key: 'status',
-      width: 107,
-      render: (row) =>
-        h(
-          NTag,
-          {
-            size: 'small',
-            type: row.parsingStatus === 'Normal' ? 'success' : 'warning'
-          },
-          {
-            default: () =>
-              row.parsingStatus === 'Normal'
-                ? t('pages.varfile.statusNormal')
-                : t('pages.varfile.statusAbnormal')
-          }
-        )
-    },
-    // 原版列表 8 列：…状态 / 依赖数量 / 被需要 / 创建时间（2026/11/22 格式）
-    {
-      title: t('pages.varfile.columns.dependenciesCount'),
-      key: 'dependenciesCount',
-      width: 107,
-      render: (row) => h('span', { class: 'vt-num' }, String(row.dependenciesCount ?? 0))
-    },
-    {
-      title: t('pages.varfile.columns.requiredBy'),
-      key: 'requiredBy',
-      width: 129,
-      render: (row) => h('span', { class: 'vt-num' }, String(row.requiredBy ?? 0))
-    },
-    {
-      title: t('pages.varfile.columns.createTime'),
-      key: 'createTime',
-      width: 193,
-      render: (row) => h('span', { class: 'vt-num' }, formatVarDate(row.createTime ?? row.mtime))
-    }
-] as DataTableColumns<VarRow>)
+            NTag,
+            {
+              size: 'small',
+              type: row.parsingStatus === 'Normal' ? 'success' : 'warning'
+            },
+            {
+              default: () =>
+                row.parsingStatus === 'Normal'
+                  ? t('pages.varfile.statusNormal')
+                  : t('pages.varfile.statusAbnormal')
+            }
+          )
+      },
+      // 原版列表 8 列：…状态 / 依赖数量 / 被需要 / 创建时间（2026/11/22 格式）
+      {
+        title: t('pages.varfile.columns.dependenciesCount'),
+        key: 'dependenciesCount',
+        width: 107,
+        render: (row) => h('span', { class: 'vt-num' }, String(row.dependenciesCount ?? 0))
+      },
+      {
+        title: t('pages.varfile.columns.requiredBy'),
+        key: 'requiredBy',
+        width: 129,
+        render: (row) => h('span', { class: 'vt-num' }, String(row.requiredBy ?? 0))
+      },
+      {
+        title: t('pages.varfile.columns.createTime'),
+        key: 'createTime',
+        width: 193,
+        render: (row) => h('span', { class: 'vt-num' }, formatVarDate(row.createTime ?? row.mtime))
+      }
+    ] as DataTableColumns<VarRow>
+)
 
 /**
  * 详情抽屉（U24，对齐 1.2.2 实测 480 宽右侧抽屉）。
@@ -1074,392 +1084,434 @@ watch(
       </Panel>
 
       <section class="var-page__main">
-    <!-- 工具栏（原版一张卡 + 两个 n-space 行，控件均为 34 高）：
+        <!-- 工具栏（原版一张卡 + 两个 n-space 行，控件均为 34 高）：
          行1 搜索(208+46) / 筛选合集(211) / 高级筛选 / 从预设选择 / 清除筛选(46)
          行2 全选 / 反选 / 清除选择(46) …… 带上依赖 / ··· / 导出 / 加号 / 合集 / 删除 -->
-    <Panel class="var-page__toolbar">
-      <div class="var-page__toolbar-inner">
-        <div class="var-page__toolbar-row">
-          <NInputGroup class="var-page__search">
-            <NInput
-              v-model:value="keyword"
-              :placeholder="t('common.search')"
-              :input-props="{ 'aria-label': t('common.search') }"
-              clearable
-            />
-            <NButton :aria-label="t('common.search')">
-              <template #icon><NIcon :size="16"><AppIcon name="search" /></NIcon></template>
-            </NButton>
-          </NInputGroup>
+        <Panel class="var-page__toolbar">
+          <div class="var-page__toolbar-inner">
+            <div class="var-page__toolbar-row">
+              <NInputGroup class="var-page__search">
+                <NInput
+                  v-model:value="keyword"
+                  :placeholder="t('common.search')"
+                  :input-props="{ 'aria-label': t('common.search') }"
+                  clearable
+                />
+                <NButton :aria-label="t('common.search')">
+                  <template #icon
+                    ><NIcon :size="16"><AppIcon name="search" /></NIcon
+                  ></template>
+                </NButton>
+              </NInputGroup>
 
-          <NSelect
-            v-model:value="collectionFilter"
-            clearable
-            class="var-page__collection-filter"
-            :options="collectionOptions"
-            :disabled="collectionOptions.length === 0"
-            :placeholder="t('pages.varfile.filterCollection')"
-          />
+              <NSelect
+                v-model:value="collectionFilter"
+                clearable
+                class="var-page__collection-filter"
+                :options="collectionOptions"
+                :disabled="collectionOptions.length === 0"
+                :placeholder="t('pages.varfile.filterCollection')"
+              />
 
-          <NButton @click="showAdvanced = true">
-            {{ t('pages.varfile.advancedFilter') }}
-          </NButton>
+              <NButton @click="showAdvanced = true">
+                {{ t('pages.varfile.advancedFilter') }}
+              </NButton>
 
-          <NButton :loading="scanningPreset" @click="selectFromPreset">
-            <template #icon><NIcon :size="15"><AppIcon name="presetDots" /></NIcon></template>
-            {{ t('pages.varfile.fromPreset') }}
-          </NButton>
+              <NButton :loading="scanningPreset" @click="selectFromPreset">
+                <template #icon
+                  ><NIcon :size="15"><AppIcon name="presetDots" /></NIcon
+                ></template>
+                {{ t('pages.varfile.fromPreset') }}
+              </NButton>
 
-          <!-- 原版行 1 没有复位按钮；本仓保留一个只在有筛选时出现的复位入口 -->
-          <NTooltip v-if="hasActiveFilters" trigger="hover" :delay="250">
-            <template #trigger>
-              <NButton
-                class="var-page__icon-btn"
-                :aria-label="t('pages.varfile.clearFilters')"
-                @click="clearAllFilters"
+              <!-- 原版行 1 没有复位按钮；本仓保留一个只在有筛选时出现的复位入口 -->
+              <NTooltip v-if="hasActiveFilters" trigger="hover" :delay="250">
+                <template #trigger>
+                  <NButton
+                    class="var-page__icon-btn"
+                    :aria-label="t('pages.varfile.clearFilters')"
+                    @click="clearAllFilters"
+                  >
+                    <template #icon
+                      ><NIcon :size="15"><AppIcon name="close" /></NIcon
+                    ></template>
+                  </NButton>
+                </template>
+                {{ t('pages.varfile.clearFilters') }}
+              </NTooltip>
+            </div>
+
+            <div class="var-page__toolbar-row">
+              <!-- 原版行 2 左：全选 / 反选 / 清除选择（图标）三键一体 -->
+              <NButtonGroup>
+                <NButton :disabled="paged.length === 0" @click="toggleAll">
+                  <template #icon
+                    ><NIcon :size="15"><AppIcon name="selectCircle" /></NIcon
+                  ></template>
+                  {{ t('common.selectAll') }}
+                </NButton>
+                <NButton :disabled="paged.length === 0" @click="invertSelection">
+                  <template #icon
+                    ><NIcon :size="15"><AppIcon name="invert" /></NIcon
+                  ></template>
+                  {{ t('pages.varfile.invert') }}
+                </NButton>
+                <NButton
+                  class="var-page__icon-btn"
+                  :disabled="selected.size === 0"
+                  :aria-label="t('pages.varfile.clearSelection')"
+                  @click="selected = new Set()"
+                >
+                  <template #icon
+                    ><NIcon :size="15"><AppIcon name="close" /></NIcon
+                  ></template>
+                </NButton>
+              </NButtonGroup>
+
+              <div class="var-page__toolbar-spacer" />
+
+              <!-- 原版行 2 右：带上依赖 + 「···」，再一组 导出 / 加号 / 合集 / 删除 -->
+              <NButtonGroup>
+                <NButton
+                  :type="exportWithDependencies ? 'primary' : 'default'"
+                  :secondary="exportWithDependencies"
+                  :aria-pressed="exportWithDependencies"
+                  @click="exportWithDependencies = !exportWithDependencies"
+                >
+                  <template #icon
+                    ><NIcon :size="15"><AppIcon name="deps" /></NIcon
+                  ></template>
+                  {{ t('pages.varfile.toolbar.withDependencies') }}
+                </NButton>
+                <!-- 原版「···」溢出菜单：收纳低频动作（依赖优先级设置、刷新索引） -->
+                <NDropdown trigger="click" :options="moreActions" @select="onMoreAction">
+                  <NButton class="var-page__icon-btn" :aria-label="t('pages.varfile.toolbar.more')">
+                    <template #icon
+                      ><NIcon :size="15"><AppIcon name="more" /></NIcon
+                    ></template>
+                  </NButton>
+                </NDropdown>
+              </NButtonGroup>
+
+              <NButtonGroup>
+                <NTooltip trigger="hover" :delay="250">
+                  <template #trigger>
+                    <NButton
+                      class="var-page__icon-btn"
+                      :disabled="selected.size === 0"
+                      :aria-label="t('pages.varfile.toolbar.export')"
+                      @click="openExport"
+                    >
+                      <template #icon
+                        ><NIcon :size="15"><AppIcon name="export" /></NIcon
+                      ></template>
+                    </NButton>
+                  </template>
+                  {{ t('pages.varfile.toolbar.export') }}
+                </NTooltip>
+
+                <NTooltip trigger="hover" :delay="250">
+                  <template #trigger>
+                    <NButton
+                      class="var-page__icon-btn"
+                      :disabled="selected.size === 0"
+                      :aria-label="t('pages.varfile.toolbar.addToCollection')"
+                      @click="openCollectionPicker"
+                    >
+                      <template #icon
+                        ><NIcon :size="15"><AppIcon name="addCircle" /></NIcon
+                      ></template>
+                    </NButton>
+                  </template>
+                  {{ t('pages.varfile.toolbar.addToCollection') }}
+                </NTooltip>
+
+                <NTooltip trigger="hover" :delay="250">
+                  <template #trigger>
+                    <NButton
+                      class="var-page__icon-btn"
+                      :aria-label="t('pages.varfile.toolbar.manageCollections')"
+                      @click="router.push('/resources/collection')"
+                    >
+                      <template #icon
+                        ><NIcon :size="15"><AppIcon name="collection" /></NIcon
+                      ></template>
+                    </NButton>
+                  </template>
+                  {{ t('pages.varfile.toolbar.manageCollections') }}
+                </NTooltip>
+
+                <NTooltip trigger="hover" :delay="250">
+                  <template #trigger>
+                    <NButton
+                      class="var-page__icon-btn"
+                      type="error"
+                      :disabled="selected.size === 0"
+                      :aria-label="t('pages.varfile.toolbar.batchDelete')"
+                      @click="confirmDeleteSelected"
+                    >
+                      <template #icon
+                        ><NIcon :size="15"><AppIcon name="trash" /></NIcon
+                      ></template>
+                    </NButton>
+                  </template>
+                  {{ t('pages.varfile.toolbar.batchDelete') }}
+                </NTooltip>
+              </NButtonGroup>
+            </div>
+          </div>
+        </Panel>
+
+        <!-- 头卡（原版 header card）：行 1 视图分段 + 排序 + 升降序 + 打开目录，
+         行 2 左「共 N 个文件」右分页；控件均为 small（28 高） -->
+        <Panel class="var-page__head">
+          <div class="var-page__head-inner">
+            <div class="var-page__head-row">
+              <!-- 原版 n-button-group：未选中仅图标 38 宽，选中项显示文字 99 宽、
+               主色 16% 底 + 主色字（primary + secondary），不是实心主色 -->
+              <NButtonGroup
+                class="var-page__views"
+                role="group"
+                :aria-label="t('pages.varfile.views.label')"
               >
-                <template #icon><NIcon :size="15"><AppIcon name="close" /></NIcon></template>
+                <NButton
+                  v-for="item in viewOptions"
+                  :key="item.value"
+                  size="small"
+                  :type="view === item.value ? 'primary' : 'default'"
+                  :secondary="view === item.value"
+                  :aria-pressed="view === item.value"
+                  :aria-label="item.label"
+                  :title="item.label"
+                  @click="view = item.value"
+                >
+                  <template #icon
+                    ><NIcon :size="18"><AppIcon :name="item.icon" /></NIcon
+                  ></template>
+                  <template v-if="view === item.value">{{ item.label }}</template>
+                </NButton>
+              </NButtonGroup>
+
+              <NInputGroup class="var-page__sort-group">
+                <NSelect
+                  :value="sortField"
+                  size="small"
+                  class="var-page__sort"
+                  :options="sortOptions"
+                  :aria-label="t('pages.varfile.sort.label')"
+                  @update:value="setSortField"
+                />
+                <NButton
+                  size="small"
+                  :aria-label="t('pages.varfile.sort.toggle')"
+                  :title="t('pages.varfile.sort.toggle')"
+                  @click="sortDesc = !sortDesc"
+                >
+                  <template #icon
+                    ><NIcon :size="18"><AppIcon :name="sortDesc ? 'sortDesc' : 'sortAsc'" /></NIcon
+                  ></template>
+                </NButton>
+              </NInputGroup>
+
+              <NButton
+                size="small"
+                :disabled="!appStore.activeGameRoot"
+                :aria-label="t('pages.varfile.openDir')"
+                :title="t('pages.varfile.openDir')"
+                @click="openGameRoot"
+              >
+                <template #icon
+                  ><NIcon :size="18"><AppIcon name="folder" /></NIcon
+                ></template>
+              </NButton>
+            </div>
+
+            <div class="var-page__head-row">
+              <span class="var-page__count vt-num">
+                {{ t('pages.varfile.totalFiles', { n: sorted.length }) }}
+              </span>
+              <NPagination
+                v-if="sorted.length > 0"
+                v-model:page="page"
+                v-model:page-size="pageSize"
+                class="var-page__pager"
+                :item-count="sorted.length"
+                :page-sizes="[10, 20, 50, 100]"
+                :page-slot="7"
+                show-size-picker
+              />
+            </div>
+          </div>
+        </Panel>
+
+        <Panel class="var-page__body" padded>
+          <Skeleton v-if="loading && packages.length === 0" variant="grid" :count="12" />
+
+          <template v-else-if="sorted.length > 0">
+            <!-- 列表视图：原版 9 列 -->
+            <!-- 原版表：带边框、单元格 12px 内边距、表头不可拖拽、9 列固定宽 -->
+            <NDataTable
+              v-if="view === 'list'"
+              class="var-page__table"
+              :columns="columns"
+              :data="paged"
+              bordered
+              :single-line="false"
+              :loading="loading"
+              :max-height="560"
+              :scroll-x="1200"
+              virtual-scroll
+              :row-props="tableRowProps"
+              :row-key="(row: VarRow) => row.fileName"
+              :checked-row-keys="[...selected]"
+              @update:checked-row-keys="
+                (keys: (string | number)[]) => (selected = new Set(keys.map(String)))
+              "
+            />
+
+            <!-- 信息视图：缩略图 + 勾选 + 依赖数/被需要/大小 + 名称 -->
+            <div v-else-if="view === 'info'" class="var-info-grid">
+              <article
+                v-for="pkg in paged"
+                :key="pkg.fileName"
+                class="var-info-card"
+                :class="{ 'var-info-card--selected': selected.has(pkg.fileName) }"
+                tabindex="0"
+                :title="pkg.fileName"
+                @click="openDrawer(pkg)"
+                @keydown.enter="openDrawer(pkg)"
+              >
+                <div class="var-info-card__thumb">
+                  <img
+                    v-if="thumbOf(pkg.filePath)"
+                    :src="thumbOf(pkg.filePath)"
+                    :alt="pkg.packageName"
+                    loading="lazy"
+                  />
+                  <span v-else class="var-info-card__thumb-empty">
+                    <NIcon size="18"><AppIcon name="cube" /></NIcon>
+                  </span>
+                  <span
+                    class="var-info-card__tag"
+                    :style="{
+                      background: VAR_CATEGORY_COLORS[(pkg.category as VarCategory) ?? 'other']
+                    }"
+                  >
+                    {{ t(`pages.varfile.categories.${pkg.category ?? 'other'}`) }}
+                  </span>
+                </div>
+                <div class="var-info-card__body">
+                  <NCheckbox
+                    :checked="selected.has(pkg.fileName)"
+                    :aria-label="pkg.fileName"
+                    class="var-info-card__check"
+                    @click.stop
+                    @update:checked="toggleSelect(pkg)"
+                  />
+                  <dl class="var-info-card__meta">
+                    <div class="var-info-card__row">
+                      <dt>{{ t('pages.varfile.columns.dependenciesCount') }}</dt>
+                      <dd class="vt-num">{{ pkg.dependenciesCount ?? 0 }}</dd>
+                    </div>
+                    <div class="var-info-card__row">
+                      <dt>{{ t('pages.varfile.columns.requiredBy') }}</dt>
+                      <dd class="vt-num">{{ pkg.requiredBy ?? 0 }}</dd>
+                    </div>
+                    <div class="var-info-card__row">
+                      <dt>{{ t('pages.varfile.size') }}</dt>
+                      <dd class="vt-num">{{ formatBytes(pkg.size) }}</dd>
+                    </div>
+                  </dl>
+                  <p class="var-info-card__name">
+                    <span class="var-card__creator">{{ pkg.creator }}.</span>{{ pkg.packageName
+                    }}<span class="var-card__version">.{{ pkg.version }}</span>
+                  </p>
+                </div>
+              </article>
+            </div>
+
+            <!-- 图片视图：原版 grid-card（圆角 4px、90% 缩略图、悬停 3D + 光泽） -->
+            <div v-else class="var-grid">
+              <article
+                v-for="pkg in paged"
+                :key="pkg.fileName"
+                class="var-card"
+                tabindex="0"
+                :title="pkg.fileName"
+                @click="openDrawer(pkg)"
+                @keydown.enter="openDrawer(pkg)"
+              >
+                <span class="var-card__check">
+                  <NCheckbox
+                    :checked="selected.has(pkg.fileName)"
+                    :aria-label="pkg.fileName"
+                    @click.stop
+                    @update:checked="toggleSelect(pkg)"
+                  />
+                </span>
+                <div class="var-card__thumb">
+                  <img
+                    v-if="thumbOf(pkg.filePath)"
+                    :src="thumbOf(pkg.filePath)"
+                    :alt="pkg.packageName"
+                    loading="lazy"
+                    class="var-card__thumb-img"
+                  />
+                  <span v-else class="var-card__thumb-empty">
+                    <NIcon size="22"><AppIcon name="cube" /></NIcon>
+                  </span>
+                  <span
+                    class="var-card__tag"
+                    :style="{
+                      background: VAR_CATEGORY_COLORS[(pkg.category as VarCategory) ?? 'other']
+                    }"
+                  >
+                    {{ t(`pages.varfile.categories.${pkg.category ?? 'other'}`) }}
+                  </span>
+                  <span v-if="pkg.isLatest" class="var-card__latest">latest</span>
+                  <button
+                    type="button"
+                    class="var-card__star"
+                    :class="{ 'var-card__star--on': isFavorite(pkg) }"
+                    :aria-label="
+                      isFavorite(pkg) ? t('pages.varfile.unfavorite') : t('pages.varfile.favorite')
+                    "
+                    :aria-pressed="isFavorite(pkg)"
+                    @click.stop="toggleFavorite(pkg)"
+                  >
+                    <NIcon size="15"><AppIcon name="star" /></NIcon>
+                  </button>
+                </div>
+                <div class="var-card__name">
+                  <span class="var-card__creator">{{ pkg.creator }}.</span>{{ pkg.packageName
+                  }}<span class="var-card__version">.{{ pkg.version }}</span>
+                </div>
+              </article>
+            </div>
+          </template>
+
+          <EmptyState
+            v-else-if="!appStore.activeGameRoot"
+            :description="t('pages.start.noRoot')"
+            :hint="t('pages.sweep.needRootHint')"
+          >
+            <template #action>
+              <NButton type="primary" @click="router.push('/resources/libraryDir')">
+                {{ t('pages.sweep.goLibrary') }}
               </NButton>
             </template>
-            {{ t('pages.varfile.clearFilters') }}
-          </NTooltip>
-        </div>
+          </EmptyState>
 
-        <div class="var-page__toolbar-row">
-          <!-- 原版行 2 左：全选 / 反选 / 清除选择（图标）三键一体 -->
-          <NButtonGroup>
-            <NButton :disabled="paged.length === 0" @click="toggleAll">
-              <template #icon><NIcon :size="15"><AppIcon name="selectCircle" /></NIcon></template>
-              {{ t('common.selectAll') }}
-            </NButton>
-            <NButton :disabled="paged.length === 0" @click="invertSelection">
-              <template #icon><NIcon :size="15"><AppIcon name="invert" /></NIcon></template>
-              {{ t('pages.varfile.invert') }}
-            </NButton>
-            <NButton
-              class="var-page__icon-btn"
-              :disabled="selected.size === 0"
-              :aria-label="t('pages.varfile.clearSelection')"
-              @click="selected = new Set()"
-            >
-              <template #icon><NIcon :size="15"><AppIcon name="close" /></NIcon></template>
-            </NButton>
-          </NButtonGroup>
-
-          <div class="var-page__toolbar-spacer" />
-
-          <!-- 原版行 2 右：带上依赖 + 「···」，再一组 导出 / 加号 / 合集 / 删除 -->
-          <NButtonGroup>
-            <NButton
-              :type="exportWithDependencies ? 'primary' : 'default'"
-              :secondary="exportWithDependencies"
-              :aria-pressed="exportWithDependencies"
-              @click="exportWithDependencies = !exportWithDependencies"
-            >
-              <template #icon><NIcon :size="15"><AppIcon name="deps" /></NIcon></template>
-              {{ t('pages.varfile.toolbar.withDependencies') }}
-            </NButton>
-            <!-- 原版「···」溢出菜单：收纳低频动作（依赖优先级设置、刷新索引） -->
-            <NDropdown trigger="click" :options="moreActions" @select="onMoreAction">
-              <NButton class="var-page__icon-btn" :aria-label="t('pages.varfile.toolbar.more')">
-                <template #icon><NIcon :size="15"><AppIcon name="more" /></NIcon></template>
-              </NButton>
-            </NDropdown>
-          </NButtonGroup>
-
-          <NButtonGroup>
-            <NTooltip trigger="hover" :delay="250">
-              <template #trigger>
-                <NButton
-                  class="var-page__icon-btn"
-                  :disabled="selected.size === 0"
-                  :aria-label="t('pages.varfile.toolbar.export')"
-                  @click="openExport"
-                >
-                  <template #icon><NIcon :size="15"><AppIcon name="export" /></NIcon></template>
-                </NButton>
-              </template>
-              {{ t('pages.varfile.toolbar.export') }}
-            </NTooltip>
-
-            <NTooltip trigger="hover" :delay="250">
-              <template #trigger>
-                <NButton
-                  class="var-page__icon-btn"
-                  :disabled="selected.size === 0"
-                  :aria-label="t('pages.varfile.toolbar.addToCollection')"
-                  @click="openCollectionPicker"
-                >
-                  <template #icon><NIcon :size="15"><AppIcon name="addCircle" /></NIcon></template>
-                </NButton>
-              </template>
-              {{ t('pages.varfile.toolbar.addToCollection') }}
-            </NTooltip>
-
-            <NTooltip trigger="hover" :delay="250">
-              <template #trigger>
-                <NButton
-                  class="var-page__icon-btn"
-                  :aria-label="t('pages.varfile.toolbar.manageCollections')"
-                  @click="router.push('/resources/collection')"
-                >
-                  <template #icon><NIcon :size="15"><AppIcon name="collection" /></NIcon></template>
-                </NButton>
-              </template>
-              {{ t('pages.varfile.toolbar.manageCollections') }}
-            </NTooltip>
-
-            <NTooltip trigger="hover" :delay="250">
-              <template #trigger>
-                <NButton
-                  class="var-page__icon-btn"
-                  type="error"
-                  :disabled="selected.size === 0"
-                  :aria-label="t('pages.varfile.toolbar.batchDelete')"
-                  @click="confirmDeleteSelected"
-                >
-                  <template #icon><NIcon :size="15"><AppIcon name="trash" /></NIcon></template>
-                </NButton>
-              </template>
-              {{ t('pages.varfile.toolbar.batchDelete') }}
-            </NTooltip>
-          </NButtonGroup>
-        </div>
-      </div>
-    </Panel>
-
-    <!-- 头卡（原版 header card）：行 1 视图分段 + 排序 + 升降序 + 打开目录，
-         行 2 左「共 N 个文件」右分页；控件均为 small（28 高） -->
-    <Panel class="var-page__head">
-      <div class="var-page__head-inner">
-        <div class="var-page__head-row">
-          <!-- 原版 n-button-group：未选中仅图标 38 宽，选中项显示文字 99 宽、
-               主色 16% 底 + 主色字（primary + secondary），不是实心主色 -->
-          <NButtonGroup class="var-page__views" role="group" :aria-label="t('pages.varfile.views.label')">
-            <NButton
-              v-for="item in viewOptions"
-              :key="item.value"
-              size="small"
-              :type="view === item.value ? 'primary' : 'default'"
-              :secondary="view === item.value"
-              :aria-pressed="view === item.value"
-              :aria-label="item.label"
-              :title="item.label"
-              @click="view = item.value"
-            >
-              <template #icon><NIcon :size="18"><AppIcon :name="item.icon" /></NIcon></template>
-              <template v-if="view === item.value">{{ item.label }}</template>
-            </NButton>
-          </NButtonGroup>
-
-          <NInputGroup class="var-page__sort-group">
-            <NSelect
-              :value="sortField"
-              size="small"
-              class="var-page__sort"
-              :options="sortOptions"
-              :aria-label="t('pages.varfile.sort.label')"
-              @update:value="setSortField"
-            />
-            <NButton
-              size="small"
-              :aria-label="t('pages.varfile.sort.toggle')"
-              :title="t('pages.varfile.sort.toggle')"
-              @click="sortDesc = !sortDesc"
-            >
-              <template #icon><NIcon :size="18"><AppIcon :name="sortDesc ? 'sortDesc' : 'sortAsc'" /></NIcon></template>
-            </NButton>
-          </NInputGroup>
-
-          <NButton
-            size="small"
-            :disabled="!appStore.activeGameRoot"
-            :aria-label="t('pages.varfile.openDir')"
-            :title="t('pages.varfile.openDir')"
-            @click="openGameRoot"
+          <EmptyState
+            v-else
+            :description="loading ? t('common.loading') : t('pages.varfile.empty')"
+            :hint="loading ? undefined : t('pages.varfile.emptyHint')"
           >
-            <template #icon><NIcon :size="18"><AppIcon name="folder" /></NIcon></template>
-          </NButton>
-        </div>
-
-        <div class="var-page__head-row">
-          <span class="var-page__count vt-num">
-            {{ t('pages.varfile.totalFiles', { n: sorted.length }) }}
-          </span>
-          <NPagination
-            v-if="sorted.length > 0"
-            v-model:page="page"
-            v-model:page-size="pageSize"
-            class="var-page__pager"
-            :item-count="sorted.length"
-            :page-sizes="[10, 20, 50, 100]"
-            :page-slot="7"
-            show-size-picker
-          />
-        </div>
-      </div>
-    </Panel>
-
-    <Panel class="var-page__body" padded>
-      <Skeleton v-if="loading && packages.length === 0" variant="grid" :count="12" />
-
-      <template v-else-if="sorted.length > 0">
-        <!-- 列表视图：原版 9 列 -->
-        <!-- 原版表：带边框、单元格 12px 内边距、表头不可拖拽、9 列固定宽 -->
-        <NDataTable
-          v-if="view === 'list'"
-          class="var-page__table"
-          :columns="columns"
-          :data="paged"
-          bordered
-          :single-line="false"
-          :loading="loading"
-          :max-height="560"
-          :scroll-x="1200"
-          virtual-scroll
-          :row-props="tableRowProps"
-          :row-key="(row: VarRow) => row.fileName"
-          :checked-row-keys="[...selected]"
-          @update:checked-row-keys="(keys: (string | number)[]) => (selected = new Set(keys.map(String)))"
-        />
-
-        <!-- 信息视图：缩略图 + 勾选 + 依赖数/被需要/大小 + 名称 -->
-        <div v-else-if="view === 'info'" class="var-info-grid">
-          <article
-            v-for="pkg in paged"
-            :key="pkg.fileName"
-            class="var-info-card"
-            :class="{ 'var-info-card--selected': selected.has(pkg.fileName) }"
-            tabindex="0"
-            :title="pkg.fileName"
-            @click="openDrawer(pkg)"
-            @keydown.enter="openDrawer(pkg)"
-          >
-            <div class="var-info-card__thumb">
-              <img
-                v-if="thumbOf(pkg.filePath)"
-                :src="thumbOf(pkg.filePath)"
-                :alt="pkg.packageName"
-                loading="lazy"
-              />
-              <span v-else class="var-info-card__thumb-empty">
-                <NIcon size="18"><AppIcon name="cube" /></NIcon>
-              </span>
-              <span
-                class="var-info-card__tag"
-                :style="{ background: VAR_CATEGORY_COLORS[(pkg.category as VarCategory) ?? 'other'] }"
-              >
-                {{ t(`pages.varfile.categories.${pkg.category ?? 'other'}`) }}
-              </span>
-            </div>
-            <div class="var-info-card__body">
-              <NCheckbox
-                :checked="selected.has(pkg.fileName)"
-                :aria-label="pkg.fileName"
-                class="var-info-card__check"
-                @click.stop
-                @update:checked="toggleSelect(pkg)"
-              />
-              <dl class="var-info-card__meta">
-                <div class="var-info-card__row">
-                  <dt>{{ t('pages.varfile.columns.dependenciesCount') }}</dt>
-                  <dd class="vt-num">{{ pkg.dependenciesCount ?? 0 }}</dd>
-                </div>
-                <div class="var-info-card__row">
-                  <dt>{{ t('pages.varfile.columns.requiredBy') }}</dt>
-                  <dd class="vt-num">{{ pkg.requiredBy ?? 0 }}</dd>
-                </div>
-                <div class="var-info-card__row">
-                  <dt>{{ t('pages.varfile.size') }}</dt>
-                  <dd class="vt-num">{{ formatBytes(pkg.size) }}</dd>
-                </div>
-              </dl>
-              <p class="var-info-card__name">
-                <span class="var-card__creator">{{ pkg.creator }}.</span>{{ pkg.packageName
-                }}<span class="var-card__version">.{{ pkg.version }}</span>
-              </p>
-            </div>
-          </article>
-        </div>
-
-        <!-- 图片视图：原版 grid-card（圆角 4px、90% 缩略图、悬停 3D + 光泽） -->
-        <div v-else class="var-grid">
-          <article
-            v-for="pkg in paged"
-            :key="pkg.fileName"
-            class="var-card"
-            tabindex="0"
-            :title="pkg.fileName"
-            @click="openDrawer(pkg)"
-            @keydown.enter="openDrawer(pkg)"
-          >
-            <span class="var-card__check">
-              <NCheckbox
-                :checked="selected.has(pkg.fileName)"
-                :aria-label="pkg.fileName"
-                @click.stop
-                @update:checked="toggleSelect(pkg)"
-              />
-            </span>
-            <div class="var-card__thumb">
-              <img
-                v-if="thumbOf(pkg.filePath)"
-                :src="thumbOf(pkg.filePath)"
-                :alt="pkg.packageName"
-                loading="lazy"
-                class="var-card__thumb-img"
-              />
-              <span v-else class="var-card__thumb-empty">
-                <NIcon size="22"><AppIcon name="cube" /></NIcon>
-              </span>
-              <span
-                class="var-card__tag"
-                :style="{ background: VAR_CATEGORY_COLORS[(pkg.category as VarCategory) ?? 'other'] }"
-              >
-                {{ t(`pages.varfile.categories.${pkg.category ?? 'other'}`) }}
-              </span>
-              <span v-if="pkg.isLatest" class="var-card__latest">latest</span>
-              <button
-                type="button"
-                class="var-card__star"
-                :class="{ 'var-card__star--on': isFavorite(pkg) }"
-                :aria-label="isFavorite(pkg) ? t('pages.varfile.unfavorite') : t('pages.varfile.favorite')"
-                :aria-pressed="isFavorite(pkg)"
-                @click.stop="toggleFavorite(pkg)"
-              >
-                <NIcon size="15"><AppIcon name="star" /></NIcon>
-              </button>
-            </div>
-            <div class="var-card__name">
-              <span class="var-card__creator">{{ pkg.creator }}.</span>{{ pkg.packageName
-              }}<span class="var-card__version">.{{ pkg.version }}</span>
-            </div>
-          </article>
-        </div>
-      </template>
-
-      <EmptyState
-        v-else-if="!appStore.activeGameRoot"
-        :description="t('pages.start.noRoot')"
-        :hint="t('pages.sweep.needRootHint')"
-      >
-        <template #action>
-          <NButton type="primary" @click="router.push('/resources/libraryDir')">
-            {{ t('pages.sweep.goLibrary') }}
-          </NButton>
-        </template>
-      </EmptyState>
-
-      <EmptyState
-        v-else
-        :description="loading ? t('common.loading') : t('pages.varfile.empty')"
-        :hint="loading ? undefined : t('pages.varfile.emptyHint')"
-      >
-        <template v-if="!loading" #action>
-          <NButton secondary @click="scan()">{{ t('common.refresh') }}</NButton>
-        </template>
-      </EmptyState>
-    </Panel>
+            <template v-if="!loading" #action>
+              <NButton secondary @click="scan()">{{ t('common.refresh') }}</NButton>
+            </template>
+          </EmptyState>
+        </Panel>
       </section>
     </div>
 
@@ -1551,7 +1603,12 @@ watch(
       :required-by-presets="drawerRow?.requiredBy ?? 0"
       :thumbnail="drawerRow ? thumbOf(drawerRow.filePath) : undefined"
       @delete="deleteFromDrawer"
-      @add-to-collection="(row: VarRow) => { drawerOpen = false; openCollectionPickerFor(row) }"
+      @add-to-collection="
+        (row: VarRow) => {
+          drawerOpen = false
+          openCollectionPickerFor(row)
+        }
+      "
       @rescan="rescanFromDrawer"
       @update:show="(value: boolean) => (drawerOpen = value)"
     />
@@ -1859,7 +1916,9 @@ watch(
   background: var(--vt-bg-card);
   border: 1px solid var(--vt-border);
   border-radius: var(--vt-radius-sm);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .var-info-card:hover {
@@ -1967,7 +2026,10 @@ watch(
   background: var(--vt-bg-card);
   border: 1px solid var(--vt-border);
   border-radius: var(--vt-radius-sm);
-  transition: transform 0.3s ease, box-shadow 0.3s ease, border-color 0.3s ease;
+  transition:
+    transform 0.3s ease,
+    box-shadow 0.3s ease,
+    border-color 0.3s ease;
   transform-style: preserve-3d;
   user-select: none;
 }
@@ -2069,7 +2131,9 @@ watch(
   color: var(--vt-text-tertiary);
   cursor: pointer;
   opacity: 0;
-  transition: opacity 0.15s, color 0.15s;
+  transition:
+    opacity 0.15s,
+    color 0.15s;
 }
 
 .var-card:hover .var-card__star,

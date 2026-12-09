@@ -105,7 +105,11 @@ describe('findOldVersionGroups', () => {
     const database = open()
     await database.packageDependencyTable.bulkPut([
       { id: 'Preset.One.1::Acme.Hair.1', filename: 'Preset.One.1', dependency: 'Acme.Hair.1' },
-      { id: 'Preset.Two.1::Acme.Hair.latest', filename: 'Preset.Two.1', dependency: 'Acme.Hair.latest' }
+      {
+        id: 'Preset.Two.1::Acme.Hair.latest',
+        filename: 'Preset.Two.1',
+        dependency: 'Acme.Hair.latest'
+      }
     ])
     const { findOldVersionGroups } = await import('../../renderer/src/db/repositories')
     const groups = await findOldVersionGroups('C:/VaM')
@@ -213,9 +217,10 @@ describe('findUnusedPackages', () => {
     expect((await findUnusedPackages('C:/VaM')).map((row) => row.fileName)).toEqual([
       'Preset.Thing.1.var'
     ])
-    expect(
-      (await findUnusedPackages('C:/VaM', 'D:/Other')).map((row) => row.fileName)
-    ).toEqual(['Acme.Used.1.var', 'Preset.Thing.1.var'])
+    expect((await findUnusedPackages('C:/VaM', 'D:/Other')).map((row) => row.fileName)).toEqual([
+      'Acme.Used.1.var',
+      'Preset.Thing.1.var'
+    ])
   })
 
   it('开启「考虑预设依赖关系」后，预设引用的包不算未使用', async () => {

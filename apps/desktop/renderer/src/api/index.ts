@@ -74,7 +74,9 @@ function makeNamespace(namespace: string): Record<string, unknown> {
           const ns = (window.api as unknown as Record<string, Record<string, unknown>>)[namespace]
           const fn = ns?.[method]
           if (typeof fn !== 'function') {
-            return Promise.reject(new ApiError('unknown_method', `未声明的 API：${namespace}.${method}`))
+            return Promise.reject(
+              new ApiError('unknown_method', `未声明的 API：${namespace}.${method}`)
+            )
           }
           // 推送订阅（onXxx）返回取消订阅函数，不能包成 Promise。
           if (method.startsWith('on')) return (fn as (...a: unknown[]) => unknown)(...args)

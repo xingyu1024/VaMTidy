@@ -16,9 +16,9 @@ import type {
  *
  * 类型层面仍用 `ElectronStore` 作构造签名（它既是值也是类型），避免额外别名。
  */
-const Store: typeof ElectronStore =
-  ((ElectronStore as unknown as { default?: typeof ElectronStore }).default ??
-    ElectronStore) as typeof ElectronStore
+const Store: typeof ElectronStore = ((
+  ElectronStore as unknown as { default?: typeof ElectronStore }
+).default ?? ElectronStore) as typeof ElectronStore
 
 /** 配置 schema：键与默认值集中声明，避免各处散落字符串。 */
 interface StoreSchema {

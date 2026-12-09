@@ -10,9 +10,7 @@ export function getVarPackageBaseName(filePath: string): string {
   const parsed = parseVarFileName(filePath)
   if (parsed) return `${parsed.creator}.${parsed.packageName}`
   const fileName = filePath.replace(/\\/g, '/').split('/').pop() ?? filePath
-  return fileName
-    .replace(/\.var$/i, '')
-    .replace(/(?:\.(?:\d+|latest|min\d+))+$/i, '')
+  return fileName.replace(/\.var$/i, '').replace(/(?:\.(?:\d+|latest|min\d+))+$/i, '')
 }
 
 export function normalizeDependencies(
@@ -39,10 +37,10 @@ export function normalizeDependencies(
 
   const normalized: string[] = []
   for (const group of groups.values()) {
-    const hasFlexibleVersion = group.some((value) =>
-      /\.(latest|min\d+)$/i.test(value)
+    const hasFlexibleVersion = group.some((value) => /\.(latest|min\d+)$/i.test(value))
+    normalized.push(
+      ...(hasFlexibleVersion ? group.filter((value) => !/\.\d+$/i.test(value)) : group)
     )
-    normalized.push(...(hasFlexibleVersion ? group.filter((value) => !/\.\d+$/i.test(value)) : group))
   }
 
   return normalized.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))

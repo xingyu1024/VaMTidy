@@ -7,12 +7,7 @@ import {
 } from '../src/library/duplicates'
 import { parseVarFileName } from '../src/var-name'
 
-function varFile(
-  filePath: string,
-  size: number,
-  hash?: string,
-  isSymlink = false
-): LibraryVarFile {
+function varFile(filePath: string, size: number, hash?: string, isSymlink = false): LibraryVarFile {
   const fileName = filePath.replace(/\\/g, '/').split('/').pop() ?? filePath
   const dir = filePath.slice(0, -(fileName.length + 1))
   return {
@@ -94,10 +89,7 @@ describe('重复包判定', () => {
 
   it('手动切换保留项后只删除组内其他文件', () => {
     const groups = buildDuplicateGroups(
-      [
-        varFile('C:/A/Acme.Package.2.var', 10),
-        varFile('C:/B/Acme.Package.1.var', 10)
-      ],
+      [varFile('C:/A/Acme.Package.2.var', 10), varFile('C:/B/Acme.Package.1.var', 10)],
       true
     )
     const changed = groups.map((group) => setDuplicateKeeper(group, 'C:/B/Acme.Package.1.var'))
@@ -109,17 +101,10 @@ describe('重复包判定', () => {
   })
 
   it('依赖复核拒绝删除同包名的最后一个副本', () => {
-    const files = [
-      varFile('C:/A/Acme.Package.2.var', 10),
-      varFile('C:/B/Acme.Package.1.var', 10)
-    ]
+    const files = [varFile('C:/A/Acme.Package.2.var', 10), varFile('C:/B/Acme.Package.1.var', 10)]
     const groups = buildDuplicateGroups(files, true)
 
-    expect(() =>
-      collectDuplicateDeletionPaths(groups, [groups[0].id], files, true)
-    ).not.toThrow()
-    expect(() =>
-      collectDuplicateDeletionPaths(groups, [groups[0].id], [files[1]], true)
-    ).toThrow()
+    expect(() => collectDuplicateDeletionPaths(groups, [groups[0].id], files, true)).not.toThrow()
+    expect(() => collectDuplicateDeletionPaths(groups, [groups[0].id], [files[1]], true)).toThrow()
   })
 })

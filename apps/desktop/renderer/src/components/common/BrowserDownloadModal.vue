@@ -165,11 +165,7 @@ onUnmounted(() => {
     <div class="browser-download">
       <div class="browser-download__row">
         <span>{{ t('pages.download.listInterval') }}</span>
-        <NInputNumber
-          v-model:value="intervalSeconds"
-          :min="1"
-          style="max-width: 100px"
-        />
+        <NInputNumber v-model:value="intervalSeconds" :min="1" style="max-width: 100px" />
         <span class="browser-download__hint">
           {{ t('pages.download.listIntervalHint', { n: intervalSeconds }) }}
         </span>
@@ -177,12 +173,7 @@ onUnmounted(() => {
 
       <div class="browser-download__row">
         <span>{{ t('pages.download.listBatch') }}</span>
-        <NInputNumber
-          v-model:value="batchSize"
-          :min="1"
-          :max="30"
-          style="max-width: 100px"
-        />
+        <NInputNumber v-model:value="batchSize" :min="1" :max="30" style="max-width: 100px" />
         <span class="browser-download__hint">
           {{ t('pages.download.listBatchHint', { n: batchSize }) }}
         </span>

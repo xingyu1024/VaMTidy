@@ -31,8 +31,6 @@ describe('预设导出目录', () => {
 
   it('依赖目标保留源文件名', () => {
     const target = presetDependencyTarget('D:/export', 'C:/VaM/AddonPackages/Acme.Pkg.1.var')
-    expect(target).toBe(
-      `D:${sep}export${sep}presets-export${sep}dependencies${sep}Acme.Pkg.1.var`
-    )
+    expect(target).toBe(`D:${sep}export${sep}presets-export${sep}dependencies${sep}Acme.Pkg.1.var`)
   })
 })

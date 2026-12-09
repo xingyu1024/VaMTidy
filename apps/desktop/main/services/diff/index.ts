@@ -1,9 +1,4 @@
-import {
-  AppError,
-  ERROR_CODE,
-  type VarDiffBatchItem,
-  type VarDiffResult
-} from '@vamtidy/contracts'
+import { AppError, ERROR_CODE, type VarDiffBatchItem, type VarDiffResult } from '@vamtidy/contracts'
 import { diffEntries, type VarManifest } from '@vamtidy/vam-formats'
 import { getVamManifestCache } from '../vam-index'
 
@@ -54,10 +49,7 @@ export class VarDiffService {
     if (signal?.aborted) throw abortedError()
     assertVarPath(pathA)
     assertVarPath(pathB)
-    const [sideA, sideB] = await Promise.all([
-      this.manifests.get(pathA),
-      this.manifests.get(pathB)
-    ])
+    const [sideA, sideB] = await Promise.all([this.manifests.get(pathA), this.manifests.get(pathB)])
     if (signal?.aborted) throw abortedError()
     const diff = diffEntries(sideA.entries, sideB.entries)
     return {

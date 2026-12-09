@@ -70,9 +70,7 @@ describe('预设依赖辅助函数', () => {
     expect(isOutdatedLatestDependency('Creator.Pkg.latest', installed, 'Creator.Pkg.9.var')).toBe(
       false
     )
-    expect(isOutdatedLatestDependency('Creator.Pkg.9', installed, 'Creator.Pkg.10.var')).toBe(
-      false
-    )
+    expect(isOutdatedLatestDependency('Creator.Pkg.9', installed, 'Creator.Pkg.10.var')).toBe(false)
   })
 
   it('补全依赖下载清单按原版口径筛缺失项', () => {

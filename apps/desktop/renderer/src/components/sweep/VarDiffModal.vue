@@ -118,7 +118,11 @@ const columns = computed(() => [
     key: 'status',
     width: 96,
     render: (row: VarDiffEntry) =>
-      h(NTag, { size: 'small', bordered: false, type: statusType(row.status) }, { default: () => statusLabel(row.status) })
+      h(
+        NTag,
+        { size: 'small', bordered: false, type: statusType(row.status) },
+        { default: () => statusLabel(row.status) }
+      )
   },
   {
     title: t('pages.sweep.diff.colPath'),

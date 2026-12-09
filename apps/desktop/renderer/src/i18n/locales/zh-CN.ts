@@ -382,7 +382,7 @@ export default {
       checkFailed: '检查失败',
       githubHint: '本页展示 GitHub 发布页的版本信息；完整历史请前往',
       githubLink: 'GitHub 发布页',
-      viewOnGithub: '在 GitHub 上查看',
+      viewOnGithub: '在 GitHub 上查看'
     },
     libraryDir: {
       title: '我的库目录',
@@ -818,12 +818,14 @@ export default {
       step1Title: '来源',
       step1Sub: '添加包或从预设解析依赖',
       step1EmptyTitle: '从添加包或预设开始',
-      step1EmptyHint: '选择需要补依赖的 .var 包，或选择预设以合并其引用的包名；不建议一次选择过多包。',
+      step1EmptyHint:
+        '选择需要补依赖的 .var 包，或选择预设以合并其引用的包名；不建议一次选择过多包。',
       step2Title: '配置扫描',
       step2Sub: '设置扫描目录以寻找依赖',
       step2H3: '从本地寻找',
       step2Total: '所选包的依赖总数',
-      step2Usage: '使用说明：1. 在上方「来源」中选择要补依赖的包或预设；2. 设置「扫描路径」，程序将从中寻找依赖文件；3. 在下方设置「导入路径」并点击「开始导入」，在弹出窗口中核对并执行复制。',
+      step2Usage:
+        '使用说明：1. 在上方「来源」中选择要补依赖的包或预设；2. 设置「扫描路径」，程序将从中寻找依赖文件；3. 在下方设置「导入路径」并点击「开始导入」，在弹出窗口中核对并执行复制。',
       scanPath: '扫描路径：',
       importPath: '导入路径：',
       setPath: '设置路径',
@@ -831,11 +833,13 @@ export default {
       foundInPath: '在路径下找到 {n} 个包',
       step3Title: '确认并导入',
       step3Sub: '设置导入目录，核对后执行复制',
-      step3Note: '只会复制到「导入路径」，不会在未确认时写入。点击「开始导入」后将弹出窗口完成核对。',
+      step3Note:
+        '只会复制到「导入路径」，不会在未确认时写入。点击「开始导入」后将弹出窗口完成核对。',
       selectedPackages: '已选包',
       selectedPresets: '已选预设（合并解析）',
       matchedDepsCount: '其中 {n} 个是所需依赖',
-      importUnderScan: '导入路径位于扫描路径之下，请确认不会从导入目录向自身复制同名文件；建议将「导入路径」设为 VaM 的 AddonPackages 等独立目录。',
+      importUnderScan:
+        '导入路径位于扫描路径之下，请确认不会从导入目录向自身复制同名文件；建议将「导入路径」设为 VaM 的 AddonPackages 等独立目录。',
       importSamePath: '扫描路径与导入路径不能相同',
       importSelectSourceFirst: '请先在「来源」中选择要补依赖的包或预设',
       importNeedPaths: '请先设置扫描路径和导入路径',
@@ -844,7 +848,8 @@ export default {
       importConfirmTitle: '确认从本地导入',
       importProgressTitle: '正在导入',
       importDoneTitle: '导入完成',
-      importConfirmBody: '将在扫描目录中匹配并复制：{files} 个 .var 文件；其中 {existing} 个目标已存在。',
+      importConfirmBody:
+        '将在扫描目录中匹配并复制：{files} 个 .var 文件；其中 {existing} 个目标已存在。',
       importExisting: '已存在',
       importSkipExisting: '跳过已存在的文件',
       importOverwrite: '覆盖已存在的文件',
@@ -978,7 +983,8 @@ export default {
       usageUsed: '已使用 {used} / {known}',
       usageUnused: '从未使用 {n}',
       usageMissing: '缺失引用 {n}',
-      usageHint: '使用状态只统计 Custom/Atom/Person/Clothing 下的本地 .vap 预设；场景引用另见依赖页。',
+      usageHint:
+        '使用状态只统计 Custom/Atom/Person/Clothing 下的本地 .vap 预设；场景引用另见依赖页。',
       noPresets: '没有本地服装预设',
       noPresetsHint: '在 Custom/Atom/Person/Clothing 下放置 .vap 后会出现在这里。',
       presetRefs: '引用 {n} 条',
@@ -1022,8 +1028,7 @@ export default {
       scanAll: '扫描全部服装',
       scanProgress: '扫描中 {done}/{total}',
       scanUpToDate: '服饰索引已是最新',
-      warn:
-        '服饰管理功能还没有完全开发完毕，功能还并不完整。可以随便用用看看，如果你对这个模块有好的建议，欢迎点击右上角的“建议”按钮！',
+      warn: '服饰管理功能还没有完全开发完毕，功能还并不完整。可以随便用用看看，如果你对这个模块有好的建议，欢迎点击右上角的“建议”按钮！',
       tagFilterTitle: '标签筛选',
       selectedTags: '已选择: {n} 个标签',
       clearAllFilters: '清除所有筛选',
@@ -1089,8 +1094,7 @@ export default {
         title: '本地散装服饰',
         count: '{n} 件散装服饰',
         invalid: '{n} 个 .vam 解析失败',
-        hint:
-          '散装服饰直接放在游戏目录 Custom/Clothing 下，不在 VAR 里；体积为磁盘实测，不进 VAR 索引。',
+        hint: '散装服饰直接放在游戏目录 Custom/Clothing 下，不在 VAR 里；体积为磁盘实测，不进 VAR 索引。',
         empty: '没有散装服饰',
         emptyHint: 'Custom/Clothing/<性别>/<作者>/<物品>/ 下没有 .vam。',
         noRoot: '尚未设置库根，无法盘点散装服饰',
@@ -1123,7 +1127,8 @@ export default {
       selectRulesNeedScan: '请先扫描再使用自动选择',
       selectRules: '选择规则',
       dupEmptyTitle: '点击「开始扫描」来查找重复包',
-      dupEmptyHint1: '扫描完成后将按文件名分组展示；「完全相同」可优先考虑自动选择，「部分差异」请在开启规则后再自动处理或手动判断。',
+      dupEmptyHint1:
+        '扫描完成后将按文件名分组展示；「完全相同」可优先考虑自动选择，「部分差异」请在开启规则后再自动处理或手动判断。',
       dupEmptyHint2: '在「扫描范围」与「配置规则」中可进一步设置范围与自动选择规则。',
       scanOptions: '扫描选项',
       unusedStep1: '从下列资源库中寻找不被需要的包：',
@@ -1212,8 +1217,10 @@ export default {
       morphThresholdHint: '超过此数量的包将被列出',
       morphWhitelist: '白名单（{n}）',
       morphEmptyTitle: '点击「开始扫描」来检测变形数量',
-      morphEmptyHint1: '将扫描所有已索引的 .var 包，按最新口径统计 .vmi 变形文件数量，并分析 preload 配置',
-      morphEmptyHint2: '需联网获取判定算法；扫描速度取决于包数量、磁盘 I/O 与网络，大量包时可能需要数分钟',
+      morphEmptyHint1:
+        '将扫描所有已索引的 .var 包，按最新口径统计 .vmi 变形文件数量，并分析 preload 配置',
+      morphEmptyHint2:
+        '需联网获取判定算法；扫描速度取决于包数量、磁盘 I/O 与网络，大量包时可能需要数分钟',
       morphRootFailed: '扫描库目录 {root} 失败，已跳过',
       morphDupScanning: '正在扫描重复变形',
       morphDupAllTypes: '全部类型',
@@ -1272,7 +1279,8 @@ export default {
       classifyPreviewEmpty: '预演没有可移动的包。',
       classifyUndo: '撤销本次整理（{n}）',
       classifyUndoTitle: '撤销上次整理',
-      classifyUndoConfirm: '将把 {n} 个包按台账反向移回原路径；原路径已有文件时不会覆盖。是否继续？',
+      classifyUndoConfirm:
+        '将把 {n} 个包按台账反向移回原路径；原路径已有文件时不会覆盖。是否继续？',
       classifyUndoAction: '撤销移动',
       classifyUndoDone: '已撤销 {n} 个包，库索引已刷新。',
       classifyUndoPartial: '已撤 {n} 个，{failed} 个未移动；台账保留，可再次撤销。',
@@ -1535,20 +1543,24 @@ export default {
       lineHint: '真正无法连上服务器时再切换线路；若提示“登录已过期”请重新登录',
       clearDemand: '清空按需启动数据库',
       preciseDependencies: '精确依赖模式',
-      preciseDependenciesHint: '关闭仅读取 meta；自动优先使用 meta，缺失时扫描包内文本；完整模式扫描所有依赖文本，速度较慢但更准确。',
+      preciseDependenciesHint:
+        '关闭仅读取 meta；自动优先使用 meta，缺失时扫描包内文本；完整模式扫描所有依赖文本，速度较慢但更准确。',
       dependencyModeOff: '关闭',
       dependencyModeFallback: '部分开启',
       dependencyModeFull: '全开',
       dependencyModeOffHint: '扫描预设依赖时不使用依赖关系，仅通过包名进行匹配，速度最快',
-      dependencyModeFallbackHint: '优先通过包版本号匹配依赖，没有匹配项时退化为仅使用包名匹配，速度中等',
-      dependencyModeFullHint: '优先通过包版本号匹配依赖，没有匹配项时退化为扫描所有包内文件进行匹配，速度最慢',
+      dependencyModeFallbackHint:
+        '优先通过包版本号匹配依赖，没有匹配项时退化为仅使用包名匹配，速度中等',
+      dependencyModeFullHint:
+        '优先通过包版本号匹配依赖，没有匹配项时退化为扫描所有包内文件进行匹配，速度最慢',
       resetDefaults: '恢复默认设置',
       resetDefaultsHint: '把主题、语言、下载与依赖模式等偏好恢复为初始值，不会删除任何文件。',
       resetDefaultsDone: '已恢复默认设置',
       logAndDiag: '日志与诊断',
       logAndDiagHint: '打开本地日志目录，便于排查异常。',
       openLogs: '打开日志文件夹',
-      dataManagementHint: '索引数据存放在 IndexedDB（与 1.2.2 同库同表）。清空后需要重新扫描才能恢复列表，配置项不受影响。',
+      dataManagementHint:
+        '索引数据存放在 IndexedDB（与 1.2.2 同库同表）。清空后需要重新扫描才能恢复列表，配置项不受影响。',
       clearPackages: '清空包索引',
       clearPackagesHint: '删除 VAR 索引与依赖记录，随即自动重扫当前库根。',
       clearPresets: '清空预设索引',

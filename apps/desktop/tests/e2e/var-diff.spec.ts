@@ -1,4 +1,10 @@
-import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import {
+  test,
+  expect,
+  _electron as electron,
+  type ElectronApplication,
+  type Page
+} from '@playwright/test'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -89,11 +95,19 @@ test('冲突组对比：仅B有/仅A有/有修改/未变化 计数与筛选、�
     await expect(modal.locator('.var-diff__summary')).toBeVisible()
     // 组内文件顺序不保证（保留项在前），显式指定 A/B 后再断言方向
     await modal.locator('.var-diff__picker .n-base-selection').nth(0).click()
-    await fixture.page.locator('.n-base-select-menu').last()
-      .locator('.n-base-select-option').filter({ hasText: 'Acme.Diff.1.var' }).click()
+    await fixture.page
+      .locator('.n-base-select-menu')
+      .last()
+      .locator('.n-base-select-option')
+      .filter({ hasText: 'Acme.Diff.1.var' })
+      .click()
     await modal.locator('.var-diff__picker .n-base-selection').nth(1).click()
-    await fixture.page.locator('.n-base-select-menu').last()
-      .locator('.n-base-select-option').filter({ hasText: 'Acme.Diff.2.var' }).click()
+    await fixture.page
+      .locator('.n-base-select-menu')
+      .last()
+      .locator('.n-base-select-option')
+      .filter({ hasText: 'Acme.Diff.2.var' })
+      .click()
     await expect(modal.locator('.var-diff__stat--added')).toContainText('1')
     await expect(modal.locator('.var-diff__stat--removed')).toContainText('1')
     await expect(modal.locator('.var-diff__stat--modified')).toContainText('1')
@@ -104,8 +118,12 @@ test('冲突组对比：仅B有/仅A有/有修改/未变化 计数与筛选、�
 
     // 筛选「仅A有」只剩 removed 条目
     await modal.locator('.var-diff__filter .n-base-selection').click()
-    await fixture.page.locator('.n-base-select-menu').last()
-      .locator('.n-base-select-option').filter({ hasText: '仅A有' }).click()
+    await fixture.page
+      .locator('.n-base-select-menu')
+      .last()
+      .locator('.n-base-select-option')
+      .filter({ hasText: '仅A有' })
+      .click()
     await expect(modal.locator('.var-diff__table')).toContainText('Custom/only-a.json')
     await expect(modal.locator('.var-diff__table')).not.toContainText('Custom/only-b.json')
 
@@ -156,10 +174,7 @@ test('批量对比可按 sessionId 取消：返回 aborted 且不留部分结果
       const w = window as unknown as {
         api: {
           capsule: {
-            varDiffEntriesBatch: (
-              pairs: [string, string][],
-              sessionId?: string
-            ) => Promise<unknown>
+            varDiffEntriesBatch: (pairs: [string, string][], sessionId?: string) => Promise<unknown>
             cancelVarDiffBatch: (sessionId: string) => Promise<unknown>
           }
         }
@@ -167,8 +182,7 @@ test('批量对比可按 sessionId 取消：返回 aborted 且不留部分结果
       // 不存在的包会让每个 worker 在 stat 处让出事件循环，取消请求必能插入。
       const pairs = Array.from(
         { length: 500 },
-        (_, index) =>
-          [`C:/missing/${index}-a.var`, `C:/missing/${index}-b.var`] as [string, string]
+        (_, index) => [`C:/missing/${index}-a.var`, `C:/missing/${index}-b.var`] as [string, string]
       )
       const id = 'e2e-batch-cancel'
       const batch = w.api.capsule.varDiffEntriesBatch(pairs, id)
@@ -274,15 +288,18 @@ test('批量通道：结果形状对齐契约，空列表返回 invalid_argument
   try {
     const pathA = join(fixture.root, 'AddonPackages/Acme.Batch.1.var')
     const pathB = join(fixture.root, 'AddonPackages/Acme.Batch.2.var')
-    const batch = (await fixture.page.evaluate(async ([a, b]) => {
-      const w = window as unknown as {
-        api: { capsule: { varDiffEntriesBatch: (p: [string, string][]) => Promise<unknown> } }
-      }
-      return await w.api.capsule.varDiffEntriesBatch([
-        [a, b],
-        [a, a]
-      ])
-    }, [pathA, pathB])) as { ok: boolean; data?: Array<Record<string, unknown>> }
+    const batch = (await fixture.page.evaluate(
+      async ([a, b]) => {
+        const w = window as unknown as {
+          api: { capsule: { varDiffEntriesBatch: (p: [string, string][]) => Promise<unknown> } }
+        }
+        return await w.api.capsule.varDiffEntriesBatch([
+          [a, b],
+          [a, a]
+        ])
+      },
+      [pathA, pathB]
+    )) as { ok: boolean; data?: Array<Record<string, unknown>> }
     expect(batch.ok).toBe(true)
     expect(batch.data).toHaveLength(2)
     expect(batch.data?.[0]).toMatchObject({
@@ -295,7 +312,9 @@ test('批量通道：结果形状对齐契约，空列表返回 invalid_argument
     })
 
     const empty = (await fixture.page.evaluate(async () => {
-      const w = window as unknown as { api: { capsule: { varDiffEntriesBatch: (p: [string, string][]) => Promise<unknown> } } }
+      const w = window as unknown as {
+        api: { capsule: { varDiffEntriesBatch: (p: [string, string][]) => Promise<unknown> } }
+      }
       return await w.api.capsule.varDiffEntriesBatch([])
     })) as { ok: boolean; error?: { code: string; message: string } }
     expect(empty.ok).toBe(false)

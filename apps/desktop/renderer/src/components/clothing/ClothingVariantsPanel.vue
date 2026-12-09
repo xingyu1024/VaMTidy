@@ -37,9 +37,10 @@ async function loadThumbs(list: ClothingVariantEntry[]): Promise<void> {
     const key = thumbKey(variant, entryPath)
     if (thumbs[key]) return
     try {
-      const result = (await api.clothing.getThumbnail(variant.varPath, entryPath)) as
-        | { base64: string; mime: string }
-        | null
+      const result = (await api.clothing.getThumbnail(variant.varPath, entryPath)) as {
+        base64: string
+        mime: string
+      } | null
       if (result) thumbs[key] = `data:${result.mime};base64,${result.base64}`
     } catch {
       // 单张缩略图失败不影响卡片列表
@@ -108,8 +109,16 @@ onMounted(() => {
         >
           <div class="variants__thumb">
             <img
-              v-if="thumbs[thumbKey(variant, variant.thumbnailPath ?? variant.fallbackThumbnailPath ?? '')]"
-              :src="thumbs[thumbKey(variant, variant.thumbnailPath ?? variant.fallbackThumbnailPath ?? '')]"
+              v-if="
+                thumbs[
+                  thumbKey(variant, variant.thumbnailPath ?? variant.fallbackThumbnailPath ?? '')
+                ]
+              "
+              :src="
+                thumbs[
+                  thumbKey(variant, variant.thumbnailPath ?? variant.fallbackThumbnailPath ?? '')
+                ]
+              "
               :alt="variant.name"
               loading="lazy"
             />

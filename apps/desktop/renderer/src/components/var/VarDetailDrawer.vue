@@ -223,9 +223,11 @@ async function copyTo(): Promise<void> {
   if (!row) return
   copying.value = true
   try {
-    const result = (await api.fs.exportFiles([
-      { from: row.filePath, name: row.fileName }
-    ])) as { done: number; skipped: number; failed: { path: string; reason?: string }[] }
+    const result = (await api.fs.exportFiles([{ from: row.filePath, name: row.fileName }])) as {
+      done: number
+      skipped: number
+      failed: { path: string; reason?: string }[]
+    }
     if (result.done > 0) {
       message.success(t('pages.varfile.drawerCopyToDone', { name: row.fileName }))
     } else if (result.skipped > 0) {
@@ -285,7 +287,9 @@ function confirmDelete(): void {
                 {{ t(`pages.varfile.categories.${row.category ?? 'other'}`) }}
               </span>
               <span
-                v-for="type in drawerCategoryList.filter((item) => item !== (row?.category ?? 'other'))"
+                v-for="type in drawerCategoryList.filter(
+                  (item) => item !== (row?.category ?? 'other')
+                )"
                 :key="type"
                 class="var-drawer__tag var-drawer__tag--plain"
               >
@@ -319,8 +323,15 @@ function confirmDelete(): void {
             </div>
             <div class="var-drawer__path-row">
               <span class="var-drawer__path-label">{{ t('pages.varfile.drawerPath') }}</span>
-              <NButton text size="tiny" :aria-label="t('pages.varfile.drawerPath')" @click="copyPath">
-                <template #icon><NIcon :size="14"><AppIcon name="copy" /></NIcon></template>
+              <NButton
+                text
+                size="tiny"
+                :aria-label="t('pages.varfile.drawerPath')"
+                @click="copyPath"
+              >
+                <template #icon
+                  ><NIcon :size="14"><AppIcon name="copy" /></NIcon
+                ></template>
               </NButton>
             </div>
             <p class="var-drawer__path" :title="row.filePath">{{ row.filePath }}</p>
@@ -332,7 +343,9 @@ function confirmDelete(): void {
           <div class="var-drawer__section-row">
             <h3 class="var-drawer__section">{{ t('pages.varfile.drawerCollections') }}</h3>
             <NButton text size="tiny" @click="emit('addToCollection', row)">
-              <template #icon><NIcon :size="13"><AppIcon name="edit" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="13"><AppIcon name="edit" /></NIcon
+              ></template>
               {{ t('pages.varfile.drawerEdit') }}
             </NButton>
           </div>
@@ -351,34 +364,48 @@ function confirmDelete(): void {
           <h3 class="var-drawer__section">{{ t('pages.varfile.drawerActions') }}</h3>
           <div class="var-drawer__actions">
             <NButton size="small" @click="toggleContent">
-              <template #icon><NIcon :size="14"><AppIcon name="file" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="14"><AppIcon name="file" /></NIcon
+              ></template>
               {{ t('pages.varfile.drawerViewContent') }}
             </NButton>
             <NButton size="small" @click="openFile">
-              <template #icon><NIcon :size="14"><AppIcon name="link" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="14"><AppIcon name="link" /></NIcon
+              ></template>
               {{ t('pages.varfile.drawerOpenDirect') }}
             </NButton>
             <NButton size="small" @click="revealFile">
-              <template #icon><NIcon :size="14"><AppIcon name="folder" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="14"><AppIcon name="folder" /></NIcon
+              ></template>
               {{ t('pages.varfile.drawerOpenLocation') }}
             </NButton>
             <NButton size="small" :loading="copying" @click="copyTo">
-              <template #icon><NIcon :size="14"><AppIcon name="export" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="14"><AppIcon name="export" /></NIcon
+              ></template>
               {{ t('pages.varfile.drawerCopyTo') }}
             </NButton>
             <NButton size="small" @click="emit('addToCollection', row)">
-              <template #icon><NIcon :size="14"><AppIcon name="add" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="14"><AppIcon name="add" /></NIcon
+              ></template>
               {{ t('pages.varfile.addToCollection') }}
             </NButton>
             <NButton size="small" :disabled="depsLoading" @click="requestCompleteDeps">
               {{ t('pages.varfile.drawerCompleteDeps') }}
             </NButton>
             <NButton size="small" type="error" @click="confirmDelete">
-              <template #icon><NIcon :size="14"><AppIcon name="trash" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="14"><AppIcon name="trash" /></NIcon
+              ></template>
               {{ t('common.delete') }}
             </NButton>
             <NButton size="small" @click="emit('rescan', row)">
-              <template #icon><NIcon :size="14"><AppIcon name="refresh" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="14"><AppIcon name="refresh" /></NIcon
+              ></template>
               {{ t('pages.varfile.drawerRescan') }}
             </NButton>
           </div>
@@ -410,7 +437,9 @@ function confirmDelete(): void {
                 {{ t('pages.varfile.drawerImagesCount', { n: images.length }) }}
               </span>
               <NButton text size="tiny" @click="toggleImages">
-                {{ imagesOpen ? t('pages.varfile.drawerCollapse') : t('pages.varfile.drawerExpand') }}
+                {{
+                  imagesOpen ? t('pages.varfile.drawerCollapse') : t('pages.varfile.drawerExpand')
+                }}
               </NButton>
             </div>
           </div>
@@ -437,7 +466,11 @@ function confirmDelete(): void {
               :aria-expanded="depsOpen"
               @click="depsOpen = !depsOpen"
             >
-              <NIcon :size="14" class="var-drawer__caret" :class="{ 'var-drawer__caret--open': depsOpen }">
+              <NIcon
+                :size="14"
+                class="var-drawer__caret"
+                :class="{ 'var-drawer__caret--open': depsOpen }"
+              >
                 <AppIcon name="caret" />
               </NIcon>
               {{ t('pages.varfile.drawerDepsList') }} ({{ dependencies.length }})
@@ -451,7 +484,11 @@ function confirmDelete(): void {
                   class="var-drawer__status"
                   :class="dep.present ? 'var-drawer__status--ok' : 'var-drawer__status--missing'"
                 >
-                  {{ dep.present ? t('pages.varfile.drawerDepOwned') : t('pages.varfile.drawerDepMissing') }}
+                  {{
+                    dep.present
+                      ? t('pages.varfile.drawerDepOwned')
+                      : t('pages.varfile.drawerDepMissing')
+                  }}
                 </span>
               </li>
             </ul>
@@ -464,7 +501,11 @@ function confirmDelete(): void {
               :aria-expanded="requiredOpen"
               @click="requiredOpen = !requiredOpen"
             >
-              <NIcon :size="14" class="var-drawer__caret" :class="{ 'var-drawer__caret--open': requiredOpen }">
+              <NIcon
+                :size="14"
+                class="var-drawer__caret"
+                :class="{ 'var-drawer__caret--open': requiredOpen }"
+              >
                 <AppIcon name="caret" />
               </NIcon>
               {{ t('pages.varfile.drawerRequiredBy') }} ({{ dependents.length }})
@@ -483,7 +524,11 @@ function confirmDelete(): void {
               :aria-expanded="presetOpen"
               @click="presetOpen = !presetOpen"
             >
-              <NIcon :size="14" class="var-drawer__caret" :class="{ 'var-drawer__caret--open': presetOpen }">
+              <NIcon
+                :size="14"
+                class="var-drawer__caret"
+                :class="{ 'var-drawer__caret--open': presetOpen }"
+              >
                 <AppIcon name="caret" />
               </NIcon>
               {{ t('pages.varfile.drawerRequiredByPreset') }} ({{ requiredByPresets }})

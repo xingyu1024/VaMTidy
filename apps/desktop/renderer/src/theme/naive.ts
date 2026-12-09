@@ -71,7 +71,10 @@ function lightCommon(primary: string): GlobalThemeOverrides['common'] {
   }
 }
 
-export function themeOverrides(primary: string = DEFAULT_PRIMARY, dark = true): GlobalThemeOverrides {
+export function themeOverrides(
+  primary: string = DEFAULT_PRIMARY,
+  dark = true
+): GlobalThemeOverrides {
   const foreground = primaryForeground(primary)
   const primaryText = readablePrimaryText(primary, dark)
   return {

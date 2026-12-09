@@ -100,7 +100,9 @@ function submitMember(): void {
     <Panel class="collection-detail__head">
       <div class="collection-detail__head-inner">
         <NButton class="collection-detail__back" @click="emit('back')">
-          <template #icon><NIcon :size="15"><AppIcon name="back" /></NIcon></template>
+          <template #icon
+            ><NIcon :size="15"><AppIcon name="back" /></NIcon
+          ></template>
           {{ t('pages.collection.back') }}
         </NButton>
 
@@ -124,15 +126,22 @@ function submitMember(): void {
           </div>
           <p class="collection-detail__desc">{{ collection.description || '—' }}</p>
           <p class="collection-detail__count vt-num">
-            {{ t('pages.collection.detailMeta', { n: collection.items.length, date: createdLabel }) }}
+            {{
+              t('pages.collection.detailMeta', { n: collection.items.length, date: createdLabel })
+            }}
           </p>
         </div>
 
         <div class="collection-detail__head-actions">
           <span class="collection-detail__exclusive">{{ t('pages.collection.exclusive') }}</span>
-          <span class="collection-detail__switch" :class="{ 'collection-detail__switch--on': collection.exclusive }" />
+          <span
+            class="collection-detail__switch"
+            :class="{ 'collection-detail__switch--on': collection.exclusive }"
+          />
           <NButton secondary @click="emit('edit')">
-            <template #icon><NIcon :size="15"><AppIcon name="edit" /></NIcon></template>
+            <template #icon
+              ><NIcon :size="15"><AppIcon name="edit" /></NIcon
+            ></template>
             {{ t('pages.collection.editInfo') }}
           </NButton>
         </div>
@@ -151,7 +160,9 @@ function submitMember(): void {
               clearable
             />
             <NButton class="collection-detail__search-btn" :aria-label="t('common.search')">
-              <template #icon><NIcon :size="16"><AppIcon name="search" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="16"><AppIcon name="search" /></NIcon
+              ></template>
             </NButton>
           </div>
 
@@ -160,7 +171,11 @@ function submitMember(): void {
           <span class="collection-detail__total vt-num">
             {{ t('pages.collection.detailCount', { n: members.length }) }}
           </span>
-          <div class="collection-detail__views" role="group" :aria-label="t('pages.collection.viewLabel')">
+          <div
+            class="collection-detail__views"
+            role="group"
+            :aria-label="t('pages.collection.viewLabel')"
+          >
             <button
               type="button"
               class="collection-detail__view-btn"
@@ -200,13 +215,17 @@ function submitMember(): void {
             :aria-label="t('pages.collection.clearSelection')"
             @click="selected = new Set()"
           >
-            <template #icon><NIcon :size="15"><AppIcon name="close" /></NIcon></template>
+            <template #icon
+              ><NIcon :size="15"><AppIcon name="close" /></NIcon
+            ></template>
           </NButton>
 
           <div class="collection-detail__toolbar-spacer" />
 
           <NButton secondary @click="adding = !adding">
-            <template #icon><NIcon :size="15"><AppIcon name="add" /></NIcon></template>
+            <template #icon
+              ><NIcon :size="15"><AppIcon name="add" /></NIcon
+            ></template>
             {{ t('pages.collection.addMember') }}
           </NButton>
           <NButton secondary :disabled="selected.size === 0" @click="removeSelected">

@@ -64,7 +64,12 @@ const activeDownload = ref(false)
 const resolving = ref(false)
 const missingDeps = ref<string[]>([])
 const scanningDeps = ref(false)
-const browserState = ref<{ remaining: number; indexStart: number; indexEnd: number; total: number } | null>(null)
+const browserState = ref<{
+  remaining: number
+  indexStart: number
+  indexEnd: number
+  total: number
+} | null>(null)
 
 /**
  * 指定包下载（原版双栏：左搜索结果 / 右「准备下载」）。
@@ -135,7 +140,6 @@ const importPercent = computed(() => {
   if (!progress || progress.total === 0) return 0
   return Math.round((progress.done / progress.total) * 100)
 })
-
 
 /** 检索缺失依赖（原版工具条：开始扫描 / 扫描范围 / 已选 N 个库目录）。 */
 const showScanScope = ref(false)
@@ -306,7 +310,8 @@ function startVarDownload(urls: string[], label: string, filenames?: string[]): 
         row.percent = result.failed > 0 ? row.percent : 100
         row.status = result.failed > 0 ? 'failed' : 'done'
       }
-      if (result.failed === 0) message.success(t('pages.download.downloadDone', { n: result.completed }))
+      if (result.failed === 0)
+        message.success(t('pages.download.downloadDone', { n: result.completed }))
     })
     .catch((error) => {
       const row = rows.value[0]
@@ -360,7 +365,12 @@ async function resolveUrls(
       return null
     }
     if (urls.length < clean.length) {
-      message.warning(t('pages.download.partialResolved', { found: urls.length, missing: clean.length - urls.length }))
+      message.warning(
+        t('pages.download.partialResolved', {
+          found: urls.length,
+          missing: clean.length - urls.length
+        })
+      )
     }
     return { urls, filenames }
   } catch (error) {
@@ -426,9 +436,7 @@ async function hubSearch(): Promise<void> {
     message.error(t('pages.download.packageNameInvalid'))
     return
   }
-  const query = hubLatestOnly.value
-    ? `${keyword.split('.').slice(0, 2).join('.')}.latest`
-    : keyword
+  const query = hubLatestOnly.value ? `${keyword.split('.').slice(0, 2).join('.')}.latest` : keyword
 
   hubSearching.value = true
   hubSearched.value = true
@@ -805,7 +813,11 @@ async function performImport(): Promise<void> {
     }
     const skipped = skipExisting ? existing : 0
     importResult.value = { copied, skipped, failed }
-    importProgress.value = { done: importPairs.value.length, total: importPairs.value.length, current: '' }
+    importProgress.value = {
+      done: importPairs.value.length,
+      total: importPairs.value.length,
+      current: ''
+    }
     if (aborted) {
       message.warning(t('pages.download.importCanceled', { copied, skipped }))
     } else if (copied > 0) {
@@ -946,7 +958,10 @@ onMounted(() => {
       lastFailure.value = failure.error
     }),
     api.download.onRetrying((info) => {
-      lastFailure.value = t('pages.download.retrying', { attempt: info.attempt, max: info.maxRetries })
+      lastFailure.value = t('pages.download.retrying', {
+        attempt: info.attempt,
+        max: info.maxRetries
+      })
     }),
     api.download.onSkipped(() => {
       counters.value.skipped++
@@ -1020,11 +1035,15 @@ onUnmounted(() => {
           <p class="download__empty-hint">{{ t('pages.download.emptyHint') }}</p>
           <div class="download__empty-actions">
             <NButton type="primary" size="large" @click="pickVar">
-              <template #icon><NIcon :size="16"><AppIcon name="cube" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="16"><AppIcon name="cube" /></NIcon
+              ></template>
               {{ t('pages.download.addVar') }}
             </NButton>
             <NButton size="large" @click="pickPreset">
-              <template #icon><NIcon :size="16"><AppIcon name="preset" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="16"><AppIcon name="preset" /></NIcon
+              ></template>
               {{ t('pages.download.addPreset') }}
             </NButton>
           </div>
@@ -1075,11 +1094,7 @@ onUnmounted(() => {
                 <NButton size="small" :disabled="hubResults.length === 0" @click="clearHubResults">
                   {{ t('pages.download.clear') }}
                 </NButton>
-                <NButton
-                  size="small"
-                  :disabled="hubResults.length === 0"
-                  @click="addAllPrepared"
-                >
+                <NButton size="small" :disabled="hubResults.length === 0" @click="addAllPrepared">
                   {{ t('pages.download.addAll') }}
                 </NButton>
               </div>
@@ -1119,7 +1134,11 @@ onUnmounted(() => {
                       :disabled="isPrepared(item.filename)"
                       @click="addPrepared(item)"
                     >
-                      {{ isPrepared(item.filename) ? t('pages.download.added') : t('pages.download.add') }}
+                      {{
+                        isPrepared(item.filename)
+                          ? t('pages.download.added')
+                          : t('pages.download.add')
+                      }}
                     </NButton>
                   </div>
                 </article>
@@ -1183,20 +1202,24 @@ onUnmounted(() => {
             <span v-if="browserState.remaining > 0" class="download__browser-note">
               {{ t('pages.download.countdown', { seconds: browserState.remaining }) }}
             </span>
-            <NButton size="tiny" secondary @click="browserPause">{{ t('pages.download.pause') }}</NButton>
-            <NButton size="tiny" secondary @click="browserResume">{{ t('pages.download.resume') }}</NButton>
-            <NButton size="tiny" secondary @click="browserSkip">{{ t('pages.download.skip') }}</NButton>
-            <NButton size="tiny" secondary @click="browserStop">{{ t('pages.download.stop') }}</NButton>
+            <NButton size="tiny" secondary @click="browserPause">{{
+              t('pages.download.pause')
+            }}</NButton>
+            <NButton size="tiny" secondary @click="browserResume">{{
+              t('pages.download.resume')
+            }}</NButton>
+            <NButton size="tiny" secondary @click="browserSkip">{{
+              t('pages.download.skip')
+            }}</NButton>
+            <NButton size="tiny" secondary @click="browserStop">{{
+              t('pages.download.stop')
+            }}</NButton>
           </template>
         </div>
 
         <div class="download__prepared-body">
           <div v-if="prepared.length > 0" class="download__prepared-list">
-            <article
-              v-for="item in prepared"
-              :key="item.filename"
-              class="download__prepared-row"
-            >
+            <article v-for="item in prepared" :key="item.filename" class="download__prepared-row">
               <div class="download__prepared-info">
                 <div class="download__prepared-name">{{ item.filename }}</div>
                 <div class="download__prepared-meta">
@@ -1229,11 +1252,15 @@ onUnmounted(() => {
         <div class="download__step-body">
           <div class="download__step-actions">
             <NButton type="primary" size="small" @click="pickLocalSource('var')">
-              <template #icon><NIcon :size="15"><AppIcon name="add" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="15"><AppIcon name="add" /></NIcon
+              ></template>
               {{ t('pages.download.addVar') }}
             </NButton>
             <NButton size="small" @click="pickLocalSource('preset')">
-              <template #icon><NIcon :size="15"><AppIcon name="add" /></NIcon></template>
+              <template #icon
+                ><NIcon :size="15"><AppIcon name="add" /></NIcon
+              ></template>
               {{ t('pages.download.fromPreset') }}
             </NButton>
           </div>
@@ -1294,7 +1321,9 @@ onUnmounted(() => {
           <div class="download__path-box">
             <div class="download__path-row">
               <span class="download__path-label">{{ t('pages.download.scanPath') }}</span>
-              <NButton size="small" @click="pickScanPath">{{ t('pages.download.setPath') }}</NButton>
+              <NButton size="small" @click="pickScanPath">{{
+                t('pages.download.setPath')
+              }}</NButton>
             </div>
             <p class="download__path-value" :title="scanPath || undefined">
               {{ scanPath || t('pages.download.pathUnset') }}
@@ -1320,7 +1349,9 @@ onUnmounted(() => {
           <div class="download__path-box">
             <div class="download__path-row">
               <span class="download__path-label">{{ t('pages.download.importPath') }}</span>
-              <NButton size="small" @click="pickImportPath">{{ t('pages.download.setPath') }}</NButton>
+              <NButton size="small" @click="pickImportPath">{{
+                t('pages.download.setPath')
+              }}</NButton>
             </div>
             <p class="download__path-value" :title="importPath || undefined">
               {{ importPath || t('pages.download.pathUnset') }}
@@ -1333,10 +1364,7 @@ onUnmounted(() => {
             <NButton
               type="primary"
               :disabled="
-                localAllSources.length === 0 ||
-                !scanPath ||
-                !importPath ||
-                localMatchedCount === 0
+                localAllSources.length === 0 || !scanPath || !importPath || localMatchedCount === 0
               "
               :loading="importing && !showImportConfirm"
               @click="openImportConfirm"
@@ -1375,7 +1403,9 @@ onUnmounted(() => {
         </p>
         <div class="download__import-list">
           <div v-for="pair in importPairs" :key="pair.to" class="download__import-row">
-            <span class="download__import-name" :title="pair.from">{{ sourceName(pair.from) }}</span>
+            <span class="download__import-name" :title="pair.from">{{
+              sourceName(pair.from)
+            }}</span>
             <NTag v-if="pair.exists" size="small" :bordered="false" type="warning">
               {{ t('pages.download.importExisting') }}
             </NTag>
@@ -1390,10 +1420,12 @@ onUnmounted(() => {
       <div v-else-if="importPhase === 'progress'" class="download__import-progress">
         <NProgress type="line" :percentage="importPercent" :height="8" />
         <p class="download__step-meta">
-          {{ t('pages.download.importProgress', {
-            done: importProgress?.done ?? 0,
-            total: importProgress?.total ?? importPairs.length
-          }) }}
+          {{
+            t('pages.download.importProgress', {
+              done: importProgress?.done ?? 0,
+              total: importProgress?.total ?? importPairs.length
+            })
+          }}
         </p>
         <p v-if="importProgress?.current" class="download__path-value">
           {{ sourceName(importProgress.current) }}
@@ -1402,11 +1434,13 @@ onUnmounted(() => {
 
       <div v-else class="download__import-done">
         <p class="download__step-note">
-          {{ t('pages.download.importResult', {
-            copied: importResult.copied,
-            skipped: importResult.skipped,
-            failed: importResult.failed
-          }) }}
+          {{
+            t('pages.download.importResult', {
+              copied: importResult.copied,
+              skipped: importResult.skipped,
+              failed: importResult.failed
+            })
+          }}
         </p>
       </div>
 
@@ -1440,7 +1474,9 @@ onUnmounted(() => {
       <Panel class="download__missing-toolbar">
         <div class="download__missing-toolbar-inner">
           <NButton type="primary" :loading="scanningDeps" @click="scanMissingDeps">
-            <template #icon><NIcon :size="15"><AppIcon name="search" /></NIcon></template>
+            <template #icon
+              ><NIcon :size="15"><AppIcon name="search" /></NIcon
+            ></template>
             {{ t('pages.download.startScan') }}
           </NButton>
           <NButton @click="showScanScope = true">{{ t('pages.download.scanScope') }}</NButton>

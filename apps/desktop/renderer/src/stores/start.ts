@@ -55,11 +55,11 @@ export const useStartStore = defineStore('start', () => {
   const ready = ref(false)
 
   const currentFolders = computed(() =>
-    appStore.activeGameRoot ? commonFoldersByRoot.value[appStore.activeGameRoot] ?? [] : []
+    appStore.activeGameRoot ? (commonFoldersByRoot.value[appStore.activeGameRoot] ?? []) : []
   )
   const currentLaunchPreference = computed<LaunchPreference>(() =>
     appStore.activeGameRoot
-      ? launchPreferences.value[appStore.activeGameRoot] ?? { mode: 'auto', customPath: '' }
+      ? (launchPreferences.value[appStore.activeGameRoot] ?? { mode: 'auto', customPath: '' })
       : { mode: 'auto', customPath: '' }
   )
 
@@ -93,7 +93,9 @@ export const useStartStore = defineStore('start', () => {
       launchPreferences.value = readLaunchPreferences(preferences)
       if (isRecord(readMap)) {
         announcementReadMap.value = Object.fromEntries(
-          Object.entries(readMap).filter((entry): entry is [string, number] => typeof entry[1] === 'number')
+          Object.entries(readMap).filter(
+            (entry): entry is [string, number] => typeof entry[1] === 'number'
+          )
         )
       }
       ready.value = true

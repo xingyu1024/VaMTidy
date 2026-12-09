@@ -1,4 +1,10 @@
-import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import {
+  test,
+  expect,
+  _electron as electron,
+  type ElectronApplication,
+  type Page
+} from '@playwright/test'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -100,7 +106,9 @@ test('递归扫描识别重复，切换保留项后仅删除组内其他文件',
     await confirmDeletion(fixture.page)
     await expect(groups).toHaveCount(1)
     expect(existsSync(join(fixture.root, 'AddonPackages/Acme.Package.2.var'))).toBe(true)
-    expect(existsSync(join(fixture.root, 'AddonPackages/Nested/Acme.Package.10.latest.var'))).toBe(false)
+    expect(existsSync(join(fixture.root, 'AddonPackages/Nested/Acme.Package.10.latest.var'))).toBe(
+      false
+    )
 
     const overflow = await fixture.page.locator('.app-content').evaluate((element) => ({
       x: element.scrollWidth - element.clientWidth,
@@ -184,7 +192,9 @@ test('批量删除逐项返回结果，失败项保留在扫描缓存中', async
     mkdirSync(failedPath)
     await confirmDeletion(fixture.page)
 
-    await expect(fixture.page.locator('.n-message').filter({ hasText: '已删除 1 个文件，1 个文件删除失败' })).toBeVisible()
+    await expect(
+      fixture.page.locator('.n-message').filter({ hasText: '已删除 1 个文件，1 个文件删除失败' })
+    ).toBeVisible()
     expect(existsSync(failedPath)).toBe(true)
     expect(existsSync(join(fixture.root, 'AddonPackages/Beta.Second.2.var'))).toBe(true)
     expect(existsSync(join(fixture.root, 'AddonPackages/Acme.First.1.var'))).toBe(false)
@@ -210,7 +220,9 @@ test('扫描可取消且取消后不发布部分结果', async () => {
     await expect(progress).toHaveCount(0)
     await expect(scanButton).not.toHaveClass(/n-button--loading/)
     await expect(fixture.page.locator('.sweep__morph')).toHaveCount(0)
-    await expect(fixture.page.locator('.sweep__empty-hero')).toContainText('点击「开始扫描」来查找重复包')
+    await expect(fixture.page.locator('.sweep__empty-hero')).toContainText(
+      '点击「开始扫描」来查找重复包'
+    )
   } finally {
     await fixture.cleanup()
   }

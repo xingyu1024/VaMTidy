@@ -94,7 +94,9 @@ describe('主题可访问性', () => {
       const darkText = readablePrimaryText(item.color, true)
       const lightText = readablePrimaryText(item.color, false)
       expect(contrastRatio(darkText, '#101014'), `${item.key} 深色文字`).toBeGreaterThanOrEqual(4.5)
-      expect(contrastRatio(lightText, '#FFFFFF'), `${item.key} 浅色文字`).toBeGreaterThanOrEqual(4.5)
+      expect(contrastRatio(lightText, '#FFFFFF'), `${item.key} 浅色文字`).toBeGreaterThanOrEqual(
+        4.5
+      )
     }
   })
 

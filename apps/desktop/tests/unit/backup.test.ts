@@ -74,7 +74,9 @@ describe('合集备份', () => {
   it('导入不会覆盖已有合集里后来添加的成员', () => {
     const existing = {
       groups,
-      collections: [{ id: 'c1', name: 'S 级', groupId: 'g1', items: ['a.var', 'z.var'], updatedAt: 300 }]
+      collections: [
+        { id: 'c1', name: 'S 级', groupId: 'g1', items: ['a.var', 'z.var'], updatedAt: 300 }
+      ]
     }
     const text = serializeCollectionBackup(groups, collections)
     const merged = parseCollectionBackup(text, existing)

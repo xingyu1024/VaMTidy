@@ -35,7 +35,9 @@ watch(
   { immediate: true }
 )
 
-const selectedPaths = computed(() => props.vars.filter((v) => checked.value.has(v.varPath)).map((v) => v.varPath))
+const selectedPaths = computed(() =>
+  props.vars.filter((v) => checked.value.has(v.varPath)).map((v) => v.varPath)
+)
 
 /** O-4：索引是逐包串行写的，进度条按已完成数算；未知总数时走不确定态。 */
 const percent = computed(() => {
@@ -86,18 +88,15 @@ function start(): void {
         />
         <span class="idx-modal__name" :title="v.varPath">{{ v.fileName }}</span>
       </label>
-      <p v-if="vars.length === 0" class="idx-modal__empty">{{ t('pages.clothing.indexModal.empty') }}</p>
+      <p v-if="vars.length === 0" class="idx-modal__empty">
+        {{ t('pages.clothing.indexModal.empty') }}
+      </p>
     </div>
 
     <template #footer>
       <div class="idx-modal__footer">
         <div v-if="indexing" class="idx-modal__progress">
-          <NProgress
-            type="line"
-            :percentage="percent ?? 0"
-            :show-indicator="false"
-            :height="6"
-          />
+          <NProgress type="line" :percentage="percent ?? 0" :show-indicator="false" :height="6" />
           <span class="idx-modal__progress-text vt-num">
             {{ t('pages.clothing.indexModal.progress', { done: done ?? 0, total: vars.length }) }}
           </span>

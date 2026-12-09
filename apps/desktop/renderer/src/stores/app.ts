@@ -9,11 +9,7 @@ import {
   type ThemeMode
 } from '@vamtidy/contracts'
 import { api } from '../api'
-import {
-  countPackages,
-  type LibraryScanLog,
-  type LibrarySyncSummary
-} from '../db/repositories'
+import { countPackages, type LibraryScanLog, type LibrarySyncSummary } from '../db/repositories'
 import {
   canCancelLibrarySync,
   cancelLibrarySync,
@@ -330,11 +326,7 @@ export const useAppStore = defineStore('app', () => {
         removeBackgroundTask(PACKAGE_SYNC_TASK_ID)
       } else {
         lastLibrarySyncSummary.value = summary
-        finishBackgroundTask(
-          PACKAGE_SYNC_TASK_ID,
-          'success',
-          i18n.global.t('shell.scanComplete')
-        )
+        finishBackgroundTask(PACKAGE_SYNC_TASK_ID, 'success', i18n.global.t('shell.scanComplete'))
       }
       setSyncState('idle')
       return summary
@@ -404,11 +396,7 @@ export const useAppStore = defineStore('app', () => {
       })
     } finally {
       if (syncTaskEpoch === epoch) {
-        finishBackgroundTask(
-          PACKAGE_SYNC_TASK_ID,
-          'success',
-          i18n.global.t('shell.syncComplete')
-        )
+        finishBackgroundTask(PACKAGE_SYNC_TASK_ID, 'success', i18n.global.t('shell.syncComplete'))
         setSyncState('idle')
       }
     }

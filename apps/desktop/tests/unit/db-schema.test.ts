@@ -94,9 +94,7 @@ describe('IndexedDB 结构与 vambox 1.2.2 一致', () => {
 
       for (const [tableName, spec] of Object.entries(expected.stores)) {
         const table = db.table(tableName)
-        expect(table.schema.primKey.src).toBe(
-          spec.split(',').map((part) => part.trim())[0]
-        )
+        expect(table.schema.primKey.src).toBe(spec.split(',').map((part) => part.trim())[0])
         expect(table.schema.indexes.map((index) => index.src)).toEqual(
           spec
             .split(',')

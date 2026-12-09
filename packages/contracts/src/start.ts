@@ -3,7 +3,11 @@ export const LAUNCH_FILE_CANDIDATES = ['VaM (Desktop Mode).bat', 'VaM.exe', 'Vam
 export const LAUNCH_FILE_EXTENSIONS = ['.bat', '.cmd', '.exe'] as const
 
 export const COMMON_FOLDER_CANDIDATES = [
-  { id: 'addon-packages', labelKey: 'pages.start.folders.addonPackages', segments: ['AddonPackages'] },
+  {
+    id: 'addon-packages',
+    labelKey: 'pages.start.folders.addonPackages',
+    segments: ['AddonPackages']
+  },
   {
     id: 'screenshots',
     labelKey: 'pages.start.folders.screenshots',

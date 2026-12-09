@@ -34,7 +34,10 @@ defineEmits<{ stop: [] }>()
   <div class="task-progress">
     <div class="task-progress__head">
       <span class="task-progress__label">{{ label }}</span>
-      <span v-if="typeof done === 'number' && typeof total === 'number'" class="task-progress__count">
+      <span
+        v-if="typeof done === 'number' && typeof total === 'number'"
+        class="task-progress__count"
+      >
         {{ done }} / {{ total }}
       </span>
     </div>
@@ -49,7 +52,9 @@ defineEmits<{ stop: [] }>()
 
     <div class="task-progress__foot">
       <span class="task-progress__current">{{ current }}</span>
-      <NButton v-if="stoppable" size="tiny" secondary @click="$emit('stop')">{{ stopText }}</NButton>
+      <NButton v-if="stoppable" size="tiny" secondary @click="$emit('stop')">{{
+        stopText
+      }}</NButton>
     </div>
   </div>
 </template>

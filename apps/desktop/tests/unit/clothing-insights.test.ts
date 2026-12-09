@@ -8,7 +8,10 @@ import {
   buildTextures
 } from '../../main/services/clothing/insights'
 import type { PresetScanResult } from '../../main/services/clothing/insights'
-import { parsePresetClothingRefs, parseSceneClothingRefs } from '../../main/services/clothing/custom'
+import {
+  parsePresetClothingRefs,
+  parseSceneClothingRefs
+} from '../../main/services/clothing/custom'
 
 function item(overrides: Partial<ClothingItem>): ClothingItem {
   return {
@@ -260,10 +263,14 @@ describe('aggregateByUid', () => {
   it('跨包同 uid 合并为一条，记录副本包数与其他包名', () => {
     const merged = aggregateByUid([
       vam('C:/lib/AddonPackages/Acme.Dress.1.var', {
-        variants: [{ internalPath: 'Custom/Clothing/Female/Acme/DressA/Dress_Red.vap', name: 'Red' }]
+        variants: [
+          { internalPath: 'Custom/Clothing/Female/Acme/DressA/Dress_Red.vap', name: 'Red' }
+        ]
       }),
       vam('C:/lib/AddonPackages/Other.Dress.1.var', {
-        variants: [{ internalPath: 'Custom/Clothing/Female/Other/DressA/Dress_Blue.vap', name: 'Blue' }]
+        variants: [
+          { internalPath: 'Custom/Clothing/Female/Other/DressA/Dress_Blue.vap', name: 'Blue' }
+        ]
       })
     ])
     expect(merged).toHaveLength(1)
@@ -289,7 +296,11 @@ describe('aggregateByUid', () => {
   })
 
   it('无 uid 与纯贴图条目原样保留', () => {
-    const plain = item({ varPath: 'C:/lib/AddonPackages/Tex.1.var', uid: undefined, uidKey: undefined })
+    const plain = item({
+      varPath: 'C:/lib/AddonPackages/Tex.1.var',
+      uid: undefined,
+      uidKey: undefined
+    })
     const texture = item({
       varPath: 'C:/lib/AddonPackages/Tex.1.var',
       uid: 'Acme:DressA',

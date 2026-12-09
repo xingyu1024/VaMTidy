@@ -137,7 +137,9 @@ const usageText = computed(() => {
   overflow: hidden;
   cursor: pointer;
   border-radius: var(--vt-radius-lg);
-  transition: box-shadow 0.25s ease, transform 0.25s ease;
+  transition:
+    box-shadow 0.25s ease,
+    transform 0.25s ease;
 }
 
 .clothing__card:hover {

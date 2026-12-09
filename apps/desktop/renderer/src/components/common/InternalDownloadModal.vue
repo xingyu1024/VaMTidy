@@ -238,7 +238,9 @@ onUnmounted(() => {
 
       <template v-if="running">
         <div class="internal-download__line">
-          <span>{{ t('pages.download.listDownloadPercent', { percent: Math.round(percent) }) }}</span>
+          <span>{{
+            t('pages.download.listDownloadPercent', { percent: Math.round(percent) })
+          }}</span>
           <span class="internal-download__muted">{{ messageText }}</span>
         </div>
         <div class="internal-download__meta">
@@ -268,7 +270,11 @@ onUnmounted(() => {
             {{ t('pages.download.listFailedCount', { n: failed.length }) }}
           </span>
           <NButton text size="small" @click="showDetails = !showDetails">
-            {{ showDetails ? t('pages.download.listHideDetails') : t('pages.download.listShowDetails') }}
+            {{
+              showDetails
+                ? t('pages.download.listHideDetails')
+                : t('pages.download.listShowDetails')
+            }}
           </NButton>
         </div>
         <div v-if="showDetails" class="internal-download__failure-list">

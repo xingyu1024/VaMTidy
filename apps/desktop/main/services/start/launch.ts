@@ -53,7 +53,9 @@ export async function launchGame(
     )
   }
 
-  if (!LAUNCH_FILE_EXTENSIONS.some((extension) => extname(targetPath).toLowerCase() === extension)) {
+  if (
+    !LAUNCH_FILE_EXTENSIONS.some((extension) => extname(targetPath).toLowerCase() === extension)
+  ) {
     throw new AppError(ERROR_CODE.invalidArgument, '启动文件必须是 .exe、.bat 或 .cmd 文件')
   }
 
@@ -64,7 +66,11 @@ export async function launchGame(
 
   const failure = await openPath(targetPath)
   if (failure) {
-    throw new AppError(ERROR_CODE.internal, `VaM 启动失败：${failure}`, '请检查文件是否可执行，或改用自定义启动文件')
+    throw new AppError(
+      ERROR_CODE.internal,
+      `VaM 启动失败：${failure}`,
+      '请检查文件是否可执行，或改用自定义启动文件'
+    )
   }
 
   return { launched: true, targetPath }

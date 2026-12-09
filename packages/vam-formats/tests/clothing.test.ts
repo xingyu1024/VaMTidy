@@ -74,9 +74,7 @@ describe('parseVamMetadata（A7 / C-1）', () => {
   })
 
   it('性别取自 itemType，不看路径（实测 105 个矛盾条目）', () => {
-    const meta = parseVamMetadata(
-      JSON.stringify({ itemType: 'ClothingFemale', uid: 'BooMoon:x' })
-    )
+    const meta = parseVamMetadata(JSON.stringify({ itemType: 'ClothingFemale', uid: 'BooMoon:x' }))
     expect(meta!.gender).toBe('Female')
   })
 
@@ -152,9 +150,9 @@ describe('listVamEntries / listVariantEntries（A7 / C-2）', () => {
   })
 
   it('无变体时返回空数组（目录外的 .vap 不算）', () => {
-    expect(
-      listVariantEntries(realEntries, 'Custom/Clothing/Female/Acme/Dress/item.vam')
-    ).toEqual([])
+    expect(listVariantEntries(realEntries, 'Custom/Clothing/Female/Acme/Dress/item.vam')).toEqual(
+      []
+    )
   })
 
   it('变体按名称排序', () => {

@@ -1,4 +1,10 @@
-import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
+import {
+  test,
+  expect,
+  _electron as electron,
+  type ElectronApplication,
+  type Page
+} from '@playwright/test'
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -43,16 +49,17 @@ async function launchStart(
     writeFileSync(join(secondRoot, 'VaM.exe'), '')
   }
 
-  const commonFolders = options.seedFolders && root
-    ? {
-        [root]: [
-          { id: 'addon', label: 'AddonPackages', path: join(root, 'AddonPackages') },
-          { id: 'screens', label: '截图目录', path: join(root, 'Saves', 'screenshots') },
-          { id: 'saves', label: 'Saves', path: join(root, 'Saves') },
-          { id: 'custom', label: 'Custom', path: join(root, 'Custom') }
-        ]
-      }
-    : {}
+  const commonFolders =
+    options.seedFolders && root
+      ? {
+          [root]: [
+            { id: 'addon', label: 'AddonPackages', path: join(root, 'AddonPackages') },
+            { id: 'screens', label: '截图目录', path: join(root, 'Saves', 'screenshots') },
+            { id: 'saves', label: 'Saves', path: join(root, 'Saves') },
+            { id: 'custom', label: 'Custom', path: join(root, 'Custom') }
+          ]
+        }
+      : {}
 
   writeFileSync(
     join(userDataDir, 'config.json'),
@@ -78,7 +85,10 @@ async function launchStart(
   await page.waitForTimeout(700)
   if (options.size) {
     const browserWindow = await app.browserWindow(page)
-    await browserWindow.evaluate((window, size) => window.setContentSize(size.width, size.height), options.size)
+    await browserWindow.evaluate(
+      (window, size) => window.setContentSize(size.width, size.height),
+      options.size
+    )
   }
   await page.emulateMedia({ reducedMotion: options.reducedMotion ? 'reduce' : 'no-preference' })
   if (options.clock) {
@@ -126,8 +136,12 @@ test('快速添加五个实测目录并在重启后保留', async () => {
     const { page } = fixture
     await page.getByRole('button', { name: '快速添加', exact: true }).click()
     await expect(page.locator('.start__folder-card')).toHaveCount(5)
-    await expect(page.locator('.start__folder-card').filter({ hasText: '截图目录' })).toContainText('screenshots')
-    await expect(page.locator('.start__folder-card').filter({ hasText: '翻译文本' })).toContainText('zh-CN')
+    await expect(page.locator('.start__folder-card').filter({ hasText: '截图目录' })).toContainText(
+      'screenshots'
+    )
+    await expect(page.locator('.start__folder-card').filter({ hasText: '翻译文本' })).toContainText(
+      'zh-CN'
+    )
 
     await page.reload()
     await page.waitForLoadState('domcontentloaded')
@@ -218,7 +232,10 @@ test('减少动画偏好关闭轮播自动播放但保留手动切换', async ()
 })
 
 test('开始页在最小与大窗口下五个常用文件夹完整首屏且无滚动条', async () => {
-  const sizes = [{ width: 1100, height: 600 }, { width: 1600, height: 900 }]
+  const sizes = [
+    { width: 1100, height: 600 },
+    { width: 1600, height: 900 }
+  ]
   for (const theme of ['dark', 'light'] as const) {
     for (const size of sizes) {
       const fixture = await launchStart({ theme, size })
@@ -231,20 +248,34 @@ test('开始页在最小与大窗口下五个常用文件夹完整首屏且无�
           const selectors = ['.start', '.start__content', '.folders__grid', '.announcements__list']
           const overflow = selectors.map((selector) => {
             const element = document.querySelector(selector) as HTMLElement
-            return { selector, x: element.scrollWidth - element.clientWidth, y: element.scrollHeight - element.clientHeight }
+            return {
+              selector,
+              x: element.scrollWidth - element.clientWidth,
+              y: element.scrollHeight - element.clientHeight
+            }
           })
           const actionbar = document.querySelector('.start__actionbar')!.getBoundingClientRect()
-          const lastFolder = document.querySelector('.start__folder-card:last-child')!.getBoundingClientRect()
+          const lastFolder = document
+            .querySelector('.start__folder-card:last-child')!
+            .getBoundingClientRect()
           return { overflow, actionbarTop: actionbar.top, lastFolderBottom: lastFolder.bottom }
         })
         for (const item of layout.overflow) {
-          expect(item.x, `${theme} ${size.width}x${size.height} ${item.selector} 不应横向溢出`).toBeLessThanOrEqual(1)
-          expect(item.y, `${theme} ${size.width}x${size.height} ${item.selector} 不应纵向溢出`).toBeLessThanOrEqual(1)
+          expect(
+            item.x,
+            `${theme} ${size.width}x${size.height} ${item.selector} 不应横向溢出`
+          ).toBeLessThanOrEqual(1)
+          expect(
+            item.y,
+            `${theme} ${size.width}x${size.height} ${item.selector} 不应纵向溢出`
+          ).toBeLessThanOrEqual(1)
         }
         expect(layout.lastFolderBottom).toBeLessThan(layout.actionbarTop)
         await expect(page.locator('.start__folder-card').last()).toBeInViewport()
         await expect(page.locator('.start__launch')).toBeInViewport()
-        await page.screenshot({ path: `test-results/start-no-scroll-${theme}-${size.width}x${size.height}.png` })
+        await page.screenshot({
+          path: `test-results/start-no-scroll-${theme}-${size.width}x${size.height}.png`
+        })
       } finally {
         await fixture.cleanup()
       }
@@ -273,7 +304,10 @@ test('缺少启动文件时禁用启动并提供直达设置入口', async () =>
     await expect(page.locator('.start__launch')).toBeDisabled()
     await expect(page.locator('.start__launch-status')).toContainText('未找到可启动的 VaM 程序')
     await page.screenshot({ path: 'test-results/start-missing-launch-1100x600.png' })
-    await page.locator('.start__launch-status').getByRole('button', { name: '选择启动文件' }).click()
+    await page
+      .locator('.start__launch-status')
+      .getByRole('button', { name: '选择启动文件' })
+      .click()
     await expect(page.getByRole('dialog')).toBeVisible()
   } finally {
     await fixture.cleanup()

@@ -18,9 +18,9 @@ describe('服饰 .prefs 旁车', () => {
     expect(resolveClothingPrefsPath(root, VAM)).toBe(
       resolve(root, 'Custom', 'Clothing', 'Female', 'Acme', 'DressA', 'Dress.prefs')
     )
-    expect(resolveClothingPrefsPath(root, 'Custom\\Clothing\\Female\\Acme\\DressA\\Dress.vam')).toBe(
-      resolve(root, 'Custom', 'Clothing', 'Female', 'Acme', 'DressA', 'Dress.prefs')
-    )
+    expect(
+      resolveClothingPrefsPath(root, 'Custom\\Clothing\\Female\\Acme\\DressA\\Dress.vam')
+    ).toBe(resolve(root, 'Custom', 'Clothing', 'Female', 'Acme', 'DressA', 'Dress.prefs'))
     expect(resolveClothingPrefsPath(root, '/Custom/Clothing/Female/A.vam')).toBeNull()
     expect(resolveClothingPrefsPath(root, 'C:\\VAM\\Custom\\Clothing\\A.vam')).toBeNull()
     expect(resolveClothingPrefsPath(root, 'Custom/Clothing/../../evil.vam')).toBeNull()

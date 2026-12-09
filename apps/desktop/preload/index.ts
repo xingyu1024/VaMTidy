@@ -144,8 +144,7 @@ const api = {
   demand: {
     syncLinks: (request: DemandSyncRequest) =>
       invoke<DemandSyncResult>(CHANNEL.demandSyncLinks, request),
-    clearLinks: (gameRoot: string) =>
-      invoke<DemandSyncResult>(CHANNEL.demandClearLinks, gameRoot)
+    clearLinks: (gameRoot: string) => invoke<DemandSyncResult>(CHANNEL.demandClearLinks, gameRoot)
   },
   path: {
     dirname: (p: string) => invoke<string>(CHANNEL.pathGetDirname, p),
@@ -191,8 +190,7 @@ const api = {
     modifiedtime: (p: string) => invoke(CHANNEL.presetGetModifiedtime, p),
     thumbnail: (p: string) => invoke(CHANNEL.presetGetThumbnail, p),
     /** 同名 `.jpg` 转 JPEG data URL；没有缩略图返回 null。 */
-    thumbnailBase64: (p: string) =>
-      invoke<string | null>(CHANNEL.presetGetThumbnailBase64, p),
+    thumbnailBase64: (p: string) => invoke<string | null>(CHANNEL.presetGetThumbnailBase64, p),
     /** 删除预设文件（过库根守卫）；返回 `false` 表示一个都没删掉。 */
     delete: (filePaths: string | string[]) =>
       invoke<{ deleted: number; total: number } | false>(CHANNEL.presetDelete, filePaths),
@@ -255,8 +253,7 @@ const api = {
     updateCacheItem: (varPath: string, internalPath: string, tags: string[]) =>
       invoke(CHANNEL.clothingUpdateCacheItem, varPath, internalPath, tags),
     /** C-3…C-7：重复 uid / 使用率 / 材质替换 / 体积归因 / 预设引用图。 */
-    getInsights: (root: string) =>
-      invoke<ClothingInsights>(CHANNEL.clothingGetInsights, root),
+    getInsights: (root: string) => invoke<ClothingInsights>(CHANNEL.clothingGetInsights, root),
     getVariants: (request: ClothingVariantPageRequest) =>
       invoke<ClothingVariantPageResult>(CHANNEL.clothingGetVariants, request),
     saveUserTags: (
@@ -318,8 +315,7 @@ const api = {
       invoke<MorphSummary>(CHANNEL.capsuleMorphAnalyze, sessionId, varPath),
     morphList: (sessionId: string, varPath: string) =>
       invoke<MorphItem[]>(CHANNEL.capsuleMorphList, sessionId, varPath),
-    morphEnd: (sessionId: string) =>
-      invoke<boolean>(CHANNEL.capsuleMorphEnd, sessionId),
+    morphEnd: (sessionId: string) => invoke<boolean>(CHANNEL.capsuleMorphEnd, sessionId),
     autoSelect: (input: {
       groups: {
         type: string

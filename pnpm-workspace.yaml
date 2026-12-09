@@ -1,6 +1,6 @@
 packages:
-  - "apps/*"
-  - "packages/*"
+  - 'apps/*'
+  - 'packages/*'
 
 # pnpm 11 的构建脚本白名单（取代旧的 onlyBuiltDependencies）。
 # 值必须是布尔：字符串占位（"set this to true or false"）会被判为未批准，

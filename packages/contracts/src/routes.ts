@@ -89,7 +89,11 @@ export const MENU: readonly MenuSection[] = [
     children: [
       { route: BUSINESS_ROUTE.libraryDir, labelKey: 'navigation.items.libraryDir', icon: 'folder' },
       { route: BUSINESS_ROUTE.varfile, labelKey: 'navigation.items.varfile', icon: 'file' },
-      { route: BUSINESS_ROUTE.collection, labelKey: 'navigation.items.collection', icon: 'collection' },
+      {
+        route: BUSINESS_ROUTE.collection,
+        labelKey: 'navigation.items.collection',
+        icon: 'collection'
+      },
       { route: BUSINESS_ROUTE.download, labelKey: 'navigation.items.download', icon: 'download' },
       { route: BUSINESS_ROUTE.clothing, labelKey: 'navigation.items.clothing', icon: 'shirt' },
       { route: BUSINESS_ROUTE.sweep, labelKey: 'navigation.items.sweep', icon: 'sweep' },

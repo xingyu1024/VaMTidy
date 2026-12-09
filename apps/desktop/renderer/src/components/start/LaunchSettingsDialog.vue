@@ -76,7 +76,9 @@ async function save(): Promise<void> {
       </NFormItem>
       <div class="launch-settings__preview">
         <span>{{ t('pages.start.launchSettings.preview') }}</span>
-        <strong>{{ mode === 'auto' ? targetPath : customPath || t('pages.start.launchMissing') }}</strong>
+        <strong>{{
+          mode === 'auto' ? targetPath : customPath || t('pages.start.launchMissing')
+        }}</strong>
       </div>
     </NForm>
     <template #footer>

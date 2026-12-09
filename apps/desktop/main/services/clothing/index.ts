@@ -143,10 +143,7 @@ function sizeForVam(
   return total
 }
 
-function sizeForFolder(
-  entries: readonly { path: string; size: number }[],
-  folder: string
-): number {
+function sizeForFolder(entries: readonly { path: string; size: number }[], folder: string): number {
   const prefix = folderPrefix(folder)
   return entries.reduce(
     (sum, entry) =>
@@ -218,7 +215,9 @@ export class ClothingIndexService {
    * 这里只比较已入库的 size+mtime，**不遍历磁盘、不打开 ZIP**。原版页面加载
    * 也只读缓存，扫描由「扫描全部服装」显式触发。
    */
-  async prepareIndex(candidates: readonly ClothingScanCandidate[]): Promise<UnindexedClothingVar[]> {
+  async prepareIndex(
+    candidates: readonly ClothingScanCandidate[]
+  ): Promise<UnindexedClothingVar[]> {
     const data = await this.load()
     const unindexed: UnindexedClothingVar[] = []
     const seen = new Set<string>()
@@ -230,7 +229,11 @@ export class ClothingIndexService {
       const size = typeof candidate.fileSize === 'number' ? candidate.fileSize : 0
       const mtime = typeof candidate.fileMtimeMs === 'number' ? candidate.fileMtimeMs : 0
       // 索引命中且 size+mtime 未变 → 跳过；候选缺 stat 时以索引已存在为准。
-      if (indexed && (size <= 0 || mtime <= 0 || (indexed.fileSize === size && indexed.fileMtimeMs === mtime))) continue
+      if (
+        indexed &&
+        (size <= 0 || mtime <= 0 || (indexed.fileSize === size && indexed.fileMtimeMs === mtime))
+      )
+        continue
       unindexed.push({ varPath, fileName: basename(varPath) })
     }
     return unindexed.sort((a, b) => a.fileName.localeCompare(b.fileName))
@@ -327,16 +330,15 @@ export class ClothingIndexService {
       const gender = meta?.gender ?? extracted.gender
       // 用户标签的键用 `.vam` 路径：同目录多件服饰各存各的标签
       const tagKey = extracted.vamPath ?? extracted.internalPath
-      const prefs = extracted.vamPath && gameRoot
-        ? await readClothingPrefs(gameRoot, extracted.vamPath)
-        : null
+      const prefs =
+        extracted.vamPath && gameRoot ? await readClothingPrefs(gameRoot, extracted.vamPath) : null
       const variants = listVariantEntries(manifest.entries, tagKey)
       const userTags = prefs?.found
         ? prefs.userTags
-        : prevTags.get(tagKey) ?? prevTags.get(extracted.internalPath) ?? []
+        : (prevTags.get(tagKey) ?? prevTags.get(extracted.internalPath) ?? [])
       const replaceBuiltInTags = prefs?.found
         ? prefs.replaceBuiltInTags
-        : prevReplace.get(tagKey) ?? prevReplace.get(extracted.internalPath) ?? false
+        : (prevReplace.get(tagKey) ?? prevReplace.get(extracted.internalPath) ?? false)
       items.push({
         varPath,
         internalPath: extracted.internalPath,
@@ -565,9 +567,7 @@ export class ClothingIndexService {
       }
     }
 
-    variants.sort(
-      (a, b) => a.itemName.localeCompare(b.itemName) || a.name.localeCompare(b.name)
-    )
+    variants.sort((a, b) => a.itemName.localeCompare(b.itemName) || a.name.localeCompare(b.name))
     const total = variants.length
     const start = (page - 1) * pageSize
     return { variants: variants.slice(start, start + pageSize), total, page, pageSize }
@@ -721,12 +721,7 @@ export class ClothingIndexService {
 
     let prefsPath: string | null
     try {
-      prefsPath = await writeClothingPrefs(
-        gameRoot,
-        target.vamPath,
-        userTags,
-        replaceBuiltInTags
-      )
+      prefsPath = await writeClothingPrefs(gameRoot, target.vamPath, userTags, replaceBuiltInTags)
     } catch {
       return false
     }
@@ -763,7 +758,10 @@ export class ClothingIndexService {
   }
 
   /** 读取包内缩略图条目，返回 base64（超限返回 null）。 */
-  async thumbnail(varPath: string, entryPath: string): Promise<{ base64: string; mime: string } | null> {
+  async thumbnail(
+    varPath: string,
+    entryPath: string
+  ): Promise<{ base64: string; mime: string } | null> {
     const reader = await this.options.pool.acquire(varPath)
     try {
       const data = await reader.read(entryPath)

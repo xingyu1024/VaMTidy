@@ -121,7 +121,11 @@ function statusTag(row: BatchRow) {
     error: { type: 'error' as const, label: t('pages.sweep.batch.error') }
   }
   const entry = map[row.status]
-  return h(NTag, { size: 'small', type: entry.type, bordered: false }, { default: () => entry.label })
+  return h(
+    NTag,
+    { size: 'small', type: entry.type, bordered: false },
+    { default: () => entry.label }
+  )
 }
 
 const columns = computed<DataTableColumns<BatchRow>>(() => [
@@ -132,9 +136,7 @@ const columns = computed<DataTableColumns<BatchRow>>(() => [
     key: 'counts',
     width: 170,
     render: (row) =>
-      row.status === 'error'
-        ? row.message
-        : `+${row.added} / -${row.removed} / ~${row.modified}`
+      row.status === 'error' ? row.message : `+${row.added} / -${row.removed} / ~${row.modified}`
   },
   {
     title: t('pages.sweep.batch.files'),
@@ -193,7 +195,12 @@ async function cancel(): Promise<void> {
 <template>
   <div class="batch-diff">
     <div class="batch-diff__bar">
-      <NButton size="small" :loading="running" :disabled="candidates.length === 0 || running" @click="run">
+      <NButton
+        size="small"
+        :loading="running"
+        :disabled="candidates.length === 0 || running"
+        @click="run"
+      >
         {{ t('pages.sweep.batch.run') }}
       </NButton>
       <NButton size="small" secondary :loading="canceling" :disabled="!running" @click="cancel">

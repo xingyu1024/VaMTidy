@@ -237,7 +237,10 @@ export async function parseLooseClothing(gameRoot: string): Promise<LooseClothin
 }
 
 /** 从磁盘读一个场景/预设 JSON 并抽出服饰引用。 */
-export async function readSceneClothingRefs(filePath: string, maxBytes = 32 * 1024 * 1024): Promise<SceneClothingRef[]> {
+export async function readSceneClothingRefs(
+  filePath: string,
+  maxBytes = 32 * 1024 * 1024
+): Promise<SceneClothingRef[]> {
   const info = await stat(filePath)
   if (!info.isFile() || info.size > maxBytes) return []
   const text = await readFile(filePath, 'utf8')

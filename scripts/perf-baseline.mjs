@@ -127,7 +127,9 @@ function formatDelta(current, previous) {
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   if (!args.root) {
-    console.error('用法：node scripts/perf-baseline.mjs --root "<VaM 库根>" [--out perf-baseline.json]')
+    console.error(
+      '用法：node scripts/perf-baseline.mjs --root "<VaM 库根>" [--out perf-baseline.json]'
+    )
     process.exit(2)
   }
   const addonDir = join(args.root, 'AddonPackages')

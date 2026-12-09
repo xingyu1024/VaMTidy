@@ -18,9 +18,7 @@ import {
  * 文件重复加入必须幂等；只增不删的语义也不能把未选中的合集顺手清空。
  */
 
-const groups: CollectionGroupView[] = [
-  { id: 'g-ungrouped', name: '未分组', builtin: true }
-]
+const groups: CollectionGroupView[] = [{ id: 'g-ungrouped', name: '未分组', builtin: true }]
 
 function seed(itemsA: string[], itemsB: string[]): CollectionView[] {
   return [

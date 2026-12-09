@@ -25,7 +25,13 @@ export const PAGE_FEATURES = {
     'delete',
     'dependency-resolve'
   ],
-  [PAGE_GATE_IDS.statistics]: ['member-dashboard', 'overview', 'resources', 'annotations', 'trends'],
+  [PAGE_GATE_IDS.statistics]: [
+    'member-dashboard',
+    'overview',
+    'resources',
+    'annotations',
+    'trends'
+  ],
   [PAGE_GATE_IDS.clothing]: [
     'member-workbench',
     'all-clothing',
@@ -60,7 +66,12 @@ export function bootstrapPolicy(): {
   requireRecovery: boolean
   netLine: string
 } {
-  return { requireUpdate: false, requireSecurityCheck: false, requireRecovery: false, netLine: 'default' }
+  return {
+    requireUpdate: false,
+    requireSecurityCheck: false,
+    requireRecovery: false,
+    netLine: 'default'
+  }
 }
 
 export function netLines(): { id: string; label: string; url: string; available: boolean }[] {

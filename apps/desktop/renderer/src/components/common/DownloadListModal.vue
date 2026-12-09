@@ -302,11 +302,7 @@ watch(
     <template #footer>
       <div class="download-list__footer">
         <NButton secondary @click="close">{{ t('pages.download.listCancel') }}</NButton>
-        <NButton
-          type="primary"
-          :disabled="startDisabled"
-          @click="startDownload"
-        >
+        <NButton type="primary" :disabled="startDisabled" @click="startDownload">
           <template #icon>
             <NIcon :size="14"><AppIcon name="download" /></NIcon>
           </template>

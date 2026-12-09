@@ -97,7 +97,9 @@ function num(value: unknown, fallback = 0): number {
 }
 
 function strArray(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : []
 }
 
 export class BackupFormatError extends Error {

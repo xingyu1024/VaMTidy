@@ -14,7 +14,12 @@ async function readExact(
 ): Promise<void> {
   let offset = 0
   while (offset < buffer.length) {
-    const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, position + offset)
+    const { bytesRead } = await handle.read(
+      buffer,
+      offset,
+      buffer.length - offset,
+      position + offset
+    )
     if (bytesRead === 0) throw new Error('ZIP 文件读取被截断')
     offset += bytesRead
   }

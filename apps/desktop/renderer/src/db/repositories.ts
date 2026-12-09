@@ -154,13 +154,19 @@ async function gameIdOf(root: string): Promise<string> {
 
 export async function loadCommonFolders(root: string): Promise<CommonFolder[]> {
   const db = getCommonDatabase()
-  const rows = await db.commonFolderTable.where('game_id').equals(await gameIdOf(root)).toArray()
+  const rows = await db.commonFolderTable
+    .where('game_id')
+    .equals(await gameIdOf(root))
+    .toArray()
   return rows
     .sort((a, b) => a.created_at - b.created_at)
     .map((row) => ({ id: row.id, label: row.name, path: row.path }))
 }
 
-export async function saveCommonFolders(root: string, folders: readonly CommonFolder[]): Promise<void> {
+export async function saveCommonFolders(
+  root: string,
+  folders: readonly CommonFolder[]
+): Promise<void> {
   const db = getCommonDatabase()
   const gameId = await gameIdOf(root)
   const existing = await db.commonFolderTable.where('game_id').equals(gameId).toArray()
@@ -363,7 +369,9 @@ export async function syncPackageLibrary(
   // 磁盘上已消失的包先删，避免中途失败留下「库里有、磁盘没有」的行
   const onDisk = new Set(files.map((filePath) => filePath.toLowerCase()))
   const stalePathRows = pathRows.filter((row) => !onDisk.has(row.filepath.toLowerCase()))
-  const staleBaseRows = baseRows.filter((row) => row.filepath && !onDisk.has(row.filepath.toLowerCase()))
+  const staleBaseRows = baseRows.filter(
+    (row) => row.filepath && !onDisk.has(row.filepath.toLowerCase())
+  )
   summary.removed = staleBaseRows.length
   await db.transaction(
     'rw',
@@ -373,7 +381,8 @@ export async function syncPackageLibrary(
     db.addonLibraryTable,
     async () => {
       const existingAddon = await db.addonLibraryTable.toArray()
-      for (const row of existingAddon) if (row.id !== root) await db.addonLibraryTable.delete(row.id)
+      for (const row of existingAddon)
+        if (row.id !== root) await db.addonLibraryTable.delete(row.id)
       await db.addonLibraryTable.put({
         id: root,
         name: baseNameOf(root),
@@ -578,23 +587,18 @@ export async function syncDependencies(
       }
     }
 
-    await db.transaction(
-      'rw',
-      db.basePackageTable,
-      db.packageDependencyTable,
-      async () => {
-        for (const update of updates) {
-          await db.basePackageTable.update(update.id, { dependenciesCount: update.count })
-        }
-        if (deps.length > 0) {
-          const names = [...new Set(deps.map((row) => row.filename))]
-          for (const filename of names) {
-            await db.packageDependencyTable.where('filename').equals(filename).delete()
-          }
-          await db.packageDependencyTable.bulkPut(deps)
-        }
+    await db.transaction('rw', db.basePackageTable, db.packageDependencyTable, async () => {
+      for (const update of updates) {
+        await db.basePackageTable.update(update.id, { dependenciesCount: update.count })
       }
-    )
+      if (deps.length > 0) {
+        const names = [...new Set(deps.map((row) => row.filename))]
+        for (const filename of names) {
+          await db.packageDependencyTable.where('filename').equals(filename).delete()
+        }
+        await db.packageDependencyTable.bulkPut(deps)
+      }
+    })
 
     updated += updates.length
     onProgress?.({
@@ -639,7 +643,9 @@ export async function queryPackages(root?: RootSelector): Promise<PackageRecord[
       mtime: row.mtime,
       contentTypes: row.categoryList,
       category: row.category,
-      ...(row.categoryTypes && row.categoryTypes.length > 0 ? { categoryList: row.categoryTypes } : {}),
+      ...(row.categoryTypes && row.categoryTypes.length > 0
+        ? { categoryList: row.categoryTypes }
+        : {}),
       parsingStatus: row.parsingStatus,
       dependenciesCount: row.dependenciesCount,
       createTime: row.metaCreateTime,
@@ -895,9 +901,7 @@ export async function forgetPackagesByPath(paths: readonly string[]): Promise<vo
   // 同一 filename 可能还有另一个库根的副本；依赖行按 filename 共享，
   // 只有最后一个副本被删掉时才清依赖，否则会把仍在使用的副本的依赖一起删掉。
   const remainingFilenames = new Set(
-    allRows
-      .filter((row) => !targets.has(row.filepath.toLowerCase()))
-      .map((row) => row.filename)
+    allRows.filter((row) => !targets.has(row.filepath.toLowerCase())).map((row) => row.filename)
   )
   const filenames = [...new Set(rows.map((row) => row.filename))]
   await db.transaction(
@@ -994,11 +998,17 @@ export async function clearPresetIndex(): Promise<void> {
 /** 清空按需启动方案与分组。 */
 export async function clearDemandIndex(): Promise<void> {
   const db = getDemandDatabase()
-  await db.transaction('rw', db.demandPlanTable, db.demandGroupTable, db.demandUsingPlanTable, async () => {
-    await db.demandPlanTable.clear()
-    await db.demandGroupTable.clear()
-    await db.demandUsingPlanTable.clear()
-  })
+  await db.transaction(
+    'rw',
+    db.demandPlanTable,
+    db.demandGroupTable,
+    db.demandUsingPlanTable,
+    async () => {
+      await db.demandPlanTable.clear()
+      await db.demandGroupTable.clear()
+      await db.demandUsingPlanTable.clear()
+    }
+  )
 }
 
 /** 清空合集、分组、条目、动态规则、标签定义与评分记录。 */
@@ -1105,7 +1115,9 @@ export async function loadCollections(): Promise<{
   }
   // 动态合集成员按需计算（原版 dynamicRuleTable；规则只认本仓首启种子的两条）：
   //   rating>=7（10 分制）→ 本仓 5 星制取 >=4；metaCreatedWithin 30 day → 包 metaCreateTime 30 天内
-  const dynamicIds = new Set(collectionRows.filter((row) => row.type === 'dynamic').map((row) => row.id))
+  const dynamicIds = new Set(
+    collectionRows.filter((row) => row.type === 'dynamic').map((row) => row.id)
+  )
   if (dynamicIds.size > 0) {
     const [ruleRows, ratings, pkgRows] = await Promise.all([
       db.dynamicRuleTable.toArray(),
@@ -1170,7 +1182,8 @@ export async function saveCollections(
       }))
       if (groupRows.length > 0) await db.collectionGroupTable.bulkPut(groupRows)
       const keepGroups = new Set(groupRows.map((row) => row.id))
-      for (const row of existingGroups) if (!keepGroups.has(row.id)) await db.collectionGroupTable.delete(row.id)
+      for (const row of existingGroups)
+        if (!keepGroups.has(row.id)) await db.collectionGroupTable.delete(row.id)
 
       const existingCollections = await db.collectionTable.toArray()
       const created = new Map(existingCollections.map((row) => [row.id, row.createdAt]))
@@ -1354,7 +1367,10 @@ export async function resolveDemandPlanPaths(
   const installedNames = new Set(installed.map((row) => row.filename.toLowerCase()))
   const dependencyPaths: string[] = []
   for (const dependency of dependencies) {
-    const matched = matchDependencyFiles([dependency], installed.map((row) => row.filepath))
+    const matched = matchDependencyFiles(
+      [dependency],
+      installed.map((row) => row.filepath)
+    )
     for (const path of matched) {
       const fileName = path.replace(/\\/g, '/').split('/').pop()?.toLowerCase() ?? ''
       if (wanted.has(fileName.replace(/\.var$/i, ''))) continue
@@ -1439,7 +1455,8 @@ export async function saveDemand(
     }))
     if (groupRows.length > 0) await db.demandGroupTable.bulkPut(groupRows)
     const keepGroups = new Set(groupRows.map((row) => row.id))
-    for (const row of existingGroups) if (!keepGroups.has(row.id)) await db.demandGroupTable.delete(row.id)
+    for (const row of existingGroups)
+      if (!keepGroups.has(row.id)) await db.demandGroupTable.delete(row.id)
 
     const existingPlans = await db.demandPlanTable.toArray()
     const planRows: DemandPlanRow[] = plans.map((plan) => ({
@@ -1452,7 +1469,8 @@ export async function saveDemand(
     }))
     if (planRows.length > 0) await db.demandPlanTable.bulkPut(planRows)
     const keepPlans = new Set(planRows.map((row) => row.id))
-    for (const row of existingPlans) if (!keepPlans.has(row.id)) await db.demandPlanTable.delete(row.id)
+    for (const row of existingPlans)
+      if (!keepPlans.has(row.id)) await db.demandPlanTable.delete(row.id)
   })
 }
 

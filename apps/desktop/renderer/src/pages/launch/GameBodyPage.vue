@@ -88,7 +88,9 @@ async function openLocation(path: string): Promise<void> {
 
     <div class="body-page__toolbar">
       <NButton type="primary" size="small" @click="addBody">
-        <template #icon><NIcon><AppIcon name="cube" /></NIcon></template>
+        <template #icon
+          ><NIcon><AppIcon name="cube" /></NIcon
+        ></template>
         {{ t('pages.gameBody.addBody') }}
       </NButton>
     </div>
@@ -103,7 +105,9 @@ async function openLocation(path: string): Promise<void> {
             <span class="body-card__name">{{ rootName(root) }}</span>
             <div class="body-card__actions">
               <NButton size="small" @click="openLocation(root)">
-                <template #icon><NIcon><AppIcon name="folder" /></NIcon></template>
+                <template #icon
+                  ><NIcon><AppIcon name="folder" /></NIcon
+                ></template>
                 {{ t('pages.gameBody.openLocation') }}
               </NButton>
               <NButton size="small" @click="editBody(root)">
@@ -121,10 +125,7 @@ async function openLocation(path: string): Promise<void> {
           </div>
 
           <div class="body-card__tags">
-            <span
-              class="body-tag"
-              :class="valid[root] ? 'body-tag--ok' : 'body-tag--bad'"
-            >
+            <span class="body-tag" :class="valid[root] ? 'body-tag--ok' : 'body-tag--bad'">
               {{ valid[root] ? t('pages.gameBody.pathValid') : t('pages.gameBody.pathInvalid') }}
             </span>
             <!-- 原版同款：NTFS 卷才显示绿色「NTFS 硬盘」标签 -->

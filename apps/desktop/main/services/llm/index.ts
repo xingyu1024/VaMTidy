@@ -1,4 +1,10 @@
-import { AppError, ERROR_CODE, type LlmCallRequest, type LlmCallResult, type LlmConfig } from '@vamtidy/contracts'
+import {
+  AppError,
+  ERROR_CODE,
+  type LlmCallRequest,
+  type LlmCallResult,
+  type LlmConfig
+} from '@vamtidy/contracts'
 import { assertHostAllowed, registerRuntimeHost } from '../../net/whitelist'
 
 /**
@@ -19,7 +25,9 @@ const DEFAULT_TIMEOUT_MS = 60_000
 const DEFAULT_MAX_TOKENS = 1024
 const DEFAULT_TEMPERATURE = 0.7
 
-function requireConfig(config: LlmConfig | undefined): Required<Pick<LlmConfig, 'baseUrl'>> & LlmConfig {
+function requireConfig(
+  config: LlmConfig | undefined
+): Required<Pick<LlmConfig, 'baseUrl'>> & LlmConfig {
   if (!config?.baseUrl) {
     throw new AppError(
       ERROR_CODE.invalidArgument,

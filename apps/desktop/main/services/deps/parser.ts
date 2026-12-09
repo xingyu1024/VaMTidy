@@ -34,10 +34,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-export function parseDependencyText(
-  text: string,
-  mode: DependencyScanMode
-): DepParseResult {
+export function parseDependencyText(text: string, mode: DependencyScanMode): DepParseResult {
   throwIfAborted()
   if (mode === 'off') {
     return {
@@ -97,7 +94,8 @@ export async function parseDependencyArchive(
     const metaText = await readMeta()
     const segment = metaText === null ? null : dependencySegment(metaText)
     return {
-      dependencies: segment === null ? [] : normalizeDependencies(extractDependenciesFromText(segment)),
+      dependencies:
+        segment === null ? [] : normalizeDependencies(extractDependenciesFromText(segment)),
       mode,
       viaMeta: segment !== null,
       scannedEntries: 0,

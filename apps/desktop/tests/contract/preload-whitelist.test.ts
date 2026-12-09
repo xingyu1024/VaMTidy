@@ -3,10 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { CHANNEL, PUSH } from '@vamtidy/contracts'
 
-const PRELOAD_SOURCE = resolve(
-  __dirname,
-  '../../preload/index.ts'
-)
+const PRELOAD_SOURCE = resolve(__dirname, '../../preload/index.ts')
 
 const source = readFileSync(PRELOAD_SOURCE, 'utf8')
 

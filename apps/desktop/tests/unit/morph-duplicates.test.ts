@@ -133,18 +133,9 @@ describe('hashMorphVmb', () => {
     const a = join(dir, 'Acme.A.1.var')
     const b = join(dir, 'Acme.B.1.var')
     const c = join(dir, 'Acme.C.1.var')
-    writeFileSync(
-      a,
-      makeZip([{ name: 'Custom/Atom/Person/Morphs/female/Body.vmb', data: FEMALE }])
-    )
-    writeFileSync(
-      b,
-      makeZip([{ name: 'Custom/Atom/Person/Morphs/female/Body.vmb', data: FEMALE }])
-    )
-    writeFileSync(
-      c,
-      makeZip([{ name: 'Custom/Atom/Person/Morphs/female/Body.vmb', data: MALE }])
-    )
+    writeFileSync(a, makeZip([{ name: 'Custom/Atom/Person/Morphs/female/Body.vmb', data: FEMALE }]))
+    writeFileSync(b, makeZip([{ name: 'Custom/Atom/Person/Morphs/female/Body.vmb', data: FEMALE }]))
+    writeFileSync(c, makeZip([{ name: 'Custom/Atom/Person/Morphs/female/Body.vmb', data: MALE }]))
 
     const first = await hashMorphVmb(a, 'female/body')
     const second = await hashMorphVmb(b, 'female/body')

@@ -168,7 +168,7 @@ const presetCount = ref<number | null>(null)
 const hasRoot = computed(() => Boolean(appStore.activeGameRoot))
 const hasResult = computed(() => libraryStore.result?.root === appStore.activeGameRoot)
 const files = computed<readonly LibraryVarFile[]>(() =>
-  hasResult.value ? libraryStore.result?.files ?? [] : []
+  hasResult.value ? (libraryStore.result?.files ?? []) : []
 )
 const stats = computed(() =>
   hasResult.value
@@ -193,7 +193,9 @@ const progressPercent = computed(() =>
     : null
 )
 const duplicateRatio = computed(() =>
-  stats.value.totalSize > 0 ? Math.round((stats.value.duplicateBytes / stats.value.totalSize) * 100) : 0
+  stats.value.totalSize > 0
+    ? Math.round((stats.value.duplicateBytes / stats.value.totalSize) * 100)
+    : 0
 )
 const healthScore = computed(() => calculateLibraryHealth(stats.value))
 const healthHint = computed(() => {
@@ -202,9 +204,7 @@ const healthHint = computed(() => {
     ? t('pages.dataStatistics.healthBad', { n: duplicateRatio.value })
     : t('pages.dataStatistics.healthGood')
 })
-const scanIssues = computed(() =>
-  hasResult.value ? libraryStore.result?.issues.length ?? 0 : 0
-)
+const scanIssues = computed(() => (hasResult.value ? (libraryStore.result?.issues.length ?? 0) : 0))
 
 const tabs = computed(() => [
   { key: 'overview', label: t('pages.dataStatistics.tabs.overview') },
@@ -231,7 +231,10 @@ const kpis = computed(() => [
   {
     key: 'presets',
     label: t('pages.dataStatistics.presets'),
-    value: presetCount.value === null ? '—' : `${presetCount.value.toLocaleString()}${t('pages.dataStatistics.unitItem')}`,
+    value:
+      presetCount.value === null
+        ? '—'
+        : `${presetCount.value.toLocaleString()}${t('pages.dataStatistics.unitItem')}`,
     icon: 'preset' as const,
     tone: 'violet'
   }
@@ -292,7 +295,8 @@ const SIZE_RANGES = computed(() => [
 const sizeDistribution = computed(() => {
   const counts = new Map<string, number>(SIZE_RANGES.value.map((range) => [range.key, 0]))
   for (const file of files.value) {
-    const range = SIZE_RANGES.value.find((item) => file.size < item.max) ?? SIZE_RANGES.value.at(-1)!
+    const range =
+      SIZE_RANGES.value.find((item) => file.size < item.max) ?? SIZE_RANGES.value.at(-1)!
     counts.set(range.key, (counts.get(range.key) ?? 0) + 1)
   }
   const total = files.value.length || 1
@@ -375,7 +379,11 @@ onMounted(refresh)
         :percent="progressPercent"
         :done="libraryStore.progress.done"
         :total="libraryStore.progress.total ?? undefined"
-        :label="libraryStore.progress.phase === 'hashing' ? t('pages.sweep.hashing') : t('pages.sweep.scanning')"
+        :label="
+          libraryStore.progress.phase === 'hashing'
+            ? t('pages.sweep.hashing')
+            : t('pages.sweep.scanning')
+        "
         :current="libraryStore.progress.current"
         :stop-text="t('pages.sweep.stopScan')"
         class="stats__progress"
@@ -434,7 +442,9 @@ onMounted(refresh)
                   <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.colCount') }}</th>
                   <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.colSize') }}</th>
                   <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.colShare') }}</th>
-                  <th class="stats__th stats__th--action">{{ t('pages.dataStatistics.colActions') }}</th>
+                  <th class="stats__th stats__th--action">
+                    {{ t('pages.dataStatistics.colActions') }}
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -453,7 +463,9 @@ onMounted(refresh)
                       :aria-label="t('pages.dataStatistics.openDir')"
                       @click="openDir(row.path)"
                     >
-                      <template #icon><NIcon size="15"><AppIcon name="folder" /></NIcon></template>
+                      <template #icon
+                        ><NIcon size="15"><AppIcon name="folder" /></NIcon
+                      ></template>
                     </NButton>
                   </td>
                 </tr>
@@ -519,16 +531,27 @@ onMounted(refresh)
                 <tr>
                   <th class="stats__th stats__th--num">#</th>
                   <th class="stats__th">{{ t('pages.dataStatistics.colPackage') }}</th>
-                  <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.colVersions') }}</th>
-                  <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.colLatest') }}</th>
-                  <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.colTotalSize') }}</th>
+                  <th class="stats__th stats__th--num">
+                    {{ t('pages.dataStatistics.colVersions') }}
+                  </th>
+                  <th class="stats__th stats__th--num">
+                    {{ t('pages.dataStatistics.colLatest') }}
+                  </th>
+                  <th class="stats__th stats__th--num">
+                    {{ t('pages.dataStatistics.colTotalSize') }}
+                  </th>
                 </tr>
               </thead>
               <tbody class="stats__version-list">
-                <tr v-for="(group, index) in stats.versionGroups.slice(0, 20)" :key="group.packageName">
+                <tr
+                  v-for="(group, index) in stats.versionGroups.slice(0, 20)"
+                  :key="group.packageName"
+                >
                   <td class="stats__td stats__td--num vt-num">{{ index + 1 }}</td>
                   <td class="stats__td">
-                    <span class="stats__version-name" :title="group.packageName">{{ group.packageName }}</span>
+                    <span class="stats__version-name" :title="group.packageName">{{
+                      group.packageName
+                    }}</span>
                   </td>
                   <td class="stats__td stats__td--num vt-num">{{ group.versions.length }}</td>
                   <td class="stats__td stats__td--num vt-num">
@@ -571,12 +594,18 @@ onMounted(refresh)
             </div>
 
             <div v-if="ratings.length > 0" class="stats__rating-bars">
-              <div v-for="bucket in ratingDistribution" :key="bucket.stars" class="stats__rating-bar">
+              <div
+                v-for="bucket in ratingDistribution"
+                :key="bucket.stars"
+                class="stats__rating-bar"
+              >
                 <span class="stats__rating-stars">{{ '★'.repeat(bucket.stars) }}</span>
                 <span class="stats__rating-meter">
                   <span
                     class="stats__rating-fill"
-                    :style="{ width: `${ratings.length ? (bucket.count / ratings.length) * 100 : 0}%` }"
+                    :style="{
+                      width: `${ratings.length ? (bucket.count / ratings.length) * 100 : 0}%`
+                    }"
                   />
                 </span>
                 <span class="stats__rating-count vt-num">{{ bucket.count }}</span>
@@ -587,8 +616,12 @@ onMounted(refresh)
               <thead>
                 <tr>
                   <th class="stats__th">{{ t('pages.dataStatistics.ratingPackage') }}</th>
-                  <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.ratingStars') }}</th>
-                  <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.ratingUpdated') }}</th>
+                  <th class="stats__th stats__th--num">
+                    {{ t('pages.dataStatistics.ratingStars') }}
+                  </th>
+                  <th class="stats__th stats__th--num">
+                    {{ t('pages.dataStatistics.ratingUpdated') }}
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -651,7 +684,11 @@ onMounted(refresh)
               <div v-if="trendDelta" class="stats__trend-delta">
                 <span>{{ t('pages.dataStatistics.trendDeltaVars', { n: trendDelta.total }) }}</span>
                 <span>
-                  {{ t('pages.dataStatistics.trendDeltaBytes', { value: formatBytes(trendDelta.bytes) }) }}
+                  {{
+                    t('pages.dataStatistics.trendDeltaBytes', {
+                      value: formatBytes(trendDelta.bytes)
+                    })
+                  }}
                 </span>
                 <span>
                   {{
@@ -666,9 +703,15 @@ onMounted(refresh)
                 <thead>
                   <tr>
                     <th class="stats__th">{{ t('pages.dataStatistics.trendTime') }}</th>
-                    <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.trendVars') }}</th>
-                    <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.trendSize') }}</th>
-                    <th class="stats__th stats__th--num">{{ t('pages.dataStatistics.trendDup') }}</th>
+                    <th class="stats__th stats__th--num">
+                      {{ t('pages.dataStatistics.trendVars') }}
+                    </th>
+                    <th class="stats__th stats__th--num">
+                      {{ t('pages.dataStatistics.trendSize') }}
+                    </th>
+                    <th class="stats__th stats__th--num">
+                      {{ t('pages.dataStatistics.trendDup') }}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>

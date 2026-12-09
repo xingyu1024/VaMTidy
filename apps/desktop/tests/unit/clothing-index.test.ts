@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ClothingIndexService } from '../../main/services/clothing'
-import type { ManifestReaderPool, VarManifestCache } from '../../main/services/vam-index/manifest-cache'
+import type {
+  ManifestReaderPool,
+  VarManifestCache
+} from '../../main/services/vam-index/manifest-cache'
 import type { VarManifest } from '@vamtidy/vam-formats'
 
 function manifest(filePath: string, paths: string[], mtime = 1000): VarManifest {
@@ -139,20 +142,16 @@ describe('ClothingIndexService', () => {
       'Custom/Clothing/Male/Acme/DressA/item_Red.vap',
       'Custom/Clothing/Male/Acme/DressA/item_Blue.vap'
     ]
-    const { service } = setup(
-      { [CLOTH_VAR]: manifest(CLOTH_VAR, paths) },
-      4,
-      {
-        // 路径写的是 Male，itemType 说 Female —— 与实测的 105 个矛盾条目同形
-        'Custom/Clothing/Male/Acme/DressA/item.vam': JSON.stringify({
-          itemType: 'ClothingFemale',
-          uid: 'Acme:DressA',
-          displayName: '夏日连衣裙',
-          creatorName: 'AcmeStudio',
-          tags: ''
-        })
-      }
-    )
+    const { service } = setup({ [CLOTH_VAR]: manifest(CLOTH_VAR, paths) }, 4, {
+      // 路径写的是 Male，itemType 说 Female —— 与实测的 105 个矛盾条目同形
+      'Custom/Clothing/Male/Acme/DressA/item.vam': JSON.stringify({
+        itemType: 'ClothingFemale',
+        uid: 'Acme:DressA',
+        displayName: '夏日连衣裙',
+        creatorName: 'AcmeStudio',
+        tags: ''
+      })
+    })
     const [item] = await service.buildIndex(CLOTH_VAR)
     expect(item.uid).toBe('Acme:DressA')
     expect(item.uidKey).toBe('acme:dressa')
@@ -168,11 +167,9 @@ describe('ClothingIndexService', () => {
       'Custom/Clothing/Female/Acme/DressA/broken.vam',
       'Custom/Clothing/Female/Acme/DressA/tex.png'
     ]
-    const { service } = setup(
-      { [CLOTH_VAR]: manifest(CLOTH_VAR, paths) },
-      4,
-      { 'Custom/Clothing/Female/Acme/DressA/broken.vam': '{ not json' }
-    )
+    const { service } = setup({ [CLOTH_VAR]: manifest(CLOTH_VAR, paths) }, 4, {
+      'Custom/Clothing/Female/Acme/DressA/broken.vam': '{ not json'
+    })
     const [item] = await service.buildIndex(CLOTH_VAR)
     expect(item.uid).toBeUndefined()
     expect(item.name).toBe('DressA')
@@ -207,8 +204,13 @@ describe('ClothingIndexService', () => {
     // 重新实例化（模拟重启）后重建索引仍保留用户标签
     const reloaded = new ClothingIndexService({
       indexPath,
-      manifestCache: { get: async () => manifest(CLOTH_VAR, clothingPaths) } as unknown as VarManifestCache,
-      pool: { acquire: async () => ({ read: async () => Buffer.alloc(1), release: () => undefined }), release: () => undefined } as unknown as ManifestReaderPool
+      manifestCache: {
+        get: async () => manifest(CLOTH_VAR, clothingPaths)
+      } as unknown as VarManifestCache,
+      pool: {
+        acquire: async () => ({ read: async () => Buffer.alloc(1), release: () => undefined }),
+        release: () => undefined
+      } as unknown as ManifestReaderPool
     })
     await reloaded.buildIndex(CLOTH_VAR)
     const page = await reloaded.getPage({})
@@ -413,7 +415,9 @@ describe('ClothingIndexService', () => {
       itemName: 'Dress',
       fallbackThumbnailPath: 'Custom/Clothing/Female/Acme/Dress/Dress.jpg'
     })
-    expect(result.variants.find((variant) => variant.name === 'Blue')?.thumbnailPath).toBeUndefined()
+    expect(
+      result.variants.find((variant) => variant.name === 'Blue')?.thumbnailPath
+    ).toBeUndefined()
     const paged = await service.getVariants({ page: 2, pageSize: 1 })
     expect(paged.variants).toHaveLength(1)
   })
@@ -467,36 +471,43 @@ describe('ClothingIndexService', () => {
     const singleVar = '/lib/AddonPackages/Acme.Single.1.var'
     const multiVar = '/lib/AddonPackages/Acme.Multi.1.var'
     const withSize = (filePath: string, rows: [string, number][]): VarManifest => ({
-      ...manifest(filePath, rows.map(([path]) => path)),
+      ...manifest(
+        filePath,
+        rows.map(([path]) => path)
+      ),
       entries: rows.map(([path, size]) => ({ path, size, crc: 0 }))
     })
-    const { service } = setup({
-      [singleVar]: withSize(singleVar, [
-        ['Custom/Clothing/Female/Acme/DressA/A.vam', 10],
-        ['Custom/Clothing/Female/Acme/DressA/A.vab', 100],
-        ['Custom/Clothing/Female/Acme/DressA/texture/t.png', 20]
-      ]),
-      [multiVar]: withSize(multiVar, [
-        ['Custom/Clothing/Female/Acme/Shoes/A.vam', 10],
-        ['Custom/Clothing/Female/Acme/Shoes/A.vab', 100],
-        ['Custom/Clothing/Female/Acme/Shoes/B.vam', 10],
-        ['Custom/Clothing/Female/Acme/Shoes/B.vab', 200],
-        ['Custom/Clothing/Female/Acme/Shoes/shared.png', 300]
-      ])
-    }, 4, {
-      'Custom/Clothing/Female/Acme/DressA/A.vam': JSON.stringify({
-        uid: 'Acme:A',
-        itemType: 'ClothingFemale'
-      }),
-      'Custom/Clothing/Female/Acme/Shoes/A.vam': JSON.stringify({
-        uid: 'Acme:ShoeA',
-        itemType: 'ClothingFemale'
-      }),
-      'Custom/Clothing/Female/Acme/Shoes/B.vam': JSON.stringify({
-        uid: 'Acme:ShoeB',
-        itemType: 'ClothingFemale'
-      })
-    })
+    const { service } = setup(
+      {
+        [singleVar]: withSize(singleVar, [
+          ['Custom/Clothing/Female/Acme/DressA/A.vam', 10],
+          ['Custom/Clothing/Female/Acme/DressA/A.vab', 100],
+          ['Custom/Clothing/Female/Acme/DressA/texture/t.png', 20]
+        ]),
+        [multiVar]: withSize(multiVar, [
+          ['Custom/Clothing/Female/Acme/Shoes/A.vam', 10],
+          ['Custom/Clothing/Female/Acme/Shoes/A.vab', 100],
+          ['Custom/Clothing/Female/Acme/Shoes/B.vam', 10],
+          ['Custom/Clothing/Female/Acme/Shoes/B.vab', 200],
+          ['Custom/Clothing/Female/Acme/Shoes/shared.png', 300]
+        ])
+      },
+      4,
+      {
+        'Custom/Clothing/Female/Acme/DressA/A.vam': JSON.stringify({
+          uid: 'Acme:A',
+          itemType: 'ClothingFemale'
+        }),
+        'Custom/Clothing/Female/Acme/Shoes/A.vam': JSON.stringify({
+          uid: 'Acme:ShoeA',
+          itemType: 'ClothingFemale'
+        }),
+        'Custom/Clothing/Female/Acme/Shoes/B.vam': JSON.stringify({
+          uid: 'Acme:ShoeB',
+          itemType: 'ClothingFemale'
+        })
+      }
+    )
     const items = await service.buildIndex([singleVar, multiVar])
     expect(items.find((item) => item.uid === 'Acme:A')?.sizeBytes).toBe(130)
     expect(items.find((item) => item.uid === 'Acme:ShoeA')?.sizeBytes).toBe(110)
@@ -514,20 +525,16 @@ describe('ClothingIndexService', () => {
       // 另一件服饰，用于验证「同一包内多件」时汇总仍按包
       'Custom/Clothing/Female/Acme/JacketB/item.vam'
     ]
-    const { service } = setup(
-      { [CLOTH_VAR]: manifest(CLOTH_VAR, paths) },
-      4,
-      {
-        'Custom/Clothing/Female/Acme/DressA/item.vam': JSON.stringify({
-          uid: 'Acme:DressA',
-          itemType: 'ClothingFemale'
-        }),
-        'Custom/Clothing/Female/Acme/JacketB/item.vam': JSON.stringify({
-          uid: 'Acme:JacketB',
-          itemType: 'ClothingFemale'
-        })
-      }
-    )
+    const { service } = setup({ [CLOTH_VAR]: manifest(CLOTH_VAR, paths) }, 4, {
+      'Custom/Clothing/Female/Acme/DressA/item.vam': JSON.stringify({
+        uid: 'Acme:DressA',
+        itemType: 'ClothingFemale'
+      }),
+      'Custom/Clothing/Female/Acme/JacketB/item.vam': JSON.stringify({
+        uid: 'Acme:JacketB',
+        itemType: 'ClothingFemale'
+      })
+    })
     await service.buildIndex(CLOTH_VAR)
     const page = await service.getPage({})
     const summary = page.varSummaries?.[CLOTH_VAR]

@@ -60,7 +60,7 @@ async function addFolder(): Promise<void> {
   if (busy.value) return
   busy.value = true
   try {
-    const result = ((await api.path.selectFolder()) as string | null)
+    const result = (await api.path.selectFolder()) as string | null
     if (!result) return
     const path = result.replace(/[\\/]+$/, '')
     if (folders.value.some((folder) => samePath(folder.path, path))) {
@@ -104,7 +104,7 @@ async function exportFolders(): Promise<void> {
   if (busy.value) return
   busy.value = true
   try {
-    const result = ((await api.backup.commonFolderSave()) as { path: string })
+    const result = (await api.backup.commonFolderSave()) as { path: string }
     message.success(t('pages.start.folders.exported', { path: result.path }))
   } catch (error) {
     if ((error as { code?: string }).code !== 'aborted') message.error(messageOf(error))
@@ -117,7 +117,7 @@ async function importFolders(): Promise<void> {
   if (busy.value) return
   busy.value = true
   try {
-    const result = ((await api.backup.commonFolderOpen()) as { imported: number; total: number })
+    const result = (await api.backup.commonFolderOpen()) as { imported: number; total: number }
     await startStore.reloadCommonFolders()
     message.success(t('pages.start.folders.imported', result))
   } catch (error) {
@@ -147,7 +147,9 @@ onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(er
           {{ t('pages.start.folders.quickAdd') }}
         </NButton>
         <NButton size="small" :disabled="!appStore.activeGameRoot || busy" @click="addFolder">
-          <template #icon><NIcon :size="16"><AppIcon name="folder" /></NIcon></template>
+          <template #icon
+            ><NIcon :size="16"><AppIcon name="folder" /></NIcon
+          ></template>
           {{ t('pages.start.folders.add') }}
         </NButton>
       </div>
@@ -157,7 +159,9 @@ onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(er
       <NIcon :size="28"><AppIcon name="folder" /></NIcon>
       <div class="start__folder-empty-copy">
         <p>{{ t('pages.start.folders.empty') }}</p>
-        <span>{{ appStore.activeGameRoot ? t('pages.start.folders.emptyHint') : t('pages.start.noRoot') }}</span>
+        <span>{{
+          appStore.activeGameRoot ? t('pages.start.folders.emptyHint') : t('pages.start.noRoot')
+        }}</span>
       </div>
       <NButton
         v-if="appStore.activeGameRoot"
@@ -172,7 +176,9 @@ onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(er
     <div v-else class="folders__grid">
       <article v-for="folder in folders" :key="folder.id" class="start__folder-card">
         <button type="button" class="folder-card__open" @click="openFolder(folder.path)">
-          <span class="folder-card__icon"><NIcon :size="24"><AppIcon name="folder" /></NIcon></span>
+          <span class="folder-card__icon"
+            ><NIcon :size="24"><AppIcon name="folder" /></NIcon
+          ></span>
           <span class="folder-card__copy">
             <strong class="folder-card__name">{{ folder.label }}</strong>
             <span class="folder-card__path" :title="folder.path">
@@ -185,7 +191,9 @@ onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(er
           class="folder-card__remove"
           :aria-label="t('pages.start.folders.remove', { label: folder.label })"
           @click="removeFolder(folder.id)"
-        >×</button>
+        >
+          ×
+        </button>
       </article>
     </div>
   </section>
@@ -246,7 +254,9 @@ onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(er
   background: var(--vt-bg-card);
   border: 1px solid var(--vt-divider);
   border-radius: var(--vt-radius-sm);
-  transition: border-color 0.2s ease, background-color 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease;
 }
 
 .start__folder-card:hover {
@@ -325,7 +335,9 @@ onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(er
   border-radius: 50%;
   opacity: 0;
   transform: translateY(-50%);
-  transition: opacity 0.2s ease, background-color 0.2s ease;
+  transition:
+    opacity 0.2s ease,
+    background-color 0.2s ease;
 }
 
 .start__folder-card:hover .folder-card__remove,
@@ -371,19 +383,46 @@ onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(er
 }
 
 @media (max-width: 1000px) {
-  .folders__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .folders__header { align-items: flex-start; flex-direction: column; }
-  .folders__actions { justify-content: flex-start; }
+  .folders__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .folders__header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .folders__actions {
+    justify-content: flex-start;
+  }
 }
 
 @media (max-height: 760px) {
-  .folders__header { margin-bottom: var(--vt-space-2); }
-  .folders__grid { gap: var(--vt-space-2); }
-  .folder-card__open { min-height: 58px; padding: 8px 30px 8px 10px; gap: 8px; }
-  .folder-card__icon { width: 30px; height: 30px; }
-  .folder-card__icon :deep(.n-icon) { font-size: 18px; }
-  .folder-card__copy { gap: 4px; }
-  .folder-card__copy strong { font-size: var(--vt-font-size-sm); }
-  .start__folder-empty { min-height: 116px; padding: var(--vt-space-3); }
+  .folders__header {
+    margin-bottom: var(--vt-space-2);
+  }
+  .folders__grid {
+    gap: var(--vt-space-2);
+  }
+  .folder-card__open {
+    min-height: 58px;
+    padding: 8px 30px 8px 10px;
+    gap: 8px;
+  }
+  .folder-card__icon {
+    width: 30px;
+    height: 30px;
+  }
+  .folder-card__icon :deep(.n-icon) {
+    font-size: 18px;
+  }
+  .folder-card__copy {
+    gap: 4px;
+  }
+  .folder-card__copy strong {
+    font-size: var(--vt-font-size-sm);
+  }
+  .start__folder-empty {
+    min-height: 116px;
+    padding: var(--vt-space-3);
+  }
 }
 </style>

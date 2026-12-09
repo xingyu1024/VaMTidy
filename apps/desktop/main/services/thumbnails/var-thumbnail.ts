@@ -32,8 +32,7 @@ export async function readVarThumbnail(
 
   const data = await readZipEntry(filePath, picked.path)
   // 文件头优先；识别不了时按扩展名保持原版行为（坏图也返回字节，压缩再失败会回退）。
-  const mime =
-    detectImageMime(data) ?? (/\.png$/i.test(picked.path) ? 'image/png' : 'image/jpeg')
+  const mime = detectImageMime(data) ?? (/\.png$/i.test(picked.path) ? 'image/png' : 'image/jpeg')
 
   const original: ThumbnailResult = { base64: data.toString('base64'), mime }
   if (data.byteLength <= maxBytes) return original

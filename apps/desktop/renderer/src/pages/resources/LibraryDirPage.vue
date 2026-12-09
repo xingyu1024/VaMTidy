@@ -44,7 +44,9 @@ async function loadInfo(root: string): Promise<void> {
       const addonDir = joinRoot(root, 'AddonPackages')
       try {
         const entries = (await api.fs.readDir(addonDir)) as DirDetailEntry[]
-        count = entries.filter((e) => !e.isDirectory && e.name.toLowerCase().endsWith('.var')).length
+        count = entries.filter(
+          (e) => !e.isDirectory && e.name.toLowerCase().endsWith('.var')
+        ).length
       } catch {
         count = 0
       }
@@ -97,7 +99,9 @@ async function openRoot(path: string): Promise<void> {
 
     <div class="library-page__toolbar">
       <NButton size="small" @click="addRoot">
-        <template #icon><NIcon><AppIcon name="folder" /></NIcon></template>
+        <template #icon
+          ><NIcon><AppIcon name="folder" /></NIcon
+        ></template>
         {{ t('pages.libraryDir.addRoot') }}
       </NButton>
     </div>
@@ -118,11 +122,28 @@ async function openRoot(path: string): Promise<void> {
             <span v-if="root === appStore.activeGameRoot" class="library__badge">
               {{ t('pages.libraryDir.active') }}
             </span>
-            <NButton quaternary circle size="tiny" :aria-label="t('pages.libraryDir.editRoot')" @click="editRoot(root)">
-              <template #icon><NIcon size="15"><AppIcon name="settings" /></NIcon></template>
+            <NButton
+              quaternary
+              circle
+              size="tiny"
+              :aria-label="t('pages.libraryDir.editRoot')"
+              @click="editRoot(root)"
+            >
+              <template #icon
+                ><NIcon size="15"><AppIcon name="settings" /></NIcon
+              ></template>
             </NButton>
-            <NButton quaternary circle size="tiny" type="error" :aria-label="t('pages.libraryDir.removeRoot')" @click="removeRoot(root)">
-              <template #icon><NIcon size="15"><AppIcon name="sweep" /></NIcon></template>
+            <NButton
+              quaternary
+              circle
+              size="tiny"
+              type="error"
+              :aria-label="t('pages.libraryDir.removeRoot')"
+              @click="removeRoot(root)"
+            >
+              <template #icon
+                ><NIcon size="15"><AppIcon name="sweep" /></NIcon
+              ></template>
             </NButton>
           </header>
 
@@ -140,7 +161,9 @@ async function openRoot(path: string): Promise<void> {
                 class="library__valid"
                 :class="info[root]?.valid ? 'library__valid--ok' : 'library__valid--bad'"
               >
-                {{ info[root]?.valid ? t('pages.libraryDir.valid') : t('pages.libraryDir.invalid') }}
+                {{
+                  info[root]?.valid ? t('pages.libraryDir.valid') : t('pages.libraryDir.invalid')
+                }}
               </span>
             </div>
             <div class="library__actions">
@@ -152,7 +175,9 @@ async function openRoot(path: string): Promise<void> {
                 {{ t('pages.libraryDir.setActive') }}
               </NButton>
               <NButton size="small" @click="openRoot(root)">
-                <template #icon><NIcon><AppIcon name="folder" /></NIcon></template>
+                <template #icon
+                  ><NIcon><AppIcon name="folder" /></NIcon
+                ></template>
                 {{ t('pages.libraryDir.open') }}
               </NButton>
             </div>
@@ -160,11 +185,7 @@ async function openRoot(path: string): Promise<void> {
         </article>
       </div>
 
-      <EmptyState
-        v-else
-        :description="t('pages.start.noRoot')"
-        :hint="t('bootstrap.helloHint')"
-      >
+      <EmptyState v-else :description="t('pages.start.noRoot')" :hint="t('bootstrap.helloHint')">
         <template #action>
           <NButton type="primary" @click="addRoot">{{ t('pages.libraryDir.addRoot') }}</NButton>
         </template>

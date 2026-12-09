@@ -21,7 +21,9 @@ async function createRoot(): Promise<string> {
 
 afterEach(async () => {
   await Promise.all(
-    temporaryDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true }))
+    temporaryDirectories
+      .splice(0)
+      .map((directory) => rm(directory, { recursive: true, force: true }))
   )
 })
 
@@ -71,7 +73,9 @@ describe('开始页游戏启动', () => {
     await writeFile(textPath, '')
     const openPath = vi.fn()
 
-    await expect(launchGame({ root, targetPath: textPath }, [root], {}, openPath)).rejects.toMatchObject({
+    await expect(
+      launchGame({ root, targetPath: textPath }, [root], {}, openPath)
+    ).rejects.toMatchObject({
       code: 'invalid_argument'
     })
     await expect(
@@ -133,17 +137,16 @@ describe('开始页常用文件夹备份', () => {
     const existing = [folder('saves', 'C:\\VAM\\Saves')]
     const incoming = [folder('saves', 'c:\\vam\\saves'), folder('custom', 'C:\\VAM\\Custom')]
 
-    expect(mergeCommonFolders(existing, incoming)).toEqual([
-      existing[0],
-      incoming[1]
-    ])
+    expect(mergeCommonFolders(existing, incoming)).toEqual([existing[0], incoming[1]])
   })
 
   it('拒绝损坏 JSON、错误版本和超过 32 项的备份', async () => {
     const root = await createRoot()
     expect(() => parseCommonFolderBackup('{', root, [root])).toThrow()
     expect(() => parseCommonFolderBackup('{"version":2,"folders":[]}', root, [root])).toThrow()
-    const folders = Array.from({ length: 33 }, (_, index) => folder(`f${index}`, join(root, `f${index}`)))
+    const folders = Array.from({ length: 33 }, (_, index) =>
+      folder(`f${index}`, join(root, `f${index}`))
+    )
     expect(() =>
       parseCommonFolderBackup(JSON.stringify({ version: 1, folders }), root, [root])
     ).toThrow()

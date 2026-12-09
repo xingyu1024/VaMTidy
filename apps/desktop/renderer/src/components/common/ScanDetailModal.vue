@@ -62,9 +62,7 @@ const progress = computed(() => {
 })
 
 const percentage = computed(() =>
-  progress.value.total > 0
-    ? Math.round((progress.value.done / progress.value.total) * 100)
-    : 0
+  progress.value.total > 0 ? Math.round((progress.value.done / progress.value.total) * 100) : 0
 )
 
 const statusText = computed(() => {
@@ -85,7 +83,8 @@ const logColumns = computed<DataTableColumns<LibraryScanLog>>(() => [
     key: 'status',
     width: 80,
     render: (row) => {
-      const type = row.status === 'success' ? 'success' : row.status === 'skip' ? 'warning' : 'error'
+      const type =
+        row.status === 'success' ? 'success' : row.status === 'skip' ? 'warning' : 'error'
       const label =
         row.status === 'success'
           ? t('shell.scanDetail.logSuccess')
@@ -189,9 +188,7 @@ function rescan(): void {
         indicator-placement="inside"
         :processing="appStore.syncState.phase !== 'idle' && !appStore.syncState.paused"
         :status="appStore.syncState.paused ? 'warning' : hasError ? 'error' : 'default'"
-        :color="
-          appStore.syncState.paused || hasError ? undefined : appStore.primaryColor
-        "
+        :color="appStore.syncState.paused || hasError ? undefined : appStore.primaryColor"
         style="margin-bottom: 24px"
       />
 
@@ -234,18 +231,10 @@ function rescan(): void {
     <template #footer>
       <NSpace justify="end">
         <NButton @click="rescan">{{ t('shell.scanDetail.rescan') }}</NButton>
-        <NButton
-          v-if="appStore.syncState.paused"
-          type="primary"
-          @click="appStore.resumeSync()"
-        >
+        <NButton v-if="appStore.syncState.paused" type="primary" @click="appStore.resumeSync()">
           {{ t('shell.scanDetail.resumeScan') }}
         </NButton>
-        <NButton
-          v-else-if="appStore.canPauseSync"
-          type="warning"
-          @click="appStore.pauseSync()"
-        >
+        <NButton v-else-if="appStore.canPauseSync" type="warning" @click="appStore.pauseSync()">
           {{ t('shell.scanDetail.pauseScan') }}
         </NButton>
       </NSpace>

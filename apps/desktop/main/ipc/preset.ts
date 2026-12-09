@@ -131,23 +131,26 @@ export function registerPresetHandlers(): void {
    * 任一个失败即整体返回 `false`，全部成功返回 `true`。它**只复制传入的文件**
    * （调用方传的是预设引用的 VAR 清单），不解析预设内容、也不移动原库文件。
    */
-  handle(CHANNEL.presetCopyPackages, async (_e, filePaths: string | string[], targetDir: string) => {
-    const sources = Array.isArray(filePaths) ? filePaths : [filePaths]
-    if (!targetDir) return false
-    const dependenciesDir = presetDependencyExportDir(targetDir)
-    let ok = true
-    for (const source of sources) {
-      try {
-        assertInsideAny(getGameRoots(), source, '预设复制源')
-        await mkdir(dependenciesDir, { recursive: true })
-        await copyFileAbortable(source, presetDependencyTarget(targetDir, source))
-      } catch (error) {
-        ok = false
-        log.warn('预设（含包）复制失败', { source, error: (error as Error).message })
+  handle(
+    CHANNEL.presetCopyPackages,
+    async (_e, filePaths: string | string[], targetDir: string) => {
+      const sources = Array.isArray(filePaths) ? filePaths : [filePaths]
+      if (!targetDir) return false
+      const dependenciesDir = presetDependencyExportDir(targetDir)
+      let ok = true
+      for (const source of sources) {
+        try {
+          assertInsideAny(getGameRoots(), source, '预设复制源')
+          await mkdir(dependenciesDir, { recursive: true })
+          await copyFileAbortable(source, presetDependencyTarget(targetDir, source))
+        } catch (error) {
+          ok = false
+          log.warn('预设（含包）复制失败', { source, error: (error as Error).message })
+        }
       }
+      return ok
     }
-    return ok
-  })
+  )
 
   /** 选目录后复制（无 UI 时直接返回 null，由渲染层先选目录再调 `preset.copy`）。 */
   handle(CHANNEL.presetCopyWithDialog, async () => {

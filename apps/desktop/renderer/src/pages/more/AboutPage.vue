@@ -67,7 +67,9 @@ onMounted(async () => {
         </div>
         <div class="about-soft__actions">
           <NButton size="small" @click="router.push('/launch/updates')">
-            <template #icon><NIcon><AppIcon name="refresh" /></NIcon></template>
+            <template #icon
+              ><NIcon><AppIcon name="refresh" /></NIcon
+            ></template>
             {{ t('pages.about.checkUpdate') }}
           </NButton>
         </div>

@@ -26,7 +26,8 @@ async function openInBrowser(): Promise<void> {
 
 /** 刷新 = 重新挂载 webview（改 key 触发重建，等价原版 reload）。 */
 function reload(): void {
-  const view = document.querySelector('.hub__webview') as (HTMLElement & { reload?: () => void }) | null
+  const view = document.querySelector('.hub__webview') as
+    (HTMLElement & { reload?: () => void }) | null
   if (view && typeof view.reload === 'function') view.reload()
 }
 </script>
@@ -37,11 +38,15 @@ function reload(): void {
       <!-- 原版无可见标题；保留 h1 语义给 E2E / 读屏 -->
       <h1 class="hub__title">{{ t('pages.hub.title') }}</h1>
       <NButton size="medium" secondary @click="reload">
-        <template #icon><NIcon :size="16"><AppIcon name="refresh" /></NIcon></template>
+        <template #icon
+          ><NIcon :size="16"><AppIcon name="refresh" /></NIcon
+        ></template>
         {{ t('common.refresh') }}
       </NButton>
       <NButton size="medium" secondary @click="openInBrowser">
-        <template #icon><NIcon :size="16"><AppIcon name="globe" /></NIcon></template>
+        <template #icon
+          ><NIcon :size="16"><AppIcon name="globe" /></NIcon
+        ></template>
         {{ t('pages.hub.openExternal') }}
       </NButton>
     </header>

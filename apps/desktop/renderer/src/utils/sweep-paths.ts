@@ -65,9 +65,7 @@ export function folderLabel(folder: string, rootNameOf: (path: string) => string
   const isAddonRootItself = normalized.toLowerCase() === addonRoot.toLowerCase()
   // AddonPackages 自身：库根是它的上一层；子目录：库根是 AddonPackages 的上一层
   const gameRoot = addonRoot.slice(0, Math.max(0, addonRoot.lastIndexOf('\\')))
-  const rel = isAddonRootItself
-    ? ''
-    : normalized.slice(addonRoot.length).replace(/^\\+/, '')
+  const rel = isAddonRootItself ? '' : normalized.slice(addonRoot.length).replace(/^\\+/, '')
   const prefix = gameRoot ? `${rootNameOf(gameRoot)} / ` : ''
   return `${prefix}${rel || 'AddonPackages'}`
 }

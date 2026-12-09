@@ -72,7 +72,12 @@ export async function collectClassifyInputs(
       const entries = (await api.var.content(pkg.filePath)) as { path: string }[]
       const paths = entries.map((entry) => entry.path)
       const signals = collectSignals(paths)
-      signalCache.set(pkg.filePath, { size: pkg.size, mtime: pkg.mtime, signals, unreadable: false })
+      signalCache.set(pkg.filePath, {
+        size: pkg.size,
+        mtime: pkg.mtime,
+        signals,
+        unreadable: false
+      })
       notify(pkg.fileName)
       return { filePath: pkg.filePath, sizeBytes: pkg.size, signals }
     } catch {
@@ -93,4 +98,3 @@ export function buildClassifyPlan(
 ): ClassifyPlan {
   return planClassification(inputs, { addonRoot, layout, minConfidence })
 }
-

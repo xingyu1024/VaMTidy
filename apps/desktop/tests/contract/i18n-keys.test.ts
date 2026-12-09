@@ -32,7 +32,8 @@ function collectStaticKeys(): { file: string; key: string }[] {
   const out: { file: string; key: string }[] = []
   for (const file of files) {
     const source = readFileSync(resolve(RENDERER_SRC, file), 'utf8')
-    for (const m of source.matchAll(/\bt\(\s*['"]([a-zA-Z0-9_.]+)['"]/g)) out.push({ file, key: m[1] })
+    for (const m of source.matchAll(/\bt\(\s*['"]([a-zA-Z0-9_.]+)['"]/g))
+      out.push({ file, key: m[1] })
   }
   return out
 }

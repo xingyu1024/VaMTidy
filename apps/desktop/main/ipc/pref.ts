@@ -244,37 +244,45 @@ export function registerPrefHandlers(): void {
   )
 
   // 单条设置：`pref.set(prefsDir, varFileName, kind, on)`
-  handle(CHANNEL.prefSet, async (_e, prefsDir: string, varFileName: string, kind: PrefKind, on: unknown) =>
-    writePrefFile(prefsDir, varFileName, kind, on === true)
+  handle(
+    CHANNEL.prefSet,
+    async (_e, prefsDir: string, varFileName: string, kind: PrefKind, on: unknown) =>
+      writePrefFile(prefsDir, varFileName, kind, on === true)
   )
   // 批量设置：同一 kind、同一 on 作用于多个 VAR
-  handle(CHANNEL.prefSetList, async (_e, prefsDir: string, varFileNames: string[], kind: PrefKind, on: unknown) => {
-    let done = 0
-    for (const name of varFileNames) {
-      try {
-        await writePrefFile(prefsDir, name, kind, on === true)
-        done += 1
-      } catch (error) {
-        log.warn('引用文件写入失败', { name, kind, error: (error as Error).message })
+  handle(
+    CHANNEL.prefSetList,
+    async (_e, prefsDir: string, varFileNames: string[], kind: PrefKind, on: unknown) => {
+      let done = 0
+      for (const name of varFileNames) {
+        try {
+          await writePrefFile(prefsDir, name, kind, on === true)
+          done += 1
+        } catch (error) {
+          log.warn('引用文件写入失败', { name, kind, error: (error as Error).message })
+        }
       }
+      return done
     }
-    return done
-  })
+  )
   handle(CHANNEL.prefRemove, async (_e, prefsDir: string, varFileName: string, kind: PrefKind) =>
     writePrefFile(prefsDir, varFileName, kind, false)
   )
-  handle(CHANNEL.prefRemoveList, async (_e, prefsDir: string, varFileNames: string[], kind: PrefKind) => {
-    let done = 0
-    for (const name of varFileNames) {
-      try {
-        await writePrefFile(prefsDir, name, kind, false)
-        done += 1
-      } catch (error) {
-        log.warn('引用文件删除失败', { name, kind, error: (error as Error).message })
+  handle(
+    CHANNEL.prefRemoveList,
+    async (_e, prefsDir: string, varFileNames: string[], kind: PrefKind) => {
+      let done = 0
+      for (const name of varFileNames) {
+        try {
+          await writePrefFile(prefsDir, name, kind, false)
+          done += 1
+        } catch (error) {
+          log.warn('引用文件删除失败', { name, kind, error: (error as Error).message })
+        }
       }
+      return done
     }
-    return done
-  })
+  )
   handle(CHANNEL.prefClearEmpty, async (_e, prefsDir: string) => clearEmptyFlags(prefsDir))
   handle(CHANNEL.prefClearEmptyAll, async (_e, prefsDirs: string[]) => {
     let removed = 0

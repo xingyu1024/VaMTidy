@@ -30,9 +30,7 @@ export const useLibraryStore = defineStore('library', () => {
   let activeRoot = ''
   let activePromise: Promise<LibraryScanResult | null> | null = null
 
-  const stats = computed<LibraryStats>(() =>
-    summarizeVarLibrary(result.value?.files ?? [])
-  )
+  const stats = computed<LibraryStats>(() => summarizeVarLibrary(result.value?.files ?? []))
 
   async function scan(
     root: string,
