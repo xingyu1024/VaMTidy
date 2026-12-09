@@ -1071,6 +1071,8 @@ interface MorphDupOccurrence {
   crc: number
   size: number
   gender: MorphDupGender
+  /** `.vmb` 内容的 SHA-1；读取失败为 null（回退 CRC32+size 指纹） */
+  hash: string | null
 }
 
 interface MorphDupGroup {
@@ -1155,8 +1157,14 @@ function toggleDupGroup(key: string): void {
 
 /**
  * 重复变形扫描：逐个包读 `.vmb` 的中央目录 CRC32/size，按相对 key 分组。
- * CRC32 + size 相同即内容相同（zip 条目 CRC 就是内容校验），不同则是同名冲突；
- * 这与原版「先用指纹分组、再按需 hash」的判定一致，但不必读 28k 个 `.vmb` 内容。
+ *
+ * 与原版 `MorphDuplicateService` 一致分两步：
+ * 1. 指纹初筛——CRC32/size 只用于挑出「同 key 出现 ≥2 次」的候选组；
+ * 2. 哈希确认——候选组才读单条目算 SHA-1，内容全等判 `identical`，
+ *    任一不等判 `conflict`。CRC32 有理论碰撞可能，哈希消除误判。
+ *
+ * 只有候选组才解压 `.vmb`，单次出现的包仍只读中央目录；哈希并发 4。
+ * 任一条目读取失败时该组退回 CRC32+size 指纹，不让一个坏包把整组判成冲突。
  */
 async function runMorphDupScan(): Promise<void> {
   if (effectiveScanRoots.value.length === 0) {
@@ -1185,7 +1193,8 @@ async function runMorphDupScan(): Promise<void> {
               key: morph.key,
               crc: morph.crc,
               size: morph.size,
-              gender: morphGenderOf(morph.key)
+              gender: morphGenderOf(morph.key),
+              hash: null
             })
             byKey.set(morph.key, bucket)
           }
@@ -1202,13 +1211,51 @@ async function runMorphDupScan(): Promise<void> {
       }
     })
 
+    const candidateGroups = [...byKey.entries()].filter(([, occurrences]) => occurrences.length >= 2)
+    const hashTasks = candidateGroups.flatMap(([key, occurrences]) =>
+      occurrences.map((occurrence) => ({ key, occurrence }))
+    )
+    if (hashTasks.length > 0) {
+      let hashed = 0
+      morphDupProgress.value = {
+        done: 0,
+        total: hashTasks.length,
+        current: hashTasks[0]?.occurrence.fileName ?? ''
+      }
+      await mapConcurrent(hashTasks, 4, async (task) => {
+        try {
+          task.occurrence.hash = await api.var.hashMorphVmb(
+            task.occurrence.varPath,
+            task.occurrence.key
+          )
+        } catch {
+          task.occurrence.hash = null
+        } finally {
+          hashed += 1
+          morphDupProgress.value = {
+            done: hashed,
+            total: hashTasks.length,
+            current: task.occurrence.fileName
+          }
+        }
+      })
+    }
+
     const groups: MorphDupGroup[] = []
-    for (const [key, occurrences] of byKey) {
-      if (occurrences.length < 2) continue
-      const variants = new Set(occurrences.map((row) => `${row.crc}:${row.size}`))
+    for (const [key, occurrences] of candidateGroups) {
+      const hashes = occurrences.map((row) => row.hash)
+      const known = hashes.filter((hash): hash is string => hash !== null)
+      let type: MorphDupType
+      if (known.length === hashes.length) {
+        type = new Set(known).size > 1 ? 'conflict' : 'identical'
+      } else {
+        // 有 `.vmb` 读取失败：整组退回 CRC32+size 指纹，坏包不污染内容判定
+        const fingerprints = new Set(occurrences.map((row) => `${row.crc}:${row.size}`))
+        type = fingerprints.size > 1 ? 'conflict' : 'identical'
+      }
       groups.push({
         key,
-        type: variants.size > 1 ? 'conflict' : 'identical',
+        type,
         gender: morphGenderOf(key),
         occurrences: [...occurrences].sort((a, b) => a.fileName.localeCompare(b.fileName)),
         totalSize: occurrences.reduce((sum, row) => sum + row.size, 0)

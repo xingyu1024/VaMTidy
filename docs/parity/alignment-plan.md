@@ -297,8 +297,11 @@ E2E 在 VAR 页点星标 → 收藏页出现该包。
 - E2E：纯变形包有标记、混合包没有、成对 `.vmi`/`.vmb` 只列一条、
   无变形的包不出现。
 
-**未做**：`.vmb` 哈希（`var.hashMorphVmb`）仍返回 `null` —— 判定不需要它，
-且全库 `.vmb` 解压后体量巨大；若后续要做「同变形跨包去重」再评估。
+**已做（2026-12-09）**：`.vmb` 哈希 `var.hashMorphVmb` 已实现——按需读单条目算
+SHA-1，条目缺失/坏包返回 `null`；清理页重复变形改为「CRC32+size 初筛候选组 →
+候选组哈希确认」，与原版 `MorphDuplicateService` 同口径。只有候选组才解压 `.vmb`
+（并发 4），单次出现的包仍只读中央目录。新增 `morph-duplicates.test.ts` 4 条：
+指纹筛选、跨包同内容哈希一致、异内容不同、坏包不抛错。
 
 ---
 
@@ -417,8 +420,8 @@ store 增加 `syncCanceled`，取消后跳过依赖阶段并刷新计数——
 
 ### B2 「检索缺失依赖」无数据源
 
-`DownloadPage` 的 `missing` 标签有完整 UI（左检索区 + 右 360px 侧栏），
-但 `missingDeps` 永远是空数组，`pickVar` 只弹「未实现」。
+（历史问题，已修复；下方「已实现」为准）`DownloadPage` 的 `missing` 标签有完整 UI
+（左检索区 + 右 360px 侧栏），但最初 `missingDeps` 永远是空数组，`pickVar` 只弹「未实现」。
 
 **原计划（已被下方实现取代，保留作决策记录）**：用
 `capsule.presetDepsBegin/Get` 解析用户选的包/预设 → 与 `PackageDatabase` 的

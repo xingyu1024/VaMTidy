@@ -270,7 +270,7 @@ pnpm dist:portable   # 便携版
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **64 个文件 / 480 条单测/契约测试绿、65 条 E2E 绿**、三段构建成功（2026-12-09）。
+  **65 个文件 / 485 条单测/契约测试绿、65 条 E2E 绿**、三段构建成功（2026-12-09）。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、

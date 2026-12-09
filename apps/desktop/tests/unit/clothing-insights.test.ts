@@ -125,6 +125,25 @@ describe('C-3 重复 uid', () => {
       samePackageGroups: 1
     })
   })
+
+  it('重复组内条目按包名排序，不受扫描顺序影响', () => {
+    const { groups } = buildDuplicates(
+      [
+        item({
+          varPath: 'C:/lib/AddonPackages/Other.Cloth.1.var',
+          uid: 'ACME:DRESSa',
+          uidKey: 'acme:dressa',
+          gender: 'Male'
+        }),
+        item({ uid: 'Acme:DressA', uidKey: 'acme:dressa' })
+      ],
+      []
+    )
+    expect(groups[0]?.entries.map((entry) => entry.fileName)).toEqual([
+      'Acme.Cloth.1.var',
+      'Other.Cloth.1.var'
+    ])
+  })
 })
 
 describe('C-4 / C-7 预设使用率', () => {

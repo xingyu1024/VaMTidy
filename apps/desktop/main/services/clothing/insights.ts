@@ -95,6 +95,9 @@ export function buildDuplicates(
       // C-3 页面始终展示使用状态；没有预设引用就是明确的 0（未使用）。
       usageCount: usage.get(uidKey) ?? 0
     }))
+    // 索引扫描按目录枚举顺序产出，Windows 下不保证稳定；按包名排序让
+    // 「跨包重复」列表与 E2E 断言每次一致（原版也以文件名展示为主）。
+    mapped.sort((a, b) => a.fileName.localeCompare(b.fileName))
     const extraEntries = mapped.length - 1
     crossExtra += extraEntries
     const uidVariants = [
