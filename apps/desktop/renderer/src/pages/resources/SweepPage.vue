@@ -75,6 +75,12 @@ import {
 } from '../../utils/classify-plan'
 import { formatBytes } from '../../utils/format'
 import { LruCache } from '../../utils/lru-cache'
+import {
+  addonRootOf,
+  folderLabel as folderLabelOf,
+  normalizeUnusedCategory as normalizeUnusedCategoryValue,
+  underDir
+} from '../../utils/sweep-paths'
 import { mapConcurrent } from '../../utils/concurrency'
 
 /**
@@ -556,9 +562,10 @@ const unusedSelectedBytes = computed(() =>
   unusedSelected.value.reduce((sum, path) => sum + (unusedByPath.value.get(path)?.size ?? 0), 0)
 )
 
+/** 分类归一：只认 `VAR_CATEGORY_COLORS` 里的已知分类，其余归 other。 */
+const KNOWN_CATEGORIES: ReadonlySet<string> = new Set(Object.keys(VAR_CATEGORY_COLORS))
 function normalizeUnusedCategory(category: string | undefined): string {
-  const key = (category ?? '').toLowerCase()
-  return key in VAR_CATEGORY_COLORS ? key : 'other'
+  return normalizeUnusedCategoryValue(category, KNOWN_CATEGORIES)
 }
 
 const unusedCategoryOptions = computed(() => {
@@ -573,25 +580,10 @@ const unusedCategoryOptions = computed(() => {
     .map((value) => ({ label: t(`pages.varfile.categories.${value}`), value }))
 })
 
-/** 库根下的 AddonPackages 根 + 每个包的祖先目录，作为目录筛选选项。 */
-function addonRootOf(filePath: string): { root: string; rel: string } | null {
-  const normalized = filePath.replace(/\//g, '\\')
-  const marker = '\\addonpackages\\'
-  const index = normalized.toLowerCase().indexOf(marker)
-  if (index < 0) return null
-  return {
-    root: normalized.slice(0, index + marker.length - 1),
-    rel: normalized.slice(index + marker.length)
-  }
-}
 
+/** 目录展示名：库根名 + AddonPackages 下相对路径（实现见 utils/sweep-paths）。 */
 function folderLabel(folder: string): string {
-  const found = addonRootOf(`${folder}\\placeholder.var`)
-  if (!found) return folder
-  const gameRoot = folder.slice(0, folder.length - found.root.length).replace(/[\\/]+$/, '')
-  const rel = folder.slice(found.root.length).replace(/^\\/, '')
-  const prefix = gameRoot ? `${rootName(gameRoot)} / ` : ''
-  return `${prefix}${rel || 'AddonPackages'}`
+  return folderLabelOf(folder, rootName)
 }
 
 const unusedFolderOptions = computed(() => {
@@ -1817,14 +1809,6 @@ watch(
 )
 
 /** 路径是否落在某个目录下（大小写不敏感，容忍 `\` 与 `/`）。 */
-function underDir(filePath: string, dirs: readonly string[]): number {
-  const target = filePath.replace(/\\/g, '/').toLowerCase()
-  for (const [index, dir] of dirs.entries()) {
-    const prefix = dir.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
-    if (prefix && (target === prefix || target.startsWith(`${prefix}/`))) return index
-  }
-  return -1
-}
 
 function addDir(kind: 'save' | 'delete'): void {
   // 用当前库根作为默认起点，用户可改；不做目录选择器（无对应通道）

@@ -1537,3 +1537,31 @@ Windows 进程行为（`tests/e2e/helpers.ts` 有详细说明）。提交前本�
 **`package.json` 补 `license: MIT`**（`LICENSE` 文件此前已存在但未声明）。
 
 **影响**：无行为变化；无新增通道/配置键。
+
+---
+
+## D-57 清理页路径逻辑抽到 `utils/sweep-paths.ts`（2026-12-09）
+
+`SweepPage.vue` 有 4,777 行（脚本 2,057 / 模板 1,580 / 样式 1,136），
+其中四个路径与分类纯函数（`addonRootOf` / `folderLabel` / `underDir` /
+`normalizeUnusedCategory`）只有 E2E 能覆盖。抽到
+`renderer/src/utils/sweep-paths.ts` 并补 `sweep-paths.test.ts`（13 条）。
+
+**抽取时抓到两个真实缺陷**（原实现，E2E 未覆盖）：
+
+1. `addonRootOf` 用 `includes('\addonpackages\')` 找目录段——但原实现只找了
+   **第一个**匹配且不校验边界，`C:/VaM/AddonPackages2/A.var` 会被误判为
+   位于 `AddonPackages` 下（目录筛选因此会给出一个不存在的根）。
+   现在按 `\AddonPackages\`（前后都有分隔符）匹配，`AddonPackages2` 返回 null。
+2. `folderLabel` 在参数**就是** `AddonPackages` 自身时，
+   `folder.slice(0, folder.length - found.root.length)` 的长度相减为 0，
+   库根前缀被吃掉，下拉里显示成裸的「AddonPackages」而不是「VaM / AddonPackages」。
+   现在单独处理「自身」分支。
+
+**未做**：模板拆成五个 `components/sweep/*Tab.vue`。原因是清理页五个标签共享
+大量状态（选中集合、扫描结果、缩略图 LRU、自动选择规则、变形白名单），
+拆组件要么把状态提到父层再层层传 props/emit（改动面比收益大），
+要么引入新的 store（与 `libraryStore` 职责重叠）。当前做法先把
+**可独立验证的纯逻辑**抽干净，页面本身留待有明确收益时再动。
+
+**影响**：用户不可感知（两处缺陷修正只影响边界输入）；无新增通道/配置键。
