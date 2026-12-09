@@ -1258,6 +1258,7 @@ getCachePage / updateCacheItem / getCache / setCache / unloadCache` 一整套。
 | D-47 | 全页再对拍（U29）；Var 默认列表、合集种子同形、服饰/清理/按需启动图标与几何 | 轻微 | 否（评分口径） |
 | D-48 | Var 文件页控件复核（U31）；表头不可拖拽、表格修饰、视图分段/工具栏几何、图标形状 | 否（对齐原版） | 否 |
 | D-49 | 服饰扫描改索引候选 + 主进程批量（页面加载不扫盘，184 通道/17 推送） | 否 | 否 |
+| D-50 | 保留原版遗留的兼容占位通道（discover / update / backup / pref 缩略图等），不补实现也不删除 | 否（渲染层无入口） | 是（discover 指向私有 API，不接） |
 
 
 
@@ -1303,3 +1304,35 @@ VAR 建清单，真实库 4,144 个 VAR 冷缓存实测 233.6 s、热缓存 5.39
 IndexedDB 直接复用）。
 
 **影响**：无用户可感知差异；新增一条通道与一条推送，测试断言同步更新。
+
+---
+
+## D-50 保留原版遗留的兼容占位通道（2026-12-09 决策）
+
+**原版行为**：1.2.2 主进程注册了若干在**自己的渲染层里也找不到调用点**的通道：
+
+- `discover:get-creator-list` / `get-promoted-creator-list` / `get-creator-works` /
+  `search-creator` / `create-creator`——走私有 API `/creator/*`；
+- `github:get-latest-release-notes` / `github:is-newer-version`——本仓同能力已由
+  `app.checkNewVersion`（真实现，GitHub Releases API）覆盖；
+- `backup:demand.save|open` / `backup:collection.save|open`——本仓备份改在渲染层
+  （数据在 IndexedDB，主进程拿不到），见 alignment-plan C2；
+- `pref:get-thumbnail`（从 `.fav`/`.hide` 反推 VAR 读包内图）与
+  `pref:remove-pref-absolute-paths` / `remove-pref-absolute-path`。
+
+**本仓处理**：**保留**这些通道，返回形状合法的空值（`[]` / `null` / `false` / `0`），
+不补实现、也不从契约删除。理由：
+
+1. 它们**没有任何渲染层消费方**，保留不会造成假成功上屏——UI 里点不到，
+   也没有页面依赖这些返回值；
+2. 删除要同步 `CHANNEL_COUNT` 与多条契约测试，属于纯数字搬运，
+   对用户可感知行为零收益；
+3. 保留可维持与原版 1.2.2 的通道表可比性，后续若要按 asar 逐条对拍更方便；
+4. `discover:*` 指向原版私有服务端，按 D-05 / D-09 本来就不能实现。
+
+**若将来要动**：补实现优先看 `pref:get-thumbnail`（收藏页加缩略图列时才有意义，
+见 D-40）；`update:*` 两条建议直接删除（同能力已由 `app.checkNewVersion` 覆盖）；
+`discover:*` 永久不实现（合规）。删除时按 D-27 先例同步 `CHANNEL_COUNT` 与
+`contracts.test.ts` 断言。
+
+**影响**：用户不可感知；契约通道数保持 185，`CHANNEL_COUNT` 不变。

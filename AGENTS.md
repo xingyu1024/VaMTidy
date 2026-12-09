@@ -80,7 +80,7 @@ packages/contracts/           IPC 契约唯一事实源
 packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
   src/var-name.ts             VAR 文件名解析 / 格式化 / 版本比较
 
-docs/parity/deviations.md     与 1.2.2 的 35 条刻意差异及理由（D-01…D-35）
+docs/parity/deviations.md     与 1.2.2 的 50 条刻意差异及理由（D-01…D-50）
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
 docs/parity/capability-design.md   付费能力自研设计（P0–P8 已实现）
 docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单 O-1…O-10 全部落地）
