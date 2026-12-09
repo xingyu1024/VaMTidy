@@ -10,6 +10,7 @@ import {
   type ClassifyApplyResult,
   type TransferBatchResult,
   type TransferProgress,
+  type FileWatcherEvent,
   type DependencySession,
   type DepParseResult,
   type DirDetailEntry,
@@ -125,6 +126,13 @@ const api = {
     /** 搬运/分类执行进度；返回取消订阅函数。 */
     onTransferProgress: (cb: (progress: TransferProgress) => void) =>
       subscribe<TransferProgress>(PUSH.copyFilesProgress, cb),
+    /** 重置监听集合（原版 FileWatcherService.reset 语义）；返回实际监听的目录。 */
+    watchPaths: (roots: string[]) => invoke<string[]>(CHANNEL.fsWatchPaths, roots),
+    addWatchPath: (root: string) => invoke<boolean>(CHANNEL.fsAddWatchPath, root),
+    removeWatchPath: (root: string) => invoke<boolean>(CHANNEL.fsRemoveWatchPath, root),
+    /** 库根 `.var` 变更（1 秒节流成批）；返回取消订阅函数。 */
+    onWatcherEvents: (cb: (events: FileWatcherEvent[]) => void) =>
+      subscribe<FileWatcherEvent[]>(PUSH.fileWatcherEvents, cb),
     deleteFilesDetailed: (paths: string[]) => invoke(CHANNEL.fsDeleteFilesDetailed, paths),
     createSymlink: (link: string, target: string) => invoke(CHANNEL.fsCreateSymlink, link, target),
     createFolderSymlink: (link: string, target: string) =>
@@ -182,13 +190,12 @@ const api = {
     /** 复制预设到目录，连同同名缩略图。 */
     copy: (filePaths: string | string[], targetDir: string) =>
       invoke<{ copied: number; failed: number }>(CHANNEL.presetCopy, filePaths, targetDir),
-    /** 连同引用包统计一起复制（不移动 VAR 本体）。 */
+    /**
+     * 把依赖 VAR 复制到 `<targetDir>/presets-export/dependencies/`
+     * （原版 `preset:copy-presets-packages`：全部成功 `true`，任一失败 `false`）。
+     */
     copyPackages: (filePaths: string | string[], targetDir: string) =>
-      invoke<{ copied: number; failed: number; packages: number }>(
-        CHANNEL.presetCopyPackages,
-        filePaths,
-        targetDir
-      ),
+      invoke<boolean>(CHANNEL.presetCopyPackages, filePaths, targetDir),
     /** 弹出目录选择框，返回选中路径；取消返回 null。 */
     copyWithDialog: () => invoke<string | null>(CHANNEL.presetCopyWithDialog)
   },

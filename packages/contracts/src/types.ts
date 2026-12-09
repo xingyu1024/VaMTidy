@@ -166,6 +166,17 @@ export interface TransferProgress {
   current: string
 }
 
+/**
+ * `push.fs.watcherEvents`：库根文件监听事件（原版 `FileWatcherService`）。
+ *
+ * 原版只关心 `.var`（新增/删除/修改），并按路径去重、1 秒节流后**成批**
+ * 推送一个数组；渲染层据此判断是否需要重扫索引。
+ */
+export interface FileWatcherEvent {
+  type: 'add' | 'unlink' | 'change'
+  path: string
+}
+
 /** 通用文件搬运批次结果（`fs.moveFiles` / `fs.copyFiles`）。 */
 export interface TransferBatchResult {
   done: number

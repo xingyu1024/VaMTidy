@@ -148,6 +148,19 @@
 - 渲染层「导出」「删除」两个按钮原本**连 `@click` 都没有**，现已接线 + 二次确认
   + 部分失败提示 + 删除后本地移除行。
 
+**2026-12-09 修正（对齐原版 `PresetService` 实测）**：
+
+原版两条通道的目标目录与返回形状此前理解错了，已按 asar 实测改正：
+
+| 通道 | 原版行为 | 本仓（改正后） |
+| --- | --- | --- |
+| `preset.copy` | 复制到 `<target>/presets-export/`，缩略图同名 | 同左（此前直接写 `<target>/`） |
+| `preset.copyPackages` | 把传入文件复制到 `<target>/presets-export/dependencies/`，全成功 `true` / 任一失败 `false` | 同左（此前复制预设本体、返回计数对象） |
+
+目标目录不再过库根守卫（导出本来就要能写到库外），**源**仍受 `assertInsideAny` 约束。
+目录布局抽到 `main/services/preset/export-paths.ts` 并单测，E2E 断言导出后
+`presets-export/` 内同时出现 `.vap` 与 `.jpg`。
+
 ---
 
 ### A3 收藏 / 隐藏只能看，不能改
@@ -168,6 +181,12 @@
 2. preload 暴露 `pref.set/setList/remove/removeList/clearEmpty/removeVarPrefAll`。
 3. VAR 卡片加「收藏 / 隐藏」星标按钮；收藏页支持「加入 / 移出」而非只能删文件。
 4. `prefGetThumbnail` 补实现（从 `.fav` 对应 VAR 读包内图）。
+
+**遗留（2026-12-09 复核）**：第 4 项仍未做——`pref.getThumbnail` 仍返回 `null`，
+`pref.removePrefAbsolutePaths` / `removePrefAbsolutePath` 仍返回 `0` / `true`。
+原版对应实现分别是「按 `.fav`/`.hide` 路径反推 VAR 再读包内图」与「删引用文件 +
+清理空父目录」。这三条目前**渲染层零调用**（收藏页无缩略图列、无绝对路径清理入口），
+属兼容占位；补实现前需先决定收藏页是否加缩略图列（D-40 已登记为差异）。
 
 **验收**：单测覆盖「重复写入不产生重复行」「删完空文件自动清理」；
 E2E 在 VAR 页点星标 → 收藏页出现该包。
@@ -657,6 +676,18 @@ preload 只暴露 3 条订阅（`download.percent` / `finished` / `skipped`）�
   `push.fs.watcherEvents` 由文件监听（`ipc/watcher.ts`）发出。
 - `push.session.expired` 已从契约删除，`PUSH_COUNT` 17 → 16（D-27）；
   契约里 17 条推送均有发送点（新增服饰扫描进度），preload 订阅与主进程发送逐条对应。
+
+**2026-12-09 补齐**：`push.fs.watcherEvents` 此前虽然「会发出」，但**没有订阅方**——
+preload 未暴露 `fs.watch*` 与 `onWatcherEvents`，渲染层零调用，主进程也没人注册库根，
+整条链路是死的（用户拖入 `.var` 后界面不更新）。现已接通：
+
+- preload 暴露 `fs.watchPaths / addWatchPath / removeWatchPath / onWatcherEvents`；
+- store 在 `hydrate` 与库根增删时调 `fs.watchPaths`（重置语义），收到事件后
+  2 秒防抖触发 `runLibrarySync`（正在扫描时跳过）；
+- 主进程按原版语义过滤：只上报 `.var`，忽略 `link-packages/`、`link-folders/`、
+  `depend/`，按路径去重后 1 秒节流成批推送；过滤规则抽到
+  `services/watch/filter.ts` 并单测（9 条）；
+- E2E `audit-alignment.spec.ts` 造外部写入 → 状态条 `Database: N` 自动 +1。
 
 ---
 

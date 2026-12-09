@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, rm, stat } from 'node:fs/promises'
+import { copyFile, mkdir, rm, stat } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { nativeImage } from 'electron'
 import { CHANNEL } from '@vamtidy/contracts'
@@ -7,6 +7,11 @@ import { assertInsideAny } from '../util/path-guard'
 import { getGameRoots } from '../store'
 import { copyFileAbortable } from '../services/fs-transfer'
 import { resolvePresetThumbnail } from '../services/preset/thumbnail'
+import {
+  presetDependencyExportDir,
+  presetDependencyTarget,
+  presetExportDir
+} from '../services/preset/export-paths'
 import { createLogger } from '../log'
 
 const log = createLogger('PresetPage')
@@ -83,29 +88,30 @@ export function registerPresetHandlers(): void {
   })
 
   /**
-   * 复制预设到指定目录。
+   * 复制预设到 `<targetDir>/presets-export/`（对齐 1.2.2 `PresetService.copyPreset`）。
    *
+   * 源必须过库根守卫；**目标不设限**——导出本来就要能写到库外（用户自己选的目录）。
    * 走 `fs-transfer` 的 `copyFileAbortable`：预设旁边通常带同名缩略图，
    * 大 `.vap` 也可能几十 MB，用流式复制才能中断（`copyFile` 不行）。
    */
   handle(CHANNEL.presetCopy, async (_e, filePaths: string | string[], targetDir: string) => {
     const sources = Array.isArray(filePaths) ? filePaths : [filePaths]
     if (!targetDir) return { copied: 0, failed: sources.length }
-    assertInsideAny(getGameRoots(), targetDir, '预设复制目标')
-    await mkdir(targetDir, { recursive: true })
+    const exportDir = presetExportDir(targetDir)
     let copied = 0
     let failed = 0
     for (const source of sources) {
       try {
         assertInsideAny(getGameRoots(), source, '预设复制源')
-        const destination = join(targetDir, basename(source))
+        await mkdir(exportDir, { recursive: true })
+        const destination = join(exportDir, basename(source))
         await copyFileAbortable(source, destination)
         copied += 1
         // 同名缩略图一并带上（原版复制预设时同样处理）
         const thumb = source.replace(/\.(vap|json)$/i, '')
         for (const ext of ['.jpg', '.png']) {
           try {
-            await copyFile(`${thumb}${ext}`, join(targetDir, `${basename(thumb)}${ext}`))
+            await copyFile(`${thumb}${ext}`, join(exportDir, `${basename(thumb)}${ext}`))
           } catch {
             // 没有缩略图是常态
           }
@@ -119,32 +125,28 @@ export function registerPresetHandlers(): void {
   })
 
   /**
-   * 连同预设引用的 VAR 一起复制（原版 `copy-presets-packages` 的语义）。
+   * 连同预设引用的 VAR 一起复制（对齐 1.2.2 `PresetService.copyPresetsPackages`）。
    *
-   * 这里只复制**预设文件本身**并统计其引用的包；把整包也搬走属于「导出作品集」，
-   * 会移动数百 MB 并可能破坏原库依赖，本轮不做——返回 `packages` 计数让 UI
-   * 能看到「这个预设依赖 N 个包」，用户自行决定是否迁移。
+   * 原版实测：把每个源文件复制到 `<targetDir>/presets-export/dependencies/`，
+   * 任一个失败即整体返回 `false`，全部成功返回 `true`。它**只复制传入的文件**
+   * （调用方传的是预设引用的 VAR 清单），不解析预设内容、也不移动原库文件。
    */
   handle(CHANNEL.presetCopyPackages, async (_e, filePaths: string | string[], targetDir: string) => {
     const sources = Array.isArray(filePaths) ? filePaths : [filePaths]
-    if (!targetDir) return { copied: 0, failed: sources.length, packages: 0 }
-    let copied = 0
-    let failed = 0
-    let packages = 0
+    if (!targetDir) return false
+    const dependenciesDir = presetDependencyExportDir(targetDir)
+    let ok = true
     for (const source of sources) {
       try {
         assertInsideAny(getGameRoots(), source, '预设复制源')
-        assertInsideAny(getGameRoots(), targetDir, '预设复制目标')
-        await mkdir(targetDir, { recursive: true })
-        await copyFileAbortable(source, join(targetDir, basename(source)))
-        copied += 1
-        packages += await countReferencedPackages(source)
+        await mkdir(dependenciesDir, { recursive: true })
+        await copyFileAbortable(source, presetDependencyTarget(targetDir, source))
       } catch (error) {
-        failed += 1
+        ok = false
         log.warn('预设（含包）复制失败', { source, error: (error as Error).message })
       }
     }
-    return { copied, failed, packages }
+    return ok
   })
 
   /** 选目录后复制（无 UI 时直接返回 null，由渲染层先选目录再调 `preset.copy`）。 */
@@ -156,41 +158,4 @@ export function registerPresetHandlers(): void {
   })
 
   log.info('preset 通道已注册')
-}
-
-/**
- * 数一个预设引用了多少个 VAR 包。
- *
- * 预设是 JSON，`storables[].clothing[].internalId` 之类字段里带包名。
- * 这里只做粗粒度统计（`creator.packageName` 形态的字符串），用于 UI 提示
- * 「这个预设依赖 N 个包」；真正的依赖解析走 `capsule.presetDeps*`。
- */
-async function countReferencedPackages(presetPath: string): Promise<number> {
-  if (extname(presetPath).toLowerCase() !== '.vap' && extname(presetPath).toLowerCase() !== '.json') {
-    return 0
-  }
-  try {
-    const text = await readFile(presetPath, 'utf8')
-    const parsed: unknown = JSON.parse(text.replace(/^\uFEFF/, ''))
-    const found = new Set<string>()
-    const walk = (node: unknown): void => {
-      if (typeof node === 'string') {
-        // `creator.packageName:/内部路径` 形态
-        const match = node.match(/^([A-Za-z0-9_ -]+\.[A-Za-z0-9_. -]+):\//)
-        if (match) found.add(match[1])
-        return
-      }
-      if (Array.isArray(node)) {
-        for (const item of node) walk(item)
-        return
-      }
-      if (typeof node === 'object' && node !== null) {
-        for (const value of Object.values(node)) walk(value)
-      }
-    }
-    walk(parsed)
-    return found.size
-  } catch {
-    return 0
-  }
 }

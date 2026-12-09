@@ -261,6 +261,9 @@ export const useAppStore = defineStore('app', () => {
     // 完成前后状态条的 Database: N 分别为旧值/新值，不阻塞首屏。
     void refreshDatabaseCount()
     void startLibrarySync()
+    // 文件监听：订阅推送 + 按当前库根注册（原版 FileWatcherService.reset）
+    startWatcherSubscription()
+    void syncWatchers()
   }
 
   /**
@@ -521,6 +524,7 @@ export const useAppStore = defineStore('app', () => {
     gameRoots.value = [...gameRoots.value, path]
     await api.store.set(STORE_KEY.gameRoots, gameRoots.value)
     if (!activeGameRoot.value) await setActiveRoot(path)
+    else await syncWatchers()
   }
 
   async function removeGameRoot(path: string): Promise<void> {
@@ -531,6 +535,7 @@ export const useAppStore = defineStore('app', () => {
       activeGameRoot.value = next
       await api.store.set(STORE_KEY.activeGameRoot, next)
     }
+    await syncWatchers()
   }
 
   async function setActiveRoot(path: string): Promise<void> {
@@ -567,6 +572,44 @@ export const useAppStore = defineStore('app', () => {
   function defaultPathFor(section: string): string {
     const found = MENU.find((s) => s.section === section)
     return found ? `/${found.section}/${found.defaultChild}` : '/launch/start'
+  }
+
+  // ── 库根文件监听（原版 FileWatcherService） ─────────────────────────
+  //
+  // 原版在主进程监听库根，`.var` 新增/删除/修改后 1 秒节流推送事件，
+  // 渲染层收到后重扫索引。此前本仓只有主进程实现、没有订阅方，整条链路是死的：
+  // 用户把 .var 拖进 AddonPackages 后界面不会更新。
+  let watcherUnsubscribe: (() => void) | null = null
+  let watcherSyncTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** 把监听集合同步到当前库根列表（`fs.watchPaths` 是重置语义）。 */
+  async function syncWatchers(): Promise<void> {
+    try {
+      await api.fs.watchPaths([...gameRoots.value])
+    } catch {
+      // 监听失败不影响索引同步；下次库根变更会再试
+    }
+  }
+
+  /**
+   * 外部 `.var` 变更 → 2 秒防抖后重扫。
+   *
+   * 正在扫描时直接跳过：本轮扫描会带上新文件，再排一轮纯属重复。
+   * 下载/分类等本进程写盘也会触发监听，但它们完成时已显式调过
+   * `runLibrarySync`，这里同样被 `isSyncing` 挡住。
+   */
+  function scheduleWatcherSync(): void {
+    if (watcherSyncTimer) clearTimeout(watcherSyncTimer)
+    watcherSyncTimer = setTimeout(() => {
+      watcherSyncTimer = null
+      if (!activeGameRoot.value || isSyncing.value) return
+      void runLibrarySync().catch(() => undefined)
+    }, 2000)
+  }
+
+  function startWatcherSubscription(): void {
+    if (watcherUnsubscribe) return
+    watcherUnsubscribe = api.fs.onWatcherEvents(() => scheduleWatcherSync())
   }
 
   return {
@@ -608,6 +651,7 @@ export const useAppStore = defineStore('app', () => {
     addGameRoot,
     removeGameRoot,
     setActiveRoot,
+    syncWatchers,
     runLibrarySync,
     startLibrarySync,
     refreshDatabaseCount,

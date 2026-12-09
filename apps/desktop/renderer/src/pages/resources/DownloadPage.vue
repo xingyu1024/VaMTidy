@@ -141,6 +141,24 @@ const importPercent = computed(() => {
 const showScanScope = ref(false)
 const scanScopeRoots = ref<string[]>([])
 
+/** 实际生效的扫描范围：没勾选时回落到活动库根（与原版一致）。 */
+const effectiveScanScope = computed<string[]>(() => {
+  const roots = scanScopeRoots.value.filter(Boolean)
+  if (roots.length > 0) return roots
+  return appStore.activeGameRoot ? [appStore.activeGameRoot] : []
+})
+
+function toggleScanScopeRoot(root: string, on: boolean): void {
+  const next = new Set(scanScopeRoots.value)
+  if (on) next.add(root)
+  else next.delete(root)
+  scanScopeRoots.value = [...next]
+}
+
+function selectAllScanScopeRoots(on: boolean): void {
+  scanScopeRoots.value = on ? [...appStore.gameRoots] : []
+}
+
 const unsubscribers: (() => void)[] = []
 
 const tabs = computed(() => [
@@ -546,7 +564,14 @@ async function pickVar(): Promise<void> {
   await analyzeMissingDeps([picked], root)
 }
 
-async function analyzeMissingDeps(files: string[], root: string): Promise<void> {
+/**
+ * 解析给定文件的依赖并与库内包求差。
+ *
+ * `roots` 是「已安装」的判定范围——原版「检索缺失依赖」按扫描范围里的
+ * 多个库目录合并判断，因此这里收数组（`queryPackages` 本就支持多根）。
+ */
+async function analyzeMissingDeps(files: string[], roots: string | string[]): Promise<void> {
+  const scope = Array.isArray(roots) ? roots : [roots]
   scanningDeps.value = true
   let sessionId = ''
   try {
@@ -568,7 +593,7 @@ async function analyzeMissingDeps(files: string[], root: string): Promise<void> 
     }
 
     const installed = new Set<string>()
-    for (const record of await queryPackages(root)) {
+    for (const record of await queryPackages(scope)) {
       installed.add(`${record.creator}.${record.packageName}`.toLowerCase())
     }
 
@@ -835,22 +860,31 @@ async function restoreImportPaths(): Promise<void> {
   }
 }
 
-/** 原版「开始扫描」：对扫描范围内的库目录逐个预设比对缺失依赖。 */
+/**
+ * 原版「开始扫描」：对扫描范围内的库目录逐个预设比对缺失依赖。
+ *
+ * 预设按扫描范围内的每个库根分别从 PresetDatabase 取（`gameId` 即库根），
+ * 「已安装」也按同一组库根合并判定——原版工具条上的「已选 N 个库目录」
+ * 就是这两个范围。
+ */
 async function scanMissingDeps(): Promise<void> {
-  const root = appStore.activeGameRoot
-  if (!root) {
+  const roots = effectiveScanScope.value
+  if (roots.length === 0) {
     message.warning(t('pages.start.noRoot'))
     return
   }
   scanningDeps.value = true
   try {
-    const presets = await queryPresets(root)
-    const files = presets.slice(0, 200).map((item) => item.filepath)
+    const files: string[] = []
+    for (const root of roots) {
+      const presets = await queryPresets(root)
+      for (const preset of presets) files.push(preset.filepath)
+    }
     if (files.length === 0) {
       message.info(t('pages.download.noPresets'))
       return
     }
-    await analyzeMissingDeps(files, root)
+    await analyzeMissingDeps([...new Set(files)].slice(0, 200), roots)
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
@@ -1412,7 +1446,7 @@ onUnmounted(() => {
           <NButton @click="showScanScope = true">{{ t('pages.download.scanScope') }}</NButton>
           <span class="download__missing-scope">
             {{ t('pages.download.scopeSelected') }}
-            <span class="download__missing-scope-num vt-num">{{ scanScopeRoots.length }}</span>
+            <span class="download__missing-scope-num vt-num">{{ effectiveScanScope.length }}</span>
             {{ t('pages.download.scopeUnit') }}
           </span>
         </div>
@@ -1449,6 +1483,44 @@ onUnmounted(() => {
         </div>
       </Panel>
     </div>
+
+    <!-- 扫描范围（原版工具条弹窗）：多选库目录，未选时回落到活动库根 -->
+    <NModal
+      v-model:show="showScanScope"
+      preset="card"
+      :title="t('pages.download.scanScope')"
+      style="width: 460px"
+    >
+      <div class="download__scope">
+        <p class="download__scope-hint">{{ t('pages.download.scopeHint') }}</p>
+        <div class="download__scope-actions">
+          <NButton size="small" @click="selectAllScanScopeRoots(true)">
+            {{ t('pages.download.scopeSelectAll') }}
+          </NButton>
+          <NButton size="small" @click="selectAllScanScopeRoots(false)">
+            {{ t('pages.download.scopeSelectNone') }}
+          </NButton>
+        </div>
+        <div v-if="appStore.gameRoots.length > 0" class="download__scope-list">
+          <NCheckbox
+            v-for="root in appStore.gameRoots"
+            :key="root"
+            :checked="scanScopeRoots.includes(root)"
+            @update:checked="(on: boolean) => toggleScanScopeRoot(root, on)"
+          >
+            <span class="download__scope-root" :title="root">{{ root }}</span>
+          </NCheckbox>
+        </div>
+        <p v-else class="download__scope-hint">{{ t('pages.download.scopeEmpty') }}</p>
+      </div>
+      <template #footer>
+        <div class="download__scope-footer">
+          <NButton size="small" type="primary" @click="showScanScope = false">
+            {{ t('pages.download.scopeApply') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
   </div>
 </template>
 
@@ -2273,5 +2345,45 @@ onUnmounted(() => {
   margin: 0;
   font-size: var(--vt-font-size-md);
   color: var(--vt-text-tertiary);
+}
+
+/* 扫描范围弹窗 */
+.download__scope {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+}
+
+.download__scope-hint {
+  margin: 0;
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+}
+
+.download__scope-actions {
+  display: flex;
+  gap: var(--vt-space-2);
+}
+
+.download__scope-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-2);
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.download__scope-root {
+  display: inline-block;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.download__scope-footer {
+  display: flex;
+  justify-content: flex-end;
 }
 </style>

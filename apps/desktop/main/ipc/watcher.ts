@@ -2,37 +2,72 @@ import { watch, type FSWatcher } from 'chokidar'
 import { CHANNEL, PUSH } from '@vamtidy/contracts'
 import { BrowserWindow } from 'electron'
 import { handle } from './router'
+import { WatchEventBuffer, type WatcherEventType } from '../services/watch/filter'
 import { createLogger } from '../log'
 
 const log = createLogger('FileWatcherService')
 
 /**
- * 文件监听：chokidar 常驻，变更通过 push 事件推给渲染层。
- * 与 1.2.2 的 FileWatcherService 同职责，但路径集合自主管理。
+ * 文件监听 —— 对齐 1.2.2 `FileWatcherService` 的语义。
+ *
+ * 原版实测（`dist/main/index.js`）：
+ * - 只关心 **`.var`**：非 `.var` 事件直接丢弃（缩略图、预设、`.prefs` 变更不触发重扫）；
+ * - 忽略 `link-packages/`、`link-folders/`、`depend/` 三个目录（软链与依赖缓存，
+ *   内容变化不等于库变化）；
+ * - 事件按路径去重后 **1 秒节流成批**推送（`push.fs.watcherEvents` 载荷是数组）；
+ * - `watchPaths(paths)` 是「重置」语义：先全部关闭，再按新集合重建。
+ *
+ * 监听范围由渲染层决定（库根变化时调 `fs.watchPaths`），主进程启动不自动监听。
+ * 过滤/去重规则在 `services/watch/filter.ts`（纯函数，可单测）。
  */
 
 const watchers = new Map<string, FSWatcher>()
+const buffer = new WatchEventBuffer()
+let flushTimer: NodeJS.Timeout | null = null
 
-function broadcast(payload: { event: string; path: string; root: string }): void {
+function broadcast(events: ReturnType<WatchEventBuffer['drain']>): void {
+  if (events.length === 0) return
   for (const win of BrowserWindow.getAllWindows()) {
-    win.webContents.send(PUSH.fileWatcherEvents, payload)
+    if (win.isDestroyed()) continue
+    win.webContents.send(PUSH.fileWatcherEvents, events)
   }
+}
+
+/** 1 秒节流成批推送（原版 `throttle(…, 1000, { trailing: true })`）。 */
+function scheduleFlush(): void {
+  if (flushTimer) return
+  flushTimer = setTimeout(() => {
+    flushTimer = null
+    broadcast(buffer.drain())
+  }, 1000)
+}
+
+function handleEvent(type: WatcherEventType, filePath: string): void {
+  if (!buffer.push(type, filePath)) return
+  scheduleFlush()
+}
+
+function startWatcher(root: string): void {
+  const watcher = watch(root, {
+    persistent: true,
+    ignoreInitial: true,
+    // 原版 depth: 99 + 1s 稳定阈值；库目录通常 3–5 层，99 等价于不限深度
+    depth: 99,
+    awaitWriteFinish: { stabilityThreshold: 1000, pollInterval: 100 },
+    ignored: /(^|[/\\])\../
+  })
+  watcher.on('add', (filePath) => handleEvent('add', filePath))
+  watcher.on('unlink', (filePath) => handleEvent('unlink', filePath))
+  watcher.on('change', (filePath) => handleEvent('change', filePath))
+  watcher.on('error', (error) => log.warn('监听错误', { root, error: String(error) }))
+  watchers.set(root, watcher)
+  log.info('已监听目录', { root })
 }
 
 export function registerWatcherHandlers(): void {
   handle(CHANNEL.fsAddWatchPath, (_e, root: string) => {
     if (watchers.has(root)) return true
-    const watcher = watch(root, {
-      ignoreInitial: true,
-      depth: 3,
-      awaitWriteFinish: { stabilityThreshold: 400, pollInterval: 100 }
-    })
-    watcher.on('add', (path) => broadcast({ event: 'add', path, root }))
-    watcher.on('unlink', (path) => broadcast({ event: 'unlink', path, root }))
-    watcher.on('change', (path) => broadcast({ event: 'change', path, root }))
-    watcher.on('error', (err) => log.warn('监听错误', { root, error: String(err) }))
-    watchers.set(root, watcher)
-    log.info('已监听目录', { root })
+    startWatcher(root)
     return true
   })
 
@@ -44,18 +79,12 @@ export function registerWatcherHandlers(): void {
     return true
   })
 
+  /** 重置语义（原版 `FileWatcherService.reset`）：先关全部，再按新集合重建。 */
   handle(CHANNEL.fsWatchPaths, async (_e, roots: string[]) => {
-    for (const root of roots) {
-      if (watchers.has(root)) continue
-      const watcher = watch(root, {
-        ignoreInitial: true,
-        depth: 3,
-        awaitWriteFinish: { stabilityThreshold: 400, pollInterval: 100 }
-      })
-      watcher.on('add', (path) => broadcast({ event: 'add', path, root }))
-      watcher.on('unlink', (path) => broadcast({ event: 'unlink', path, root }))
-      watcher.on('change', (path) => broadcast({ event: 'change', path, root }))
-      watchers.set(root, watcher)
+    await Promise.all([...watchers.values()].map((watcher) => watcher.close()))
+    watchers.clear()
+    for (const root of Array.isArray(roots) ? roots : []) {
+      if (typeof root === 'string' && root && !watchers.has(root)) startWatcher(root)
     }
     return [...watchers.keys()]
   })
@@ -64,6 +93,11 @@ export function registerWatcherHandlers(): void {
 }
 
 export async function closeAllWatchers(): Promise<void> {
-  await Promise.all([...watchers.values()].map((w) => w.close()))
+  if (flushTimer) {
+    clearTimeout(flushTimer)
+    flushTimer = null
+  }
+  buffer.clear()
+  await Promise.all([...watchers.values()].map((watcher) => watcher.close()))
   watchers.clear()
 }
