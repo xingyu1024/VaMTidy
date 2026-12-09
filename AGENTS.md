@@ -80,7 +80,7 @@ packages/contracts/           IPC 契约唯一事实源
 packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
   src/var-name.ts             VAR 文件名解析 / 格式化 / 版本比较
 
-docs/parity/deviations.md     与 1.2.2 的 58 条刻意差异及理由（D-01…D-58）
+docs/parity/deviations.md     与 1.2.2 的 59 条刻意差异及理由（D-01…D-59）
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
 docs/parity/capability-design.md   付费能力自研设计（P0–P8 已实现）
 docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单 O-1…O-10 全部落地）
@@ -109,6 +109,23 @@ pnpm build           # electron-vite 三段构建
 pnpm dist            # NSIS 安装包
 pnpm dist:portable   # 便携版
 ```
+
+> **`pnpm dist` 需要能访问 GitHub**（下载 Electron 与 NSIS 工具链）。
+> 连接被重置时用镜像：
+>
+> ```bash
+> export ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
+> export ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/"
+> pnpm dist
+> ```
+>
+> 镜像配置**不要**写进仓库的 `.npmrc`（已 gitignore）——它会把 registry
+> 指向镜像站，影响其他环境。用环境变量或本地未跟踪的 `.npmrc`。
+>
+> 打包后核对三项（E2E 跑 `out/`，覆盖不到打包路径，见 D-59）：
+> 1. `release/win-unpacked/resources/resources/icon.ico` 存在（窗口图标）；
+> 2. `release/win-unpacked/resources/` 下**没有** `elevate.exe`（D-08 合规）；
+> 3. 直接启动 `release/win-unpacked/VaMTidy.exe` 能拉起主进程 + GPU + 渲染。
 
 > **CI**（`.github/workflows/ci.yml`）：push / PR 到 `main` 时在 windows-latest
 > 上跑 install → typecheck → typecheck:vue → lint → test → build。
@@ -280,7 +297,7 @@ pnpm dist:portable   # 便携版
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **69 个文件 / 524 条单测/契约测试绿、71 条 E2E 绿**、三段构建成功（2026-12-09）。
+  **69 个文件 / 529 条单测/契约测试绿、71 条 E2E 绿**、三段构建与 `pnpm dist` 成功（2026-12-09）。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、

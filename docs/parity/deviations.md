@@ -1655,3 +1655,85 @@ Windows 进程行为（`tests/e2e/helpers.ts` 有详细说明）。提交前本�
 而不是重复论证一遍。**若新增了上表任一 API 的调用，必须重新评估对应条目。**
 
 **影响**：无代码改动；用户不可感知。
+
+---
+
+## D-59 打包产物：移除 elevate.exe 与构建期依赖（2026-12-09）
+
+首次成功产出安装包后逐项核对 `release/`，发现两处必须处理的问题。
+
+### `elevate.exe` 被打进包（合规问题）
+
+**现象**：`release/win-unpacked/resources/elevate.exe`（107,520 B，日期 2019）。
+这是 electron-builder 为 NSIS 准备的提权辅助程序，用于「以管理员身份重装」。
+
+**问题**：AGENTS.md 合规边界明写「不打包第三方提权二进制（原版随包
+`elevate.exe` 不引入，D-08）」。此前只写了约定、没有配置层面的强制，
+NSIS 默认行为把约定破坏了——`deviations.md` 写着「不引入」，产物里却有。
+
+**修复**：`electron-builder.yml` 的 `nsis.packElevateHelper: false`。
+注意正确选项名是 `packElevateHelper`（`includeElevate` 不是合法字段，
+写了会被 schema 校验拒绝并给出「Not found? The option was deprecated」提示）。
+
+**影响**：安装器在需要提权的场景改为由系统弹 UAC，而非自行启动 elevate.exe。
+用户可感知程度极低（只在非默认路径安装/重装时出现）。
+
+### asar 内的构建期与类型依赖
+
+**现象**：asar 107 MB / 13,095 个 `node_modules` 文件。electron-builder 按
+`package.json` 的依赖树整目录收集，**不看 Vite 产物的实际引用**。实测这些包
+在 `out/**/*.js` 里零命中：
+
+| 包 | asar 内文件数 | 说明 |
+| --- | --- | --- |
+| `date-fns` | 4,103 | naive-ui 依赖，仅 date-picker/calendar 用，本仓未用 |
+| `naive-ui` | 3,626 | 必需 |
+| `highlight.js` | 1,572 | naive-ui 依赖，仅 `n-code` 用，本仓未用 |
+| `lodash` / `lodash-es` | 1,697 | naive-ui 依赖，本仓未直接 import |
+| `ajv` | 403 | naive-ui 校验依赖 |
+| `@babel/*` | 201 | naive-ui 的**构建期**工具链，运行时不需要 |
+
+**处理**（`electron-builder.yml` 的 `files` 排除项）：只排除**确定不影响运行**的：
+
+- `@babel/**`（构建期，产物零命中）；
+- `**/{test,tests,__tests__,coverage}/**`（测试目录）；
+- `**/*.{md,markdown,map}`（文档与 sourcemap）；
+- `@types/**`（编译期类型）；
+- `@css-render/vue3-ssr/**`（SSR 产物，本仓纯客户端渲染）。
+
+**没有排除** `date-fns` / `highlight.js` / `lodash`。原因是它们被
+**静态 import**：`naive-ui/es/config-provider/src/ConfigProvider.mjs` 与
+`data-table/src/TableParts/Cell.mjs` 都有 `from 'date-fns'` / `from 'lodash'`
+（共 108 个文件命中）。Vite 构建时 tree-shake 掉了，所以产物零命中；
+但 asar 内是**未打包的 ESM 源码**，若运行时走到那条 import 路径就会
+`MODULE_NOT_FOUND`。本仓确实没用 date-picker / `n-code`，但「当前没用到」
+不等于「永远不会用到」——这类排除应该在确认组件永不移入后再做，
+不能靠一次 grep 就删。
+
+**结果**：asar 107 MB → 69 MB，安装包 112 MB → 103 MB。
+
+### 打包后验证（此前从未做过）
+
+`pnpm dist` 在本仓历史上从未成功跑完（首次尝试时因 F: 盘 NTFS 损坏失败，
+见本轮记录）。本次首次产出并验证：
+
+- `release/VaMTidy-0.1.0-setup.exe`（103 MB）+ `.blockmap`；
+- `release/win-unpacked/resources/resources/{icon.ico,icon.png}` 存在，
+  与 `main/index.ts` 的 `resolveIconPath()`（`app.isPackaged` 分支读
+  `process.resourcesPath/resources/icon.ico`）一致——**图标路径修复生效**；
+- 直接启动 `release/win-unpacked/VaMTidy.exe` 正常拉起主进程 + GPU + 渲染
+  三进程，`sandbox: true` 下 preload 正常注入 `api`；
+- `elevate.exe` 不再出现；
+- 71 条 E2E 全绿（E2E 跑的是 `out/`，不覆盖打包路径，故另做上面三项人工核对）。
+
+**网络注意**：electron-builder 需要从 GitHub 下载 Electron 与 NSIS 工具链。
+本机 `github.com` 连接被重置（`curl: (56) Recv failure: Connection was reset`），
+必须设置镜像才能打包：
+
+```bash
+export ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
+export ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/"
+pnpm dist
+```
+
+**影响**：安装包体积减少 9 MB；合规边界在配置层面落实；用户不可感知其他差异。

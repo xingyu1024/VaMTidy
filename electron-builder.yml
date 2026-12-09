@@ -11,6 +11,21 @@ files:
   - out/preload/**
   - out/renderer/**
   - package.json
+  # ── 以下为「进了 asar 但运行时不加载」的清理 ──────────────────────
+  # electron-builder 按 package.json 依赖树整目录收 node_modules，
+  # 不看 Vite 产物的实际引用。实测 asar 内 13,095 个 node_modules 文件里
+  # 有一批是构建期/可选依赖，运行产物里零命中（`grep` out/**/*.js 为空）。
+  #
+  # @babel/*：naive-ui 的构建期工具链（转译用），运行时不需要。
+  #           实测 asar 内 201 个文件，产物 0 命中。
+  # 测试 / 源码 / 覆盖率 / 类型声明之外的文档：不影响运行。
+  - '!**/node_modules/@babel/**'
+  - '!**/node_modules/**/{test,tests,__tests__,coverage}/**'
+  - '!**/node_modules/**/*.{md,markdown,map}'
+  # 类型包：`@types/*` 只在编译期用
+  - '!**/node_modules/@types/**'
+  # naive-ui 的 SSR 产物：本仓是纯客户端渲染，未使用 vue3-ssr
+  - '!**/node_modules/@css-render/vue3-ssr/**'
 
 # 与 vambox 1.2.2 的 app.asar 同构：资源仍在 resources/ 下
 asar: true
@@ -37,6 +52,11 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: VaMTidy
+  # 合规边界（AGENTS.md）：不打包第三方提权二进制。
+  # NSIS 默认会把 electron-builder 自带的 elevate.exe 解到 resources/，
+  # 用于「以管理员身份重装」；关掉后安装器改为需要用户手动提权。
+  # 实测：不关时 release/win-unpacked/resources/elevate.exe 会出现在产物里。
+  packElevateHelper: false
 
 portable:
   artifactName: ${productName}-${version}-portable.${ext}

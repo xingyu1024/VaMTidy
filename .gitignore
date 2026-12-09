@@ -15,6 +15,9 @@ playwright-report/
 .env
 .env.*
 !.env.example
+# .npmrc 常含本机镜像/代理配置（npmmirror、企业源），不适合进版本历史。
+# 需要镜像时按 AGENTS.md「命令」一节的说明用环境变量或本地 .npmrc，不要提交。
+.npmrc
 
 # 系统与编辑器
 .DS_Store
