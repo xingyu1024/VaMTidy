@@ -1,13 +1,17 @@
-/* 原版内嵌字体（asar `@font-face` 两条同形）：标题/强调用 ExtraBold，其余 Regular */
+/* 原版内嵌字体（asar `@font-face` 两条同形）：标题/强调用 ExtraBold，其余 Regular。
+ *
+ * 用 WOFF2 而非原始 TTF：同一字体文件 8.3 MB → 4.1 MB，字形完全一致
+ * （全字形转换，未做子集化——作者名/包名可能含任意汉字，子集会掉字）。
+ * 体积占打包产物的大头，见 D-55。 */
 @font-face {
   font-family: 'AlibabaPuHuiTi-3-Regular';
-  src: url('../assets/fonts/AlibabaPuHuiTi-3-55-Regular.ttf') format('truetype');
+  src: url('../assets/fonts/AlibabaPuHuiTi-3-55-Regular.woff2') format('woff2');
   font-display: swap;
 }
 
 @font-face {
   font-family: 'AlibabaPuHuiTi-3-ExtraBold';
-  src: url('../assets/fonts/AlibabaPuHuiTi-3-95-ExtraBold.ttf') format('truetype');
+  src: url('../assets/fonts/AlibabaPuHuiTi-3-95-ExtraBold.woff2') format('woff2');
   font-display: swap;
 }
 
