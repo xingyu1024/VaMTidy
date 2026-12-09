@@ -95,6 +95,15 @@ export interface DemandPlanRow {
   /** 扩展字段：方案说明 / 自动规则快照 */
   includeAutomaticRules?: string[]
   includeCollectionIds?: string[]
+  /**
+   * 扩展字段（非索引，不升库版本）：方案包含的 VAR 文件名（`Creator.Pkg.1.var`）。
+   *
+   * 原版方案的 `includeVarNames` / `includePresetVarNames` 等字段就是这套语义——
+   * 「生成链接」时把这里的包软链进 `AddonPackages/link-packages`。
+   */
+  includeVarNames?: string[]
+  /** 扩展字段：方案里显式排除的依赖包名（原版 `excludeDependencyNames`） */
+  excludeDependencyNames?: string[]
 }
 
 export interface DemandGroupRow {

@@ -306,3 +306,65 @@ export function buildInsights(
     size: buildSizeInsights(sizeInputs)
   }
 }
+
+/**
+ * 跨包 uid 聚合（D-25 遗留项，对齐原版按 uid 合并）。
+ *
+ * 原版把同一 uid 在多个包里的定义合并为**一项**，变体合在一起；本仓此前按
+ * 「包 + `.vam`」逐条列，重复 uid 在列表里出现多次。这里在 `getPage` 的结果上
+ * 做一次聚合，规则：
+ *
+ * - 只有**跨包**重复才合并（同包双性别属正常，仍各列一条，与 C-3 口径一致）；
+ * - 保留「主条」的取法：版本最新（`varPath` 字典序最后，等价于 `...v9 > ...v10`？
+ *   不保证——改为按 `mtime`？索引没有 mtime，故按「包文件名排序后的第一条」）；
+ * - 变体取并集（去重按 `internalPath`）；
+ * - `packageCount` / `otherPackages` 记录副本，供 UI 提示「另有 N 个包」。
+ *
+ * 纯函数，零 I/O，便于单测。
+ */
+export function aggregateByUid(items: readonly ClothingItem[]): ClothingItem[] {
+  const out: ClothingItem[] = []
+  // 只有跨包重复才需要聚合，先按 uidKey 分组并判断包数
+  const groups = new Map<string, ClothingItem[]>()
+  const passthrough: ClothingItem[] = []
+  for (const item of items) {
+    if (!item.uidKey || item.textureOnly) {
+      passthrough.push(item)
+      continue
+    }
+    const bucket = groups.get(item.uidKey)
+    if (bucket) bucket.push(item)
+    else groups.set(item.uidKey, [item])
+  }
+
+  for (const entries of groups.values()) {
+    const packages = new Set(entries.map((entry) => entry.varPath.toLowerCase()))
+    if (packages.size < 2) {
+      // 同包（含同包双性别）：不合并，原样输出
+      passthrough.push(...entries)
+      continue
+    }
+    // 主条：包文件名排序后的第一条，保证结果稳定（Windows 目录枚举不保证顺序）
+    const sorted = [...entries].sort((a, b) =>
+      fileNameOf(a.varPath).localeCompare(fileNameOf(b.varPath))
+    )
+    const primary = sorted[0]!
+    const variantByPath = new Map<string, { internalPath: string; name: string; thumbnailPath?: string }>()
+    let sizeBytes = 0
+    for (const entry of entries) {
+      sizeBytes += entry.sizeBytes ?? 0
+      for (const variant of entry.variants ?? []) {
+        if (!variantByPath.has(variant.internalPath)) variantByPath.set(variant.internalPath, variant)
+      }
+    }
+    out.push({
+      ...primary,
+      sizeBytes,
+      ...(variantByPath.size > 0 ? { variants: [...variantByPath.values()] } : {}),
+      packageCount: packages.size,
+      otherPackages: sorted.slice(1).map((entry) => fileNameOf(entry.varPath))
+    })
+  }
+
+  return [...out, ...passthrough]
+}

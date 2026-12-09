@@ -87,6 +87,10 @@ const usageText = computed(() => {
           <span v-if="item.sizeBytes" class="clothing__size-badge">
             {{ formatBytes(item.sizeBytes) }}
           </span>
+          <!-- D-25：跨包重复 uid 已被主进程合并为一条，这里提示「另有 N 个包」 -->
+          <span v-if="(item.packageCount ?? 0) > 1" class="clothing__dup-badge">
+            {{ t('pages.clothing.multiPackage', { n: item.packageCount }) }}
+          </span>
           <span class="clothing__info">
             <span class="clothing__name">{{ item.name }}</span>
           </span>
@@ -227,6 +231,19 @@ const usageText = computed(() => {
 
 .clothing__usage-badge--unused {
   color: #ffd591;
+}
+
+/* 跨包重复徽章（D-25 聚合后提示副本数），放在体积徽章下方 */
+.clothing__dup-badge {
+  position: absolute;
+  top: 54px;
+  right: 8px;
+  z-index: 3;
+  padding: 2px 6px;
+  font-size: 10px;
+  color: #fff;
+  background: rgb(255 118 146 / 78%);
+  border-radius: 4px;
 }
 
 .clothing__creator {

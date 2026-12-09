@@ -28,6 +28,7 @@ import { forEachConcurrent } from '../../util/concurrency'
 import { parsePresetClothingRefs } from './custom'
 import { normalizeUserTags, readClothingPrefs, writeClothingPrefs } from './prefs'
 import {
+  aggregateByUid,
   buildInsights,
   buildPresetUsage,
   type PresetScanResult,
@@ -534,7 +535,8 @@ export class ClothingIndexService {
     const pageSize = Math.min(100, Math.max(1, request.pageSize ?? 20))
     const variants: ClothingVariantEntry[] = []
 
-    for (const item of this.allItems()) {
+    // 与「所有服饰」同口径：跨包重复 uid 先聚合，变体才不会重复列出（D-25）
+    for (const item of aggregateByUid(this.allItems())) {
       if (item.textureOnly || !item.variants?.length) continue
       if (gender && item.gender !== gender) continue
       for (const variant of item.variants) {
@@ -649,6 +651,8 @@ export class ClothingIndexService {
       if (request.usage === 'used') items = items.filter((item) => (item.usageCount ?? 0) > 0)
       if (request.usage === 'unused') items = items.filter((item) => (item.usageCount ?? 0) === 0)
     }
+    // D-25：跨包同一 uid 合并为一条（原版按 uid 聚合；同包多性别不合并）。
+    items = aggregateByUid(items)
     items = items.sort((a, b) => a.name.localeCompare(b.name))
 
     const total = items.length

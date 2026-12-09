@@ -7,7 +7,10 @@ import {
   NCheckbox,
   NInput,
   NModal,
+  NPopover,
   NSelect,
+  NSwitch,
+  NTooltip,
   useMessage,
   NDropdown,
   NIcon
@@ -17,12 +20,19 @@ import AppIcon from '../../components/common/AppIcon.vue'
 import Panel from '../../components/common/Panel.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
+import { STORE_KEY, type DemandSyncResult } from '@vamtidy/contracts'
 import {
   BackupFormatError,
   parseDemandBackup,
   serializeDemandBackup
 } from '../../utils/backup'
-import { loadDemand, saveDemand, saveUsingPlans } from '../../db/repositories'
+import {
+  loadDemand,
+  queryPackages,
+  resolveDemandPlanPaths,
+  saveDemand,
+  saveUsingPlans
+} from '../../db/repositories'
 import { formatDate } from '../../utils/format'
 
 /**
@@ -33,10 +43,11 @@ import { formatDate } from '../../utils/format'
  * 左「方案列表」卡（时间排序 + 搜索 + 新建方案/分组 + 分组树），
  * 右「已选方案（N）」卡（生成链接 / 全部取消 + 已选清单）。
  *
- * 数据层：方案与分组落 `DemandDatabase`（`demandPlanTable` / `demandGroupTable`），
- * 与 1.2.2 同库同表；此前存 localStorage 只是两坨 JSON。方案可勾选，勾选后生成按需启动链接文本
- * （`-onDemand` 参数形式），这只生成字符串，不实现游戏侧注入。
- * 环境检查调用既有 `system.checkAdmin`（本地真实探测，不伪造结论）。
+ * **生成链接 = 本地同步软链**（2026-12-09 对齐原版 `create-symlink`）：
+ * 选中方案里的包在 `AddonPackages/link-packages` 建软链，依赖按「依赖分目录」
+ * 开关放 `depend/` 或并入 `link-packages`，文件夹进 `link-folders`；
+ * 每次同步先整体重建这三个目录。原版还会把命令行写进剪贴板，本仓同样保留。
+ * 环境检查调用既有 `system.checkAdmin` / `system.checkNtfs`（本地真实探测）。
  */
 
 const { t } = useI18n()
@@ -49,6 +60,8 @@ interface Scheme {
   name: string
   groupId: string
   createdAt: number
+  /** 方案包含的 VAR 文件名（`Creator.Pkg.1.var`） */
+  varNames: string[]
 }
 interface Group {
   id: string
@@ -68,6 +81,13 @@ const newGroupId = ref('')
 const generating = ref(false)
 const envIssues = ref<string[]>([])
 const envChecked = ref(false)
+/** 原版卡头开关：「自动同步」= 方案变动后自动重建链接 */
+const autoSync = ref(true)
+/** 原版卡头开关：「依赖分目录」= 依赖放 `depend/`，否则并入 `link-packages` */
+const splitDepend = ref(false)
+/** 最近一次同步结果（卡头「已自动同步」徽章与失败提示用） */
+const lastSync = ref<DemandSyncResult | null>(null)
+const syncing = ref(false)
 
 const hasRoot = computed(() => Boolean(appStore.activeGameRoot))
 
@@ -100,8 +120,16 @@ async function load(): Promise<void> {
   try {
     const data = await loadDemand(appStore.activeGameRoot)
     groups.value = data.groups
-    schemes.value = data.plans
+    schemes.value = data.plans.map((plan) => ({ ...plan, varNames: plan.varNames ?? [] }))
     selected.value = new Set(data.usingPlanIds)
+    // 两个开关按原版存 electron-store（`demand-auto-sync` / `demand-split-depend`）
+    const [sync, split] = await Promise.all([
+      api.store.get(STORE_KEY.demandAutoSync),
+      api.store.get(STORE_KEY.demandSplitDepend)
+    ])
+    if (typeof sync === 'boolean') autoSync.value = sync
+    if (typeof split === 'boolean') splitDepend.value = split
+    if (autoSync.value && selected.value.size > 0) void syncLinks(true)
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   }
@@ -138,7 +166,7 @@ async function importBackup(): Promise<void> {
     const text = await api.fs.readTextFile(picked)
     const merged = parseDemandBackup(text, { groups: groups.value, plans: schemes.value })
     groups.value = merged.groups
-    schemes.value = merged.plans
+    schemes.value = merged.plans.map((plan) => ({ ...plan, varNames: plan.varNames ?? [] }))
     await persist()
     message.success(
       t('pages.demand.backup.imported', {
@@ -155,19 +183,20 @@ async function importBackup(): Promise<void> {
 async function createScheme(): Promise<void> {
   const name = newName.value.trim()
   if (!name) return
-  schemes.value = [
-    ...schemes.value,
-    {
-      id: `scheme-${Date.now().toString(36)}`,
-      name,
-      groupId: newGroupId.value,
-      createdAt: Date.now()
-    }
-  ]
+  const created: Scheme = {
+    id: `scheme-${Date.now().toString(36)}`,
+    name,
+    groupId: newGroupId.value,
+    createdAt: Date.now(),
+    varNames: []
+  }
+  schemes.value = [...schemes.value, created]
   await persist()
   newName.value = ''
   newGroupId.value = ''
   showNew.value = false
+  // 新建后直接打开包选择：空方案对「生成链接」没有意义
+  openPackages(created)
 }
 
 async function persistUsing(next: Set<string>): Promise<void> {
@@ -220,23 +249,191 @@ const selectedSchemes = computed(() =>
   schemes.value.filter((scheme) => selected.value.has(scheme.id))
 )
 
+/** 已选方案里出现的全部包名（去重，保持出现顺序）。 */
+const selectedVarNames = computed(() => {
+  const out = new Set<string>()
+  for (const scheme of selectedSchemes.value) for (const name of scheme.varNames) out.add(name)
+  return [...out]
+})
+
 /**
- * 生成按需启动链接。
+ * 生成按需启动链接 —— 真正把包同步到 `AddonPackages`。
  *
- * 原版把所选方案写成 `VaM.exe -onDemand=<方案名列表>` 形式的命令行，
- * 这里只生成这段文本供复制，不注入进程（真实启动仍走 `game.launch`）。
+ * 1. 2.2 的行为不是只写命令行：先在 `AddonPackages/link-packages`（以及
+ * `depend/`、`link-folders/`）建软链，VaM 启动时才只加载这些包。
+ * 这里同样先做本地同步，再把 `VaM.exe -onDemand="…"` 写进剪贴板。
+ *
+ * 失败不阻断：链接失败（无管理员/非 NTFS）仍提示命令行文本，并列出错误码
+ * 与建议（原版同样允许「只复制文本」）。
  */
 async function generateLink(): Promise<void> {
   if (selectedSchemes.value.length === 0) return
   generating.value = true
   try {
+    const result = await syncLinks(false)
     const names = selectedSchemes.value.map((scheme) => scheme.name).join(',')
     const text = `VaM.exe -onDemand="${names}"`
     await navigator.clipboard.writeText(text).catch(() => undefined)
+    if (result && !result.ok) {
+      // 失败明细已在 syncLinks 里提示；这里不重复报成功
+      return
+    }
     message.success(text)
   } finally {
     generating.value = false
   }
+}
+
+/**
+ * 本地同步（原版 `handleClickRefresh`）。
+ *
+ * @param silent 自动同步时为 true：没有变化不弹提示（原版「自动同步已开启」）。
+ */
+async function syncLinks(silent: boolean): Promise<DemandSyncResult | null> {
+  const root = appStore.activeGameRoot
+  if (!root) {
+    if (!silent) message.error(t('pages.demand.env.noRoot'))
+    return null
+  }
+  if (syncing.value) return lastSync.value
+  syncing.value = true
+  try {
+    const names = selectedVarNames.value
+    const paths = await resolveDemandPlanPaths(root, names)
+    if (paths.missingVarNames.length > 0 && !silent) {
+      message.warning(
+        t('pages.demand.sync.missingVars', { n: paths.missingVarNames.length })
+      )
+    }
+    const result = (await api.demand.syncLinks({
+      gameRoot: root,
+      varPaths: paths.varPaths,
+      dependencyPaths: paths.dependencyPaths,
+      folderPaths: [],
+      splitDepend: splitDepend.value
+    })) as DemandSyncResult
+    lastSync.value = result
+    if (!result.ok) {
+      const first = result.failed[0]
+      const hint =
+        first && ['EPERM', 'EACCES'].includes(first.code)
+          ? t('pages.demand.sync.needAdmin')
+          : first && first.code === 'ENOTSUP'
+            ? t('pages.demand.sync.needNtfs')
+            : ''
+      message.error(
+        t('pages.demand.sync.failed', {
+          n: result.failed.length,
+          code: first?.code ?? '',
+          hint
+        })
+      )
+    } else if (!silent) {
+      message.success(
+        t('pages.demand.sync.done', { linked: result.linked, skipped: result.skipped })
+      )
+    }
+    return result
+  } catch (error) {
+    if (!silent) message.error(error instanceof Error ? error.message : String(error))
+    return null
+  } finally {
+    syncing.value = false
+  }
+}
+
+/** 卡头「自动同步」开关：立即持久化，开启时马上同步一次。 */
+async function updateAutoSync(value: boolean): Promise<void> {
+  autoSync.value = value
+  await api.store.set(STORE_KEY.demandAutoSync, value).catch(() => undefined)
+  if (value && selected.value.size > 0) void syncLinks(true)
+}
+
+async function updateSplitDepend(value: boolean): Promise<void> {
+  splitDepend.value = value
+  await api.store.set(STORE_KEY.demandSplitDepend, value).catch(() => undefined)
+  if (autoSync.value && selected.value.size > 0) void syncLinks(true)
+}
+
+/** 清空 `link-packages` / `depend` / `link-folders`（原版重建前的清空动作）。 */
+async function clearLinks(): Promise<void> {
+  const root = appStore.activeGameRoot
+  if (!root) return
+  try {
+    const result = (await api.demand.clearLinks(root)) as DemandSyncResult
+    lastSync.value = result
+    message.success(t('pages.demand.sync.cleared'))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+// ── 方案包成员（原版 includeVarNames） ────────────────────────────
+const showPackages = ref(false)
+const packageTarget = ref<Scheme | null>(null)
+const packageKeyword = ref('')
+const allPackages = ref<{ fileName: string; creator: string; packageName: string }[]>([])
+const packagesLoading = ref(false)
+
+/** 打开「选择包」弹窗：列出当前库根的 VAR，勾选后写回方案的 varNames。 */
+async function openPackages(scheme: Scheme): Promise<void> {
+  packageTarget.value = scheme
+  packageKeyword.value = ''
+  showPackages.value = true
+  if (allPackages.value.length > 0) return
+  packagesLoading.value = true
+  try {
+    const rows = (await queryPackages(appStore.activeGameRoot)) as {
+      fileName: string
+      creator: string
+      packageName: string
+    }[]
+    allPackages.value = rows.map((row) => ({
+      fileName: row.fileName,
+      creator: row.creator,
+      packageName: row.packageName
+    }))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    packagesLoading.value = false
+  }
+}
+
+const packageOptions = computed(() => {
+  const q = packageKeyword.value.trim().toLowerCase()
+  const picked = new Set(packageTarget.value?.varNames ?? [])
+  return allPackages.value
+    .filter((row) =>
+      q
+        ? row.fileName.toLowerCase().includes(q) ||
+          row.creator.toLowerCase().includes(q) ||
+          row.packageName.toLowerCase().includes(q)
+        : true
+    )
+    .slice(0, 500)
+    .map((row) => ({ label: row.fileName, value: row.fileName, selected: picked.has(row.fileName) }))
+})
+
+/** 勾选 / 取消一个包：直接写回 `packageTarget.varNames`（确认时统一落库）。 */
+function togglePackage(fileName: string, on: boolean): void {
+  const target = packageTarget.value
+  if (!target) return
+  const next = new Set(target.varNames)
+  if (on) next.add(fileName)
+  else next.delete(fileName)
+  packageTarget.value = { ...target, varNames: [...next] }
+}
+
+async function savePackages(): Promise<void> {
+  const target = packageTarget.value
+  if (!target) return
+  schemes.value = schemes.value.map((scheme) =>
+    scheme.id === target.id ? { ...scheme, varNames: [...target.varNames] } : scheme
+  )
+  await persist()
+  showPackages.value = false
+  if (autoSync.value && selected.value.has(target.id)) void syncLinks(true)
 }
 
 /** 环境检查：管理员权限由主进程真实探测，不满足时给出退化说明。 */
@@ -250,7 +447,17 @@ async function checkEnvironment(): Promise<void> {
   } catch {
     issues.push(t('pages.demand.env.admin'))
   }
-  if (!hasRoot.value) issues.push(t('pages.demand.env.ntfs'))
+  if (!hasRoot.value) {
+    issues.push(t('pages.demand.env.ntfs'))
+  } else {
+    // 软链要求 NTFS（原版环境检查同样读磁盘格式）
+    try {
+      const ntfs = await api.system.checkNtfs(appStore.activeGameRoot)
+      if (ntfs === false) issues.push(t('pages.demand.env.notNtfs'))
+    } catch {
+      // 探测失败不阻断（原版「未能检测磁盘格式」只提示）
+    }
+  }
   envIssues.value = issues
   envChecked.value = true
 }
@@ -262,6 +469,14 @@ watch(
   () => appStore.activeGameRoot,
   (next, prev) => {
     if (next !== prev) void load()
+  }
+)
+
+/** 方案勾选变化：自动同步开启时重建链接（原版「已自动同步」）。 */
+watch(
+  () => [...selected.value].sort().join('|'),
+  () => {
+    if (autoSync.value && selected.value.size > 0) void syncLinks(true)
   }
 )
 </script>
@@ -309,13 +524,47 @@ watch(
           <h2 class="demand__card-title">{{ t('pages.demand.schemeList') }}</h2>
           <span class="demand__badge">{{ t('pages.demand.autoChecked') }}</span>
           <div class="demand__card-spacer" />
-          <!-- 原版卡头右侧四个图标按钮（闪电 / 更多 / 云 / 刷新 / 更多） -->
-          <NButton size="small" secondary class="demand__icon-btn" :aria-label="t('pages.demand.autoSelect')">
-            <template #icon><NIcon :size="15"><AppIcon name="bolt" /></NIcon></template>
-          </NButton>
-          <NButton size="small" secondary class="demand__icon-btn" :aria-label="t('pages.demand.moreActions')">
-            <template #icon><NIcon :size="15"><AppIcon name="more" /></NIcon></template>
-          </NButton>
+          <!-- 原版卡头右侧图标按钮（自动选择 / 更多 / 备份 / 刷新） -->
+          <NTooltip trigger="hover" :delay="250">
+            <template #trigger>
+              <NButton
+                size="small"
+                secondary
+                class="demand__icon-btn"
+                :loading="syncing"
+                :aria-label="t('pages.demand.syncNow')"
+                @click="syncLinks(false)"
+              >
+                <template #icon><NIcon :size="15"><AppIcon name="bolt" /></NIcon></template>
+              </NButton>
+            </template>
+            {{ t('pages.demand.syncNowHint') }}
+          </NTooltip>
+          <NPopover trigger="click" placement="bottom-end" :style="{ width: '300px' }">
+            <template #trigger>
+              <NButton size="small" secondary class="demand__icon-btn" :aria-label="t('pages.demand.moreActions')">
+                <template #icon><NIcon :size="15"><AppIcon name="more" /></NIcon></template>
+              </NButton>
+            </template>
+            <div class="demand__popover">
+              <div class="demand__popover-row">
+                <span class="demand__popover-label">{{ t('pages.demand.autoSync') }}</span>
+                <NSwitch :value="autoSync" size="small" @update:value="updateAutoSync">
+                  <template #checked>{{ t('common.on') }}</template>
+                  <template #unchecked>{{ t('common.off') }}</template>
+                </NSwitch>
+              </div>
+              <p class="demand__popover-hint">{{ t('pages.demand.autoSyncHint') }}</p>
+              <div class="demand__popover-row">
+                <span class="demand__popover-label">{{ t('pages.demand.splitDepend') }}</span>
+                <NSwitch :value="splitDepend" size="small" @update:value="updateSplitDepend">
+                  <template #checked>{{ t('common.on') }}</template>
+                  <template #unchecked>{{ t('common.off') }}</template>
+                </NSwitch>
+              </div>
+              <p class="demand__popover-hint">{{ t('pages.demand.splitDependHint') }}</p>
+            </div>
+          </NPopover>
           <NDropdown
             trigger="click"
             :options="[
@@ -331,9 +580,21 @@ watch(
           <NButton size="small" secondary class="demand__icon-btn" :aria-label="t('common.refresh')" @click="reload">
             <template #icon><NIcon :size="15"><AppIcon name="refresh" /></NIcon></template>
           </NButton>
-          <NButton size="small" secondary class="demand__icon-btn" :aria-label="t('pages.demand.moreActions')">
-            <template #icon><NIcon :size="15"><AppIcon name="more" /></NIcon></template>
-          </NButton>
+          <NTooltip trigger="hover" :delay="250">
+            <template #trigger>
+              <NButton
+                size="small"
+                secondary
+                class="demand__icon-btn"
+                :disabled="!hasRoot"
+                :aria-label="t('pages.demand.clearLinks')"
+                @click="clearLinks"
+              >
+                <template #icon><NIcon :size="15"><AppIcon name="close" /></NIcon></template>
+              </NButton>
+            </template>
+            {{ t('pages.demand.clearLinks') }}
+          </NTooltip>
         </div>
         <div class="demand__card-body">
           <div class="demand__list-toolbar">
@@ -414,7 +675,19 @@ watch(
                   @click="toggleScheme(scheme.id)"
                 >
                   <span class="demand__scheme-name">{{ scheme.name }}</span>
+                  <span class="demand__scheme-count vt-num">
+                    {{ t('pages.demand.packageCount', { n: scheme.varNames.length }) }}
+                  </span>
                   <span class="demand__scheme-time vt-num">{{ formatDate(scheme.createdAt) }}</span>
+                  <NButton
+                    size="tiny"
+                    quaternary
+                    class="demand__scheme-edit"
+                    :aria-label="t('pages.demand.pickPackages')"
+                    @click.stop="openPackages(scheme)"
+                  >
+                    <template #icon><NIcon :size="13"><AppIcon name="add" /></NIcon></template>
+                  </NButton>
                 </button>
               </div>
             </div>
@@ -474,6 +747,46 @@ watch(
         <div class="demand__modal-footer">
           <NButton size="small" @click="showNew = false">{{ t('common.cancel') }}</NButton>
           <NButton size="small" type="primary" :disabled="!newName.trim()" @click="createScheme">
+            {{ t('common.confirm') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 方案包成员：勾选的包会在「生成链接」时软链进 AddonPackages -->
+    <NModal
+      v-model:show="showPackages"
+      preset="card"
+      :title="t('pages.demand.pickPackagesTitle', { name: packageTarget?.name ?? '' })"
+      style="width: 560px"
+    >
+      <div class="demand__modal-body">
+        <NInput
+          v-model:value="packageKeyword"
+          size="small"
+          clearable
+          :placeholder="t('common.search')"
+        />
+        <p v-if="packagesLoading" class="demand__modal-hint">{{ t('common.loading') }}</p>
+        <p v-else-if="packageOptions.length === 0" class="demand__modal-hint">
+          {{ t('pages.demand.noPackages') }}
+        </p>
+        <div v-else class="demand__package-list">
+          <NCheckbox
+            v-for="option in packageOptions"
+            :key="option.value"
+            :checked="packageTarget?.varNames.includes(option.value) ?? false"
+            class="demand__package-item"
+            @update:checked="(on: boolean) => togglePackage(option.value, on)"
+          >
+            {{ option.label }}
+          </NCheckbox>
+        </div>
+      </div>
+      <template #footer>
+        <div class="demand__modal-footer">
+          <NButton size="small" @click="showPackages = false">{{ t('common.cancel') }}</NButton>
+          <NButton size="small" type="primary" @click="savePackages">
             {{ t('common.confirm') }}
           </NButton>
         </div>
@@ -693,6 +1006,64 @@ watch(
 .demand__scheme-time {
   flex: none;
   font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+}
+
+/* 方案行的包数徽章（原版方案行右侧带包数） */
+.demand__scheme-count {
+  flex: none;
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+}
+
+.demand__scheme-edit {
+  flex: none;
+}
+
+/* 「更多」浮层：两个开关 + 说明（原版 n-popover 300px） */
+.demand__popover {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.demand__popover-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.demand__popover-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--vt-text-primary);
+}
+
+.demand__popover-hint {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--vt-text-tertiary);
+  word-break: break-word;
+}
+
+/* 包选择弹窗：可滚动的勾选列表 */
+.demand__package-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 360px;
+  overflow: auto;
+}
+
+.demand__package-item {
+  padding: 2px 0;
+}
+
+.demand__modal-hint {
+  margin: 0;
+  font-size: 13px;
   color: var(--vt-text-tertiary);
 }
 

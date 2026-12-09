@@ -182,11 +182,14 @@
 3. VAR 卡片加「收藏 / 隐藏」星标按钮；收藏页支持「加入 / 移出」而非只能删文件。
 4. `prefGetThumbnail` 补实现（从 `.fav` 对应 VAR 读包内图）。
 
-**遗留（2026-12-09 复核）**：第 4 项仍未做——`pref.getThumbnail` 仍返回 `null`，
-`pref.removePrefAbsolutePaths` / `removePrefAbsolutePath` 仍返回 `0` / `true`。
-原版对应实现分别是「按 `.fav`/`.hide` 路径反推 VAR 再读包内图」与「删引用文件 +
-清理空父目录」。这三条目前**渲染层零调用**（收藏页无缩略图列、无绝对路径清理入口），
-属兼容占位；补实现前需先决定收藏页是否加缩略图列（D-40 已登记为差异）。
+**2026-12-09 全部补齐**：第 4 项与两条绝对路径清理通道均已实现——
+
+- `pref.getThumbnail`：从 `.fav`/`.hide` 路径反推包名，在已配置库根的 `AddonPackages`
+  下找同名 VAR 并读包内缩略图（60s 路径缓存）；
+- `pref.removePrefAbsolutePaths` / `removePrefAbsolutePath`：按绝对路径删引用文件，
+  再自底向上清理空父目录（到 `AddonPackagesFilePrefs` 为止）；
+- 收藏页新增缩略图列（按当前页并发 4 拉取，缺图回落星标图标）；
+- E2E `round-trip.spec.ts` 覆盖「VAR 页点星标 → 写出 `.fav` → 收藏页出现该包 → 取消后消失」。
 
 **验收**：单测覆盖「重复写入不产生重复行」「删完空文件自动清理」；
 E2E 在 VAR 页点星标 → 收藏页出现该包。

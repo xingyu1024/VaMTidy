@@ -3248,8 +3248,6 @@ watch(
       />
     </SplitPageLayout>
 
-    <EmptyState v-else :description="t('pages.sweep.tabNotReady')" />
-
     <!-- 批量差异筛选（alignment-plan B6）：一次对比所选组并按状态筛 -->
     <Panel v-if="activeTab === 'duplicate' && groups.length > 0" class="sweep__batch">
       <BatchDiffPanel :groups="groups" />

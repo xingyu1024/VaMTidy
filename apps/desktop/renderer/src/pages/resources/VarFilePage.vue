@@ -551,9 +551,14 @@ async function exportSelected(): Promise<void> {
     }
     if (result.aborted) {
       message.info(t('pages.varfile.exportCanceled'))
+      showExport.value = false
       return
     }
+    // 目录选择被取消：主进程返回全零结果。此时也要关掉弹窗，
+    // 否则用户（和 E2E）会看到一个「点了没反应」的弹窗。
     if (result.done === 0 && result.skipped === 0 && result.failed.length === 0) {
+      showExport.value = false
+      message.info(t('pages.varfile.exportCanceled'))
       return
     }
     showExport.value = false

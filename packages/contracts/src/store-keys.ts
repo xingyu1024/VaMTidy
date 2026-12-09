@@ -45,7 +45,11 @@ export const STORE_KEY = {
   /** 各库根的常用文件夹 */
   commonFolders: 'start.commonFolders',
   /** 各库根的自动/自定义游戏启动偏好 */
-  launchPreferences: 'start.launchPreferences'
+  launchPreferences: 'start.launchPreferences',
+  /** 按需启动：方案变动后自动重建软链（原版 `demand-auto-sync`） */
+  demandAutoSync: 'demand.autoSync',
+  /** 按需启动：依赖放 `AddonPackages/depend` 而不是并入 `link-packages` */
+  demandSplitDepend: 'demand.splitDepend'
 } as const
 
 export type StoreKey = (typeof STORE_KEY)[keyof typeof STORE_KEY]

@@ -415,8 +415,11 @@ test('服饰深水区：重复 uid / 预设引用 / 材质替换 / 体积归因 
     await expect(modal.locator('.idx-modal__row')).toHaveCount(3)
     await modal.getByRole('button', { name: '开始索引' }).click()
     await expect(modal).toBeHidden()
-    await expect(page.locator('.clothing__card')).toHaveCount(2)
+    // D-25：`Acme:DressA` 同时出现在 Acme.Dress 与 Other.Dress 两个包里，
+    // 展示层跨包聚合为一条（索引层仍是 2 条，见下面的「重复服饰」标签）。
+    await expect(page.locator('.clothing__card')).toHaveCount(1)
     await expect(page.locator('.clothing__usage-badge').first()).toContainText('被 1 个预设使用')
+    await expect(page.locator('.clothing__dup-badge')).toContainText('另有 2 个包')
 
     await page.getByRole('tab', { name: '重复服饰' }).click()
     await expect(page.locator('.ci__summary')).toContainText('跨包重复 1 组')
@@ -435,7 +438,9 @@ test('服饰深水区：重复 uid / 预设引用 / 材质替换 / 体积归因 
     await expect(page.locator('.ci__summary')).toContainText('纯贴图目录 1 处')
     await page.getByRole('button', { name: /查看同名/ }).click()
     await expect(page.locator('.clothing__search input')).toHaveValue('DressA')
-    await expect(page.locator('.clothing__card')).toHaveCount(2)
+    // D-25：同名（同 uid）的两个副本已跨包聚合为 1 张卡，徽章提示另有 2 个包
+    await expect(page.locator('.clothing__card')).toHaveCount(1)
+    await expect(page.locator('.clothing__dup-badge')).toContainText('另有 2 个包')
 
     await page.getByRole('tab', { name: '体积归因' }).click()
     await expect(page.locator('.ci__summary')).toContainText('服饰条目合计')

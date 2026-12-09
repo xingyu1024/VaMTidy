@@ -13,6 +13,8 @@ import {
   type FileWatcherEvent,
   type DependencySession,
   type DepParseResult,
+  type DemandSyncRequest,
+  type DemandSyncResult,
   type DirDetailEntry,
   type DownloadBatchResult,
   type DownloadIndexFailure,
@@ -138,6 +140,13 @@ const api = {
     createFolderSymlink: (link: string, target: string) =>
       invoke(CHANNEL.fsCreateFolderSymlink, link, target)
   },
+  /** 按需启动本地同步（1.2.2 `create-symlink` / `create-folder-symlink`）。 */
+  demand: {
+    syncLinks: (request: DemandSyncRequest) =>
+      invoke<DemandSyncResult>(CHANNEL.demandSyncLinks, request),
+    clearLinks: (gameRoot: string) =>
+      invoke<DemandSyncResult>(CHANNEL.demandClearLinks, gameRoot)
+  },
   path: {
     dirname: (p: string) => invoke<string>(CHANNEL.pathGetDirname, p),
     basename: (p: string) => invoke<string>(CHANNEL.pathGetBasename, p),
@@ -216,6 +225,14 @@ const api = {
     clearEmptyAll: (prefsDirs: string[]) => invoke<number>(CHANNEL.prefClearEmptyAll, prefsDirs),
     removeVarPrefAll: (prefsDir: string, varFileName: string) =>
       invoke<boolean>(CHANNEL.prefRemoveVarPrefAll, prefsDir, varFileName),
+    /** 按绝对路径删引用文件并清理空父目录；返回删除条数。 */
+    removeAbsolutePaths: (filePaths: string[]) =>
+      invoke<number>(CHANNEL.prefRemoveAbsolutePaths, filePaths),
+    removeAbsolutePath: (filePath: string) =>
+      invoke<boolean>(CHANNEL.prefRemoveAbsolutePath, filePath),
+    /** 由 `.fav`/`.hide` 路径反推包内缩略图；`varPath` 可显式指定包。 */
+    thumbnail: (prefPath: string, varPath?: string) =>
+      invoke<ThumbnailResult | null>(CHANNEL.prefGetThumbnail, prefPath, varPath),
     openDir: (prefsDir: string) => invoke(CHANNEL.prefOpenDir, prefsDir)
   },
   clothing: {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ClothingItem } from '@vamtidy/contracts'
 import {
+  aggregateByUid,
   buildDuplicates,
   buildPresetUsage,
   buildSizeInsights,
@@ -236,5 +237,66 @@ describe('C-5 体积归因', () => {
     expect(size.byType.find((bucket) => bucket.kind === 'mesh')?.sizeBytes).toBe(1000)
     expect(size.topFiles[0]?.internalPath).toContain('a.vab')
     expect(size.topPackages.map((pkg) => pkg.fileName)).toEqual(['A.var', 'B.var'])
+  })
+})
+
+/**
+ * D-25 遗留项：跨包同一 uid 合并。
+ *
+ * 原版按 uid 聚合；本仓此前逐条列，重复 uid 在列表里出现多次。
+ * 同包多性别**不合并**（那是正常的双性别定义），纯贴图目录不参与。
+ */
+describe('aggregateByUid', () => {
+  const vam = (varPath: string, opts: Partial<ClothingItem> = {}): ClothingItem =>
+    item({
+      varPath,
+      uid: 'Acme:DressA',
+      uidKey: 'acme:dressa',
+      name: 'DressA',
+      sizeBytes: 100,
+      ...opts
+    })
+
+  it('跨包同 uid 合并为一条，记录副本包数与其他包名', () => {
+    const merged = aggregateByUid([
+      vam('C:/lib/AddonPackages/Acme.Dress.1.var', {
+        variants: [{ internalPath: 'Custom/Clothing/Female/Acme/DressA/Dress_Red.vap', name: 'Red' }]
+      }),
+      vam('C:/lib/AddonPackages/Other.Dress.1.var', {
+        variants: [{ internalPath: 'Custom/Clothing/Female/Other/DressA/Dress_Blue.vap', name: 'Blue' }]
+      })
+    ])
+    expect(merged).toHaveLength(1)
+    expect(merged[0].packageCount).toBe(2)
+    expect(merged[0].otherPackages).toEqual(['Other.Dress.1.var'])
+    // 主条取包名排序后的第一条，结果稳定
+    expect(merged[0].varPath).toBe('C:/lib/AddonPackages/Acme.Dress.1.var')
+    // 变体取并集，体积累加
+    expect(merged[0].variants?.map((variant) => variant.name).sort()).toEqual(['Blue', 'Red'])
+    expect(merged[0].sizeBytes).toBe(200)
+  })
+
+  it('同包多性别不合并（保持两条），也不打 packageCount', () => {
+    const merged = aggregateByUid([
+      vam('C:/lib/AddonPackages/Acme.Dress.1.var', { gender: 'Female' }),
+      vam('C:/lib/AddonPackages/Acme.Dress.1.var', {
+        gender: 'Male',
+        internalPath: 'Custom/Clothing/Male/Acme/DressA'
+      })
+    ])
+    expect(merged).toHaveLength(2)
+    expect(merged.every((entry) => entry.packageCount === undefined)).toBe(true)
+  })
+
+  it('无 uid 与纯贴图条目原样保留', () => {
+    const plain = item({ varPath: 'C:/lib/AddonPackages/Tex.1.var', uid: undefined, uidKey: undefined })
+    const texture = item({
+      varPath: 'C:/lib/AddonPackages/Tex.1.var',
+      uid: 'Acme:DressA',
+      uidKey: 'acme:dressa',
+      textureOnly: true
+    })
+    const merged = aggregateByUid([plain, texture])
+    expect(merged).toHaveLength(2)
   })
 })

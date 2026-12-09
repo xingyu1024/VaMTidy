@@ -41,7 +41,14 @@ export interface DemandBackup {
   kind: 'demand'
   exportedAt: number
   groups: { id: string; name: string }[]
-  plans: { id: string; name: string; groupId: string; createdAt: number }[]
+  plans: {
+    id: string
+    name: string
+    groupId: string
+    createdAt: number
+    /** 方案包含的 VAR 文件名（1.2.2 `includeVarNames`）；老备份缺省为空 */
+    varNames?: string[]
+  }[]
 }
 
 export function serializeCollectionBackup(
@@ -205,7 +212,8 @@ export function parseDemandBackup(
           id: str(row.id),
           name: str(row.name),
           groupId: str(row.groupId),
-          createdAt: num(row.createdAt)
+          createdAt: num(row.createdAt),
+          ...(strArray(row.varNames).length > 0 ? { varNames: strArray(row.varNames) } : {})
         }))
         .filter((row) => row.id !== '')
     : []

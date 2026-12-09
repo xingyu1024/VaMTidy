@@ -307,6 +307,13 @@ export interface ClothingItem {
    * `Custom/Clothing` 下的散装资产，`varPath` 是目录而不是包）。
    */
   source?: 'var' | 'custom'
+  /**
+   * 跨包聚合后的副本数（D-25）：同一 `uidKey` 出现在多个包时合并为一条，
+   * 这里是副本数量。`undefined` / 1 表示未聚合或只有一份。
+   */
+  packageCount?: number
+  /** 聚合时被合并的其它包（文件名），用于提示「另有 N 个包提供同一件」 */
+  otherPackages?: string[]
 }
 
 /**
@@ -834,6 +841,46 @@ export interface CarouselItem {
  * 放在 contracts 而不是 main：preload 与渲染层都要按这个字面量调用。
  */
 export type PrefKind = 'fav' | 'hide' | 'pref'
+
+/** 单条软链创建失败（按需启动本地同步）。 */
+export interface DemandLinkFailure {
+  linkPath: string
+  targetPath: string
+  /** Node 错误码（`EPERM` / `EACCES` / `ENOENT` / `ENOTSUP` …） */
+  code: string
+  message: string
+}
+
+/**
+ * 按需启动「生成链接」的本地同步请求（1.2.2 `create-symlink` /
+ * `create-folder-symlink` 的合并入口）。
+ *
+ * 原版把三个目录一起重建：`AddonPackages/link-packages`（选中包）、
+ * `AddonPackages/depend`（依赖，`splitDepend` 为真时）、
+ * `AddonPackages/link-folders`（文件夹）。
+ */
+export interface DemandSyncRequest {
+  /** 目标库根（必须是已配置库根，主进程会再校验一次） */
+  gameRoot: string
+  /** 选中方案涉及的 VAR 绝对路径 */
+  varPaths: string[]
+  /** 依赖 VAR 绝对路径 */
+  dependencyPaths: string[]
+  /** 文件夹绝对路径 */
+  folderPaths: string[]
+  /** true：依赖单独放 `depend/`；false：并入 `link-packages/` */
+  splitDepend: boolean
+}
+
+export interface DemandSyncResult {
+  /** 全部成功为 true；有任一失败为 false（失败明细见 `failed`） */
+  ok: boolean
+  /** 成功建立的软链数（文件 + 目录） */
+  linked: number
+  /** 因 `AddonPackages` 已有同名包而跳过的数量 */
+  skipped: number
+  failed: DemandLinkFailure[]
+}
 
 /**
  * LLM 端点配置（alignment-plan B4）。

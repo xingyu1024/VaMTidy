@@ -209,6 +209,37 @@ async function revealFile(): Promise<void> {
   })
 }
 
+/** 「复制到」进行中（按钮 loading）；同一时间只允许一次。 */
+const copying = ref(false)
+
+/**
+ * 「复制到」（D-42 遗留）：弹目录选择器后复制 VAR。
+ *
+ * 与工具栏「导出」同一条通道（`fs.exportFiles`）：目标允许在库根外，
+ * 源仍受库根守卫；文件名只取 basename，不覆盖其它路径。
+ */
+async function copyTo(): Promise<void> {
+  const row = props.row
+  if (!row) return
+  copying.value = true
+  try {
+    const result = (await api.fs.exportFiles([
+      { from: row.filePath, name: row.fileName }
+    ])) as { done: number; skipped: number; failed: { path: string; reason?: string }[] }
+    if (result.done > 0) {
+      message.success(t('pages.varfile.drawerCopyToDone', { name: row.fileName }))
+    } else if (result.skipped > 0) {
+      message.info(t('pages.varfile.drawerCopyToSame'))
+    } else if (result.failed.length > 0) {
+      message.error(result.failed[0].reason ?? t('pages.varfile.drawerCopyFailed'))
+    }
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    copying.value = false
+  }
+}
+
 function confirmDelete(): void {
   const row = props.row
   if (!row) return
@@ -330,6 +361,10 @@ function confirmDelete(): void {
             <NButton size="small" @click="revealFile">
               <template #icon><NIcon :size="14"><AppIcon name="folder" /></NIcon></template>
               {{ t('pages.varfile.drawerOpenLocation') }}
+            </NButton>
+            <NButton size="small" :loading="copying" @click="copyTo">
+              <template #icon><NIcon :size="14"><AppIcon name="export" /></NIcon></template>
+              {{ t('pages.varfile.drawerCopyTo') }}
             </NButton>
             <NButton size="small" @click="emit('addToCollection', row)">
               <template #icon><NIcon :size="14"><AppIcon name="add" /></NIcon></template>

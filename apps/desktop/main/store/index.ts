@@ -42,6 +42,8 @@ interface StoreSchema {
   [STORE_KEY.announcementLastFetch]: number
   [STORE_KEY.commonFolders]: CommonFoldersByRoot
   [STORE_KEY.launchPreferences]: LaunchPreferences
+  [STORE_KEY.demandAutoSync]: boolean
+  [STORE_KEY.demandSplitDepend]: boolean
 }
 
 let instance: ElectronStore<StoreSchema> | null = null
@@ -78,7 +80,9 @@ export function getStore(): ElectronStore<StoreSchema> {
       [STORE_KEY.announcementReadMap]: {},
       [STORE_KEY.announcementLastFetch]: 0,
       [STORE_KEY.commonFolders]: {},
-      [STORE_KEY.launchPreferences]: {}
+      [STORE_KEY.launchPreferences]: {},
+      [STORE_KEY.demandAutoSync]: true,
+      [STORE_KEY.demandSplitDepend]: false
     }
   })
   return instance

@@ -25,6 +25,10 @@ function samePath(left: string, right: string): boolean {
 }
 
 async function persist(next: CommonFolder[]): Promise<void> {
+  // 写之前必须等 hydrate 完成：`hydrate()` 会把 `commonFoldersByRoot` 整体替换成
+  // 它从 IDB / electron-store 读到的快照。两者并发时，用户刚点的「快速添加」
+  // 会被随后到达的旧快照覆盖（E2E 实测间歇性只剩 0 张卡）。
+  await startStore.hydrate()
   await startStore.setCurrentFolders(next.slice(0, 32))
 }
 

@@ -25,12 +25,13 @@ import DepsMissingPopover from '../../components/preset/DepsMissingPopover.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import { mapConcurrent } from '../../utils/concurrency'
-import { queryPresets, replacePresets } from '../../db/repositories'
+import { queryPackages, queryPresets, replacePresets } from '../../db/repositories'
 import {
   EXTRA_PRESET_DIRS,
   PRESET_CATEGORIES,
   PRESET_SCAN_DIRS,
   findMissingDependencies,
+  matchDependencyFiles,
   minimalScanRoots,
   presetCategoryFromPath,
   type PresetCategory
@@ -85,6 +86,8 @@ const onlyMissing = ref(false)
 const scanning = ref(false)
 /** 导出/删除进行中（按钮 loading）；同时只允许一个。 */
 const busy = ref<'export' | 'delete' | null>(null)
+/** 导出时把预设引用的库内 VAR 一并复制到 `presets-export/dependencies/` */
+const exportWithDependencies = ref(false)
 const scanned = ref(false)
 const view = ref<'card' | 'table'>('card')
 const sortDesc = ref(true)
@@ -195,6 +198,7 @@ const filtered = computed(() => {
   const q = keyword.value.trim().toLowerCase()
   const list = rows.value.filter((row) => {
     if (dirFilter.value !== 'all' && row.category !== dirFilter.value) return false
+    if (dirPaths.value.size > 0 && !matchesAnyScanDir(row.id)) return false
     if (onlyMissing.value && row.missingDeps === 0) return false
     if (q && !row.name.toLowerCase().includes(q)) return false
     return true
@@ -206,6 +210,52 @@ const filtered = computed(() => {
       : (a.mtime - b.mtime) * dir
   )
 })
+
+// ── 「按目录筛选」（D-39 遗留：原版按物理扫描目录多选） ──────────────
+/** 所有可筛选的扫描目录（相对库根，正斜杠）——类型目录 + 旧版补充目录。 */
+const scanDirs = computed(() => {
+  const out = new Set<string>()
+  for (const list of Object.values(PRESET_SCAN_DIRS)) for (const dir of list) out.add(dir)
+  for (const dir of EXTRA_PRESET_DIRS) out.add(dir)
+  return [...out].sort((a, b) => a.localeCompare(b))
+})
+const dirPaths = ref<Set<string>>(new Set())
+const showDirFilter = ref(false)
+/** 每个扫描目录命中的预设条数（弹窗展示用）。 */
+const scanDirCounts = computed(() => {
+  const counts = new Map<string, number>()
+  for (const row of rows.value) {
+    const normalized = row.id.replace(/\\/g, '/').toLowerCase()
+    for (const dir of scanDirs.value) {
+      if (normalized.includes(`/${dir.toLowerCase()}/`)) {
+        counts.set(dir, (counts.get(dir) ?? 0) + 1)
+      }
+    }
+  }
+  return counts
+})
+
+/** 行是否落在任一已选扫描目录下（空集合 = 不筛选）。 */
+function matchesAnyScanDir(filePath: string): boolean {
+  const normalized = `/${filePath.replace(/\\/g, '/').toLowerCase()}`
+  for (const dir of dirPaths.value) {
+    if (normalized.includes(`/${dir.toLowerCase()}/`)) return true
+  }
+  return false
+}
+
+function toggleDirPath(dir: string): void {
+  const next = new Set(dirPaths.value)
+  if (next.has(dir)) next.delete(dir)
+  else next.add(dir)
+  dirPaths.value = next
+  page.value = 1
+}
+
+function clearDirPaths(): void {
+  dirPaths.value = new Set()
+  page.value = 1
+}
 
 // 原版底部分页：60/页（另有 20/50/100 可选）
 const page = ref(1)
@@ -225,7 +275,7 @@ watch([page, pageCount], () => {
 const paged = computed(() =>
   filtered.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value)
 )
-watch([keyword, dirFilter, onlyMissing, rows, sortDesc], () => {
+watch([keyword, dirFilter, dirPaths, onlyMissing, rows, sortDesc], () => {
   page.value = 1
 })
 
@@ -511,6 +561,10 @@ function selectedPaths(): string[] {
  *
  * 回归：这两个按钮此前**连 `@click` 都没有**，是纯装饰。
  * 现在：选目录 → `preset.copy`（保留同名缩略图）→ 结果提示。
+ *
+ * 勾「带上依赖」时再调 `preset.copyPackages`：把所选预设引用的、库内已装的
+ * VAR 复制到 `<target>/presets-export/dependencies/`（原版
+ * `preset:copy-presets-packages` 的语义，只复制传入文件、不移原库）。
  */
 async function exportSelected(): Promise<void> {
   const paths = selectedPaths()
@@ -525,10 +579,52 @@ async function exportSelected(): Promise<void> {
     } else {
       message.success(t('pages.preset.exportDone', { n: result.copied }))
     }
+    if (exportWithDependencies.value) await exportDependencies(paths, targetDir)
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
     busy.value = null
+  }
+}
+
+/**
+ * 复制所选预设引用的 VAR 到 `presets-export/dependencies/`。
+ *
+ * 依赖清单来自扫描时落库的 `PresetDatabase.basePresetTable.dependencies`
+ * （`creator.packageName:/内部路径` 形态）；按包名主干在库内已安装包里取
+ * 「最高版本」的那个文件——与原版 `getDependencyMatchFromIndex` 同口径。
+ */
+async function exportDependencies(paths: string[], targetDir: string): Promise<void> {
+  const root = appStore.activeGameRoot
+  if (!root) return
+  try {
+    const indexed = await queryPresets(root)
+    const byPath = new Map(indexed.map((row) => [row.filepath.toLowerCase(), row]))
+    const dependencies = new Set<string>()
+    for (const path of paths) {
+      const row = byPath.get(path.toLowerCase())
+      for (const dependency of row?.dependencies ?? []) dependencies.add(dependency)
+    }
+    // 库内已安装的 VAR 绝对路径（取当前库根）
+    const installed = (await queryPackages(root)) as { filePath: string }[]
+    const varFiles = installed.map((row) => row.filePath)
+    const matched = matchDependencyFiles([...dependencies], varFiles)
+    if (matched.length === 0) {
+      message.info(t('pages.preset.exportNoDeps'))
+      return
+    }
+    const exported = await api.preset.copyPackages(matched, targetDir)
+    if (exported) {
+      message.success(t('pages.preset.exportDepsDone', { n: matched.length }))
+    } else {
+      message.warning(t('pages.preset.exportDepsPartial'))
+    }
+  } catch (error) {
+    message.warning(
+      t('pages.preset.exportDepsFailed', {
+        reason: error instanceof Error ? error.message : String(error)
+      })
+    )
   }
 }
 
@@ -654,8 +750,9 @@ const rootOptions = computed(() =>
               <template #icon><NIcon :size="16"><AppIcon name="search" /></NIcon></template>
             </NButton>
           </div>
-          <NButton secondary @click="dirFilter = 'all'">
-            {{ t('pages.preset.filterAllDirs') }}
+          <NButton secondary :aria-label="t('pages.preset.filterByDir')" @click="showDirFilter = true">
+            <template #icon><NIcon :size="15"><AppIcon name="folder" /></NIcon></template>
+            {{ t('pages.preset.filterByDir') }}<template v-if="dirPaths.size > 0">（{{ dirPaths.size }}）</template>
           </NButton>
           <NCheckbox v-model:checked="onlyMissing" class="preset__only-missing">
             {{ t('pages.preset.onlyMissing') }}
@@ -681,6 +778,13 @@ const rootOptions = computed(() =>
 
           <div class="preset__spacer" />
 
+          <NCheckbox
+            v-model:checked="exportWithDependencies"
+            class="preset__export-deps"
+            :disabled="selectedIds.length === 0"
+          >
+            {{ t('pages.preset.exportWithDependencies') }}
+          </NCheckbox>
           <NButton
             secondary
             :loading="busy === 'export'"
@@ -945,6 +1049,30 @@ const rootOptions = computed(() =>
         </div>
       </template>
     </NModal>
+
+    <!-- 按目录筛选（原版按物理扫描目录多选；D-39 遗留项） -->
+    <NModal v-model:show="showDirFilter" preset="card" :title="t('pages.preset.filterByDir')" style="width: 520px">
+      <div class="preset__dir-filter">
+        <p v-if="scanDirs.length === 0" class="preset__missing-more">
+          {{ t('pages.preset.noPresets') }}
+        </p>
+        <label v-for="dir in scanDirs" :key="dir" class="preset__dir-option">
+          <NCheckbox :checked="dirPaths.has(dir)" @update:checked="() => toggleDirPath(dir)" />
+          <span class="preset__dir-path" :title="dir">{{ dir }}</span>
+          <span class="preset__dir-count vt-num">{{ scanDirCounts.get(dir) ?? 0 }}</span>
+        </label>
+      </div>
+      <template #footer>
+        <div class="preset__missing-footer">
+          <NButton size="small" :disabled="dirPaths.size === 0" @click="clearDirPaths">
+            {{ t('pages.preset.clearDirFilter') }}
+          </NButton>
+          <NButton size="small" type="primary" @click="showDirFilter = false">
+            {{ t('common.confirm') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
   </div>
 </template>
 
@@ -1041,6 +1169,11 @@ const rootOptions = computed(() =>
 
 .preset__spacer {
   flex: 1;
+}
+
+/* 导出「带上依赖」开关：与导出按钮同组，贴在它左边 */
+.preset__export-deps {
+  flex: none;
 }
 
 /* 工作台：横向 flex、gap 20px（原版 preset-manage-flex） */
@@ -1391,6 +1524,38 @@ const rootOptions = computed(() =>
   display: flex;
   gap: var(--vt-space-2);
   justify-content: flex-end;
+}
+
+/* 按目录筛选弹窗：每行 目录路径 + 命中条数 */
+.preset__dir-filter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-1);
+  max-height: 420px;
+  overflow: auto;
+}
+
+.preset__dir-option {
+  display: flex;
+  gap: var(--vt-space-3);
+  align-items: center;
+  padding: var(--vt-space-1) 0;
+  font-size: var(--vt-font-size-base);
+}
+
+.preset__dir-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--vt-text-primary);
+}
+
+.preset__dir-count {
+  flex: none;
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
 }
 
 .preset__footer {

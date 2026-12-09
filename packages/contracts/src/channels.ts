@@ -160,6 +160,10 @@ export const CHANNEL = {
   fsCreateSymlink: 'fs.createSymlink',
   fsCreateFolderSymlink: 'fs.createFolderSymlink',
 
+  // ── 按需启动本地同步（link-packages / depend / link-folders） ──────
+  demandSyncLinks: 'demand.syncLinks',
+  demandClearLinks: 'demand.clearLinks',
+
   // ── 下载 ──────────────────────────────────────────────────────────
   downloadGetInfo: 'download.getInfo',
   downloadStart: 'download.start',

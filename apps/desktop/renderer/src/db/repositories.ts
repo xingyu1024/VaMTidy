@@ -2,7 +2,7 @@ import type { CommonFolder, VarPackageInfo } from '@vamtidy/contracts'
 import { parseVarFileName } from '@vamtidy/vam-formats'
 import { api } from '../api'
 import { mapConcurrent } from '../utils/concurrency'
-import { dependencyPackageBaseName } from '../utils/preset-dependencies'
+import { dependencyPackageBaseName, matchDependencyFiles } from '../utils/preset-dependencies'
 import { joinRoot, normalizeWindowsPath } from '../utils/path'
 
 export { joinRoot }
@@ -1288,6 +1288,81 @@ export interface DemandPlanView {
   name: string
   groupId: string
   createdAt: number
+  /** 方案包含的 VAR 文件名；「生成链接」据此建软链 */
+  varNames?: string[]
+}
+
+/** 按需启动同步所需的路径解析结果（相对库根）。 */
+export interface DemandPlanPaths {
+  /** 方案包含的 VAR 绝对路径 */
+  varPaths: string[]
+  /** 这些 VAR 的依赖包绝对路径（已去重，不含方案自身的包） */
+  dependencyPaths: string[]
+  /** 库里找不到对应文件的包名（用于提示） */
+  missingVarNames: string[]
+}
+
+/**
+ * 把「方案里的包名」解析成磁盘路径 + 依赖闭包。
+ *
+ * 与原版 `DemandService.getPlans` 同口径：
+ * - 包名匹配 `basePackageTable.filename`（不含 `.var`）；
+ * - 依赖取 `packageDependencyTable` 的 `dependency` 字段，再按「包名主干 + 最高版本」
+ *   在已装包里找文件；显式版本依赖要求版本 ≥ 要求值。
+ *
+ * 不跨库根查找依赖（原版也只在本库内找；找不到就记缺失）。
+ */
+export async function resolveDemandPlanPaths(
+  root: string,
+  varNames: readonly string[]
+): Promise<DemandPlanPaths> {
+  const db = getPackageDatabase()
+  const [baseRows, depRows] = await Promise.all([
+    db.basePackageTable.toArray(),
+    db.packageDependencyTable.toArray()
+  ])
+  const prefix = root.replace(/\\/g, '/').toLowerCase()
+  const installed = baseRows.filter((row) =>
+    row.filepath.replace(/\\/g, '/').toLowerCase().startsWith(`${prefix}/`)
+  )
+  const byFilename = new Map(installed.map((row) => [row.filename.toLowerCase(), row]))
+  const filesByName = new Map<string, string>()
+  for (const row of installed) {
+    const name = row.filename.toLowerCase()
+    const existing = filesByName.get(name)
+    if (!existing || row.metaCreateTime > (byFilename.get(name)?.metaCreateTime ?? 0)) {
+      filesByName.set(name, row.filepath)
+    }
+  }
+
+  const wanted = new Set(varNames.map((name) => name.replace(/\.var$/i, '').toLowerCase()))
+  const varPaths: string[] = []
+  const missingVarNames: string[] = []
+  for (const name of varNames) {
+    const path = filesByName.get(name.replace(/\.var$/i, '').toLowerCase())
+    if (path) varPaths.push(path)
+    else missingVarNames.push(name)
+  }
+
+  // 依赖闭包：只解析一层（依赖的依赖由 VaM 自己递归，原版同样只建一层）
+  const dependencies = new Set<string>()
+  for (const name of wanted) {
+    for (const row of depRows) {
+      if (row.filename.toLowerCase() === name) dependencies.add(row.dependency)
+    }
+  }
+  const installedNames = new Set(installed.map((row) => row.filename.toLowerCase()))
+  const dependencyPaths: string[] = []
+  for (const dependency of dependencies) {
+    const matched = matchDependencyFiles([dependency], installed.map((row) => row.filepath))
+    for (const path of matched) {
+      const fileName = path.replace(/\\/g, '/').split('/').pop()?.toLowerCase() ?? ''
+      if (wanted.has(fileName.replace(/\.var$/i, ''))) continue
+      if (installedNames.has(fileName)) dependencyPaths.push(path)
+    }
+  }
+
+  return { varPaths, dependencyPaths, missingVarNames }
 }
 
 export async function loadDemand(gameRoot = ''): Promise<{
@@ -1314,7 +1389,10 @@ export async function loadDemand(gameRoot = ''): Promise<{
         id: row.id,
         name: row.name,
         groupId: row.belongGroupId,
-        createdAt: row.createdAt
+        createdAt: row.createdAt,
+        ...(row.includeVarNames && row.includeVarNames.length > 0
+          ? { varNames: row.includeVarNames }
+          : {})
       })),
     usingPlanIds: using.map((row) => row.planId)
   }
@@ -1369,7 +1447,8 @@ export async function saveDemand(
       name: plan.name,
       createdAt: plan.createdAt,
       type: 'manual',
-      belongGroupId: plan.groupId
+      belongGroupId: plan.groupId,
+      ...(plan.varNames && plan.varNames.length > 0 ? { includeVarNames: plan.varNames } : {})
     }))
     if (planRows.length > 0) await db.demandPlanTable.bulkPut(planRows)
     const keepPlans = new Set(planRows.map((row) => row.id))

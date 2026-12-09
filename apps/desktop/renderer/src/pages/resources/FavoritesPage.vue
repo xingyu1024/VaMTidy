@@ -101,11 +101,56 @@ async function load(): Promise<void> {
   try {
     items.value = (await api.pref.allList(prefsDir.value)) as PrefFile[]
     page.value = 1
+    void loadThumbnails()
   } catch {
     items.value = []
   } finally {
     loading.value = false
   }
+}
+
+/**
+ * 引用文件缩略图（alignment-plan A3 遗留第 4 项）。
+ *
+ * 主进程从 `.fav`/`.hide` 路径反推包内缩略图（`pref.getThumbnail`）；
+ * 按当前页并发 4 拉取，翻页再补当前页——4k 库全量拉会把 IPC 压爆。
+ */
+const thumbs = ref<Record<string, string>>({})
+const THUMB_CONCURRENCY = 4
+
+async function loadThumbnails(): Promise<void> {
+  const targets = paged.value.filter((item) => thumbs.value[item.filePath] === undefined)
+  if (targets.length === 0) return
+  let index = 0
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const current = targets[index]
+      index += 1
+      if (!current) return
+      try {
+        const result = (await api.pref.thumbnail(current.filePath)) as {
+          base64: string
+          mime: string
+        } | null
+        thumbs.value = {
+          ...thumbs.value,
+          [current.filePath]: result ? `data:${result.mime};base64,${result.base64}` : ''
+        }
+      } catch {
+        thumbs.value = { ...thumbs.value, [current.filePath]: '' }
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(THUMB_CONCURRENCY, targets.length) }, worker))
+}
+
+/** 翻页 / 筛选变化时补齐当前页缩略图。 */
+watch([page, pageSize, kinds], () => {
+  void loadThumbnails()
+})
+
+function thumbOf(item: PrefFile): string {
+  return thumbs.value[item.filePath] ?? ''
 }
 
 /** 原版「全选」：勾选当前筛选结果的全部引用文件（再点一次清空）。 */
@@ -241,8 +286,18 @@ onMounted(load)
             <span v-if="managing" class="fav-row__check" aria-hidden="true">
               {{ selected.has(item.filePath) ? '☑' : '☐' }}
             </span>
-            <span class="fav-row__icon">
-              <NIcon size="16"><AppIcon name="star" /></NIcon>
+            <!-- 缩略图列（原版有；本仓 2026-12-09 补 pref.getThumbnail 后接上） -->
+            <span class="fav-row__thumb">
+              <img
+                v-if="thumbOf(item)"
+                :src="thumbOf(item)"
+                :alt="item.fileName"
+                loading="lazy"
+                class="fav-row__thumb-img"
+              />
+              <NIcon v-else size="16" class="fav-row__thumb-empty">
+                <AppIcon name="star" />
+              </NIcon>
             </span>
             <span class="fav-row__name" :title="item.filePath">{{ item.fileName }}</span>
             <span class="fav-row__kind">{{ kindLabel(kindOf(item)) }}</span>
@@ -386,6 +441,29 @@ onMounted(load)
   display: flex;
   flex: none;
   align-items: center;
+  color: var(--vt-primary-text);
+}
+
+/* 缩略图列：24×24，缺图时回落到星标图标 */
+.fav-row__thumb {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  overflow: hidden;
+  background: var(--vt-bg-hover);
+  border-radius: var(--vt-radius-xs);
+}
+
+.fav-row__thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.fav-row__thumb-empty {
   color: var(--vt-primary-text);
 }
 

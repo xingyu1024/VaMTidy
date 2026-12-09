@@ -24,6 +24,7 @@ export type LogScope =
   | 'StoreHandler'
   | 'LlmHandler'
   | 'ClassifyHandler'
+  | 'DemandHandler'
   | 'IpcRouter'
 
 export function createLogger(scope: LogScope) {

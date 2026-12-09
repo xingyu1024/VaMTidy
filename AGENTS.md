@@ -71,16 +71,16 @@ apps/desktop/renderer/src/    Vue 3 + Naive UI
   theme/                      tokens.css（深色默认 + 浅色覆盖）· naive.ts
 
 packages/contracts/           IPC 契约唯一事实源
-  src/channels.ts             185 个 handler + 17 个推送事件
+  src/channels.ts             187 个 handler + 17 个推送事件
   src/errors.ts               三段式错误码（14 个）
-  src/store-keys.ts           20 个自主命名配置键
+  src/store-keys.ts           22 个自主命名配置键
   src/routes.ts               3 分区 / 17 叶子菜单表
   src/types.ts                跨层域类型
 
 packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
   src/var-name.ts             VAR 文件名解析 / 格式化 / 版本比较
 
-docs/parity/deviations.md     与 1.2.2 的 50 条刻意差异及理由（D-01…D-50）
+docs/parity/deviations.md     与 1.2.2 的 51 条刻意差异及理由（D-01…D-51）
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
 docs/parity/capability-design.md   付费能力自研设计（P0–P8 已实现）
 docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单 O-1…O-10 全部落地）
@@ -134,7 +134,7 @@ pnpm dist:portable   # 便携版
 | asar 大小 | 152,380,631 B | 文件系统 |
 | asar 总文件数 | 7,062 | 遍历 asar 树 |
 | `dist/` 应用层文件 | 99 | 同上 |
-| IPC handler | **182**（原版；本仓 185，+批量对比取消/服饰批量扫描/变形包列表，D-21/D-41/D-49） | main bundle 内 `ipcMain["handle"]` 字面量 93 + 常量引用 46（去重后） |
+| IPC handler | **182**（原版；本仓 187，+批量对比取消/服饰批量扫描/变形包列表/按需启动同步与清空，D-21/D-41/D-49/D-51） | main bundle 内 `ipcMain["handle"]` 字面量 93 + 常量引用 46（去重后） |
 | 推送事件 | **17**（原版；本仓 16，删 `push.session.expired`，D-27） | preload 内 `ipcRenderer.on` |
 | 业务路由 | **17** 叶子 / 3 分区 | renderer 入口 chunk 的 `menuRouteConfig` |
 | shell 路由 | 5 | 同上（`/loading` `/hello` `/bootstrap-*`） |
@@ -142,7 +142,7 @@ pnpm dist:portable   # 便携版
 | 主进程 logger 域 | 16 | `createLogger("...")` 调用 |
 
 原版基线取自 asar 实测；本仓契约数由 `packages/contracts/tests/contracts.test.ts`
-断言守护（handler 185 / 推送 17）。
+断言守护（handler 187 / 推送 17）。
 
 ## 开发约定
 
@@ -175,9 +175,9 @@ pnpm dist:portable   # 便携版
 
 骨架已完成并可运行，界面已按 1.2.2 实测 CSS 全量重做（U10）：
 
-- **契约**：185 通道 / 17 推送 / 14 错误码 / 20 配置键 / 17 路由，全部有测试守护。
+- **契约**：187 通道 / 17 推送 / 14 错误码 / 22 配置键 / 17 路由，全部有测试守护。
 - **主进程**：18 个 ipc 模块（另有 `index.ts` 注册入口与 `router.ts` 封装），
-  185 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
+  187 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
 - **preload**：白名单桥，**只暴露 `api` 一个命名空间**（D-16；不再透传
   `electron`/`ipcRenderer`/`process.env`）。7 条契约测试守住「无裸字符串通道、
   无 electronAPI 透传」。
@@ -270,7 +270,7 @@ pnpm dist:portable   # 便携版
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **67 个文件 / 497 条单测/契约测试绿、68 条 E2E 绿**、三段构建成功（2026-12-09）。
+  **68 个文件 / 506 条单测/契约测试绿、71 条 E2E 绿**、三段构建成功（2026-12-09）。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、
@@ -290,10 +290,13 @@ pnpm dist:portable   # 便携版
 性别以 `itemType` 为准；缩略图按同名主干配对；变体按 `<vam 主干>_<变体名>` 归属；
 「原文」抽屉经 `var.readText` 读包内文本，1 MB 上限；场景引用按 `internalId`
 匹配（服饰页「场景引用」按钮，存在 / 缺失 / 已关闭三分组）；散装
-`Custom/Clothing` 单独解析。D-25）、
-**按需启动方案管理**（方案/分组落 IndexedDB、已选清单、生成
-`VaM.exe -onDemand="…"` 文本、环境检查走 `system.checkAdmin` 真实探测）、
-**收藏和隐藏引用管理**（`.fav/.hide/.prefs` 列举、类型筛选、分页、
+`Custom/Clothing` 单独解析；**跨包同一 uid 在展示层聚合为一条**（变体并集、
+`packageCount` / `otherPackages`，同包双性别不合并）。D-25）、
+**按需启动方案管理**（方案/分组落 IndexedDB、已选清单、方案包成员选择、
+**生成链接 = 真实本地同步**：`link-packages`/`depend`/`link-folders` 整体重建，
+自动同步/依赖分目录两个开关，并生成 `VaM.exe -onDemand="…"` 文本；
+环境检查走 `system.checkAdmin` / `system.checkNtfs` 真实探测，D-51）、
+**收藏和隐藏引用管理**（`.fav/.hide/.prefs` 列举、类型筛选、分页、缩略图列、
 删除只动引用文件不动 VAR 本体）、
 **合集成员管理**（Var 页批量加入、选择器内联新建合集/分组、合集详情移除，
 关系落 `collectionItemTable`）、
