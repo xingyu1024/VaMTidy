@@ -40,18 +40,44 @@ describe('开始页游戏启动', () => {
     expect(openPath).toHaveBeenCalledWith(join(root, 'VaM (Desktop Mode).bat'))
   })
 
-  it('使用当前库根保存的自定义启动文件', async () => {
+  it('按已保存的启动文件名启动（内置项）', async () => {
     const root = await createRoot()
-    const customPath = join(root, 'CustomLauncher.exe')
-    await writeFile(customPath, '')
+    await writeFile(join(root, 'VaM.exe'), '')
+    await writeFile(join(root, 'VaM (OpenVR).bat'), '')
     const preferences: Record<string, LaunchPreference> = {
-      [root]: { mode: 'custom', customPath }
+      [root]: { fileName: 'VaM (OpenVR).bat', customFiles: [] }
     }
     const openPath = vi.fn().mockResolvedValue('')
 
     await launchGame({ root }, [root], preferences, openPath)
 
-    expect(openPath).toHaveBeenCalledWith(customPath)
+    expect(openPath).toHaveBeenCalledWith(join(root, 'VaM (OpenVR).bat'))
+  })
+
+  it('按已保存的自定义启动文件名启动', async () => {
+    const root = await createRoot()
+    await writeFile(join(root, 'CustomLauncher.exe'), '')
+    const preferences: Record<string, LaunchPreference> = {
+      [root]: { fileName: 'CustomLauncher.exe', customFiles: ['CustomLauncher.exe'] }
+    }
+    const openPath = vi.fn().mockResolvedValue('')
+
+    await launchGame({ root }, [root], preferences, openPath)
+
+    expect(openPath).toHaveBeenCalledWith(join(root, 'CustomLauncher.exe'))
+  })
+
+  it('选择既非内置也非自定义项时退回默认 VaM.exe', async () => {
+    const root = await createRoot()
+    await writeFile(join(root, 'VaM.exe'), '')
+    const preferences: Record<string, LaunchPreference> = {
+      [root]: { fileName: 'Ghost.exe', customFiles: [] }
+    }
+    const openPath = vi.fn().mockResolvedValue('')
+
+    await launchGame({ root }, [root], preferences, openPath)
+
+    expect(openPath).toHaveBeenCalledWith(join(root, 'VaM.exe'))
   })
 
   it('拒绝库根外的启动文件', async () => {

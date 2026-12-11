@@ -1,22 +1,25 @@
 <script setup lang="ts">
 import { computed, h, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
   NButtonGroup,
   NCheckbox,
+  NCheckboxGroup,
   NDataTable,
-  NDropdown,
   NIcon,
   NInput,
   NInputGroup,
   NModal,
   NPagination,
+  NRadio,
+  NRadioGroup,
   NSelect,
+  NSpace,
+  NSwitch,
   NTag,
   NTooltip,
-  useDialog,
   useMessage,
   type DataTableColumns
 } from 'naive-ui'
@@ -26,13 +29,14 @@ import EmptyState from '../../components/common/EmptyState.vue'
 import Skeleton from '../../components/common/Skeleton.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import CollectionPickerModal from '../../components/collection/CollectionPickerModal.vue'
+import PresetSelectModal from '../../components/preset/PresetSelectModal.vue'
 import VarDetailDrawer from '../../components/var/VarDetailDrawer.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import { LruCache } from '../../utils/lru-cache'
 import { mapConcurrent } from '../../utils/concurrency'
 import { joinRoot } from '../../utils/path'
-import type { VarPackageInfo } from '@vamtidy/contracts'
+import { STORE_KEY, type VarPackageInfo } from '@vamtidy/contracts'
 import {
   VAR_CATEGORY_COLORS,
   VAR_CATEGORY_ORDER,
@@ -74,11 +78,70 @@ import { formatBytes } from '../../utils/format'
 
 const { t } = useI18n()
 const router = useRouter()
+const route = useRoute()
 const message = useMessage()
 const appStore = useAppStore()
 
 const loading = ref(false)
+/**
+ * 搜索：原版输入框只做草稿，按回车或点搜索按钮才应用（实测输入 `Monika`
+ * 计数仍是 4150）。点击搜索图标打开「搜索 VAR 文件」弹窗（400 宽），
+ * 里面有输入框、搜索按钮与可清空的搜索历史（`n-list`）。
+ */
 const keyword = ref('')
+const appliedKeyword = ref('')
+const showSearch = ref(false)
+const searchDraft = ref('')
+const searchHistory = ref<string[]>([])
+const SEARCH_HISTORY_KEY = 'varfile.searchHistory'
+const SEARCH_HISTORY_MAX = 10
+
+async function loadSearchHistory(): Promise<void> {
+  try {
+    const stored = (await api.store.get(STORE_KEY.uiState)) as Record<string, unknown> | undefined
+    const list = stored?.[SEARCH_HISTORY_KEY]
+    searchHistory.value = Array.isArray(list)
+      ? list.filter((item): item is string => typeof item === 'string').slice(0, SEARCH_HISTORY_MAX)
+      : []
+  } catch {
+    searchHistory.value = []
+  }
+}
+
+async function saveSearchHistory(next: string[]): Promise<void> {
+  searchHistory.value = next
+  try {
+    const stored = ((await api.store.get(STORE_KEY.uiState)) as Record<string, unknown>) ?? {}
+    await api.store.set(STORE_KEY.uiState, { ...stored, [SEARCH_HISTORY_KEY]: next })
+  } catch {
+    // 历史只是便利项，写失败不影响搜索
+  }
+}
+
+/** 应用搜索词：列表与计数立即更新，并落一条历史（去重后置顶）。 */
+async function applySearch(value: string): Promise<void> {
+  const term = String(value ?? '').trim()
+  appliedKeyword.value = term
+  keyword.value = term
+  if (term && !searchHistory.value.includes(term)) {
+    await saveSearchHistory([term, ...searchHistory.value].slice(0, SEARCH_HISTORY_MAX))
+  }
+}
+
+function openSearch(): void {
+  searchDraft.value = appliedKeyword.value
+  showSearch.value = true
+  void loadSearchHistory()
+}
+
+function submitSearch(): void {
+  void applySearch(searchDraft.value)
+  showSearch.value = false
+}
+
+function clearSearchHistory(): void {
+  void saveSearchHistory([])
+}
 interface VarRow extends VarPackageInfo {
   parsingStatus: string
 }
@@ -90,7 +153,7 @@ const packages = ref<VarRow[]>([])
  * - `list`：表格（缩略图/名称/类型/大小/状态/依赖数量/被需要/创建时间）
  */
 type ViewMode = 'info' | 'grid' | 'list'
-const view = ref<ViewMode>('list')
+const view = ref<ViewMode>('info')
 /** 上次同步摘要：失败包数、删除数等，显示在工具条里（不静默） */
 const lastSync = ref<LibrarySyncSummary | null>(null)
 
@@ -128,20 +191,23 @@ function normalizeCategory(value: string | undefined): VarCategory {
   return value && KNOWN_CATEGORIES.has(value) ? (value as VarCategory) : 'other'
 }
 
-const filtered = computed(() =>
-  filterVarRows(packages.value, {
-    keyword: keyword.value,
+const filtered = computed(() => {
+  const base = filterVarRows(packages.value, {
+    keyword: appliedKeyword.value,
     dir: dirFilter.value,
     dirOf: relDir,
-    collectionItems: activeCollection.value ? new Set(activeCollection.value.items) : null,
+    collectionItems: activeCollectionItems.value,
     favoriteFilter: favoriteFilter.value,
     hiddenFilter: hiddenFilter.value,
-    abnormalOnly: abnormalOnly.value,
-    contentTypes: typeFilter.value,
+    abnormalOnly: fileStatus.value === 'abnormal',
+    categories: typeFilter.value,
+    excludeCategories: excludeTypes.value,
     favorites: favoriteNames.value,
     hidden: hiddenNames.value
   })
-)
+  if (!selectedOnly.value) return base
+  return base.filter((row) => selected.value.has(row.fileName))
+})
 
 // 左侧资源库目录树（原版 varfile 左栏）：按 AddonPackages 下相对目录聚合。
 const dirFilter = ref('')
@@ -164,10 +230,17 @@ function relDir(filePath: string): string {
 // 与 PackageDatabase，不新增 IPC 通道。
 const collections = ref<CollectionView[]>([])
 const collectionGroups = ref<CollectionGroupView[]>([])
-const collectionFilter = ref('')
-const activeCollection = computed(
-  () => collections.value.find((collection) => collection.id === collectionFilter.value) ?? null
-)
+const collectionFilter = ref<string[]>([])
+/** 选中合集的成员并集；空数组表示不按合集筛选（原版是多选 select）。 */
+const activeCollectionItems = computed<Set<string> | null>(() => {
+  if (collectionFilter.value.length === 0) return null
+  const items = new Set<string>()
+  for (const collection of collections.value) {
+    if (!collectionFilter.value.includes(collection.id)) continue
+    for (const item of collection.items) items.add(item)
+  }
+  return items
+})
 const collectionOptions = computed(() =>
   collections.value.map((collection) => {
     const group = collectionGroups.value.find((item) => item.id === collection.groupId)
@@ -180,30 +253,39 @@ const collectionOptions = computed(() =>
 
 const favoriteFilter = ref<FavoriteFilter>('all')
 const hiddenFilter = ref<HiddenFilter>('all')
-const abnormalOnly = ref(false)
+const fileStatus = ref<'all' | 'normal' | 'abnormal'>('all')
 const typeFilter = ref<string[]>([])
+/** 排除类型（原版「排除类型」多选）：命中即排除。 */
+const excludeTypes = ref<string[]>([])
 const showAdvanced = ref(false)
 
-const typeOptions = computed(() => {
-  const types = new Set<string>()
-  for (const pkg of packages.value) for (const type of pkg.contentTypes) types.add(type)
-  return [...types].sort((a, b) => a.localeCompare(b)).map((type) => ({ label: type, value: type }))
-})
+/**
+ * 「筛选类型 / 排除类型」的选项：原版实测固定 7 项、顺序固定、**没有「其他」**
+ * （CDP: ["外观","服饰","发型","场景","插件","姿势","资产"]），筛的是展示分类
+ * `basePackageTable.category`，不是 contentList 的顶层词（`Custom` / `Saves`）。
+ */
+const typeOptions = computed(() =>
+  VAR_CATEGORY_ORDER.filter((category) => category !== 'other').map((category) => ({
+    label: t(`pages.varfile.categories.${category}`),
+    value: category
+  }))
+)
 
 const activeFilterCount = computed(
   () =>
     (favoriteFilter.value !== 'all' ? 1 : 0) +
     (hiddenFilter.value !== 'all' ? 1 : 0) +
-    (abnormalOnly.value ? 1 : 0) +
-    (typeFilter.value.length > 0 ? 1 : 0)
+    (fileStatus.value !== 'all' ? 1 : 0) +
+    (typeFilter.value.length > 0 ? 1 : 0) +
+    (excludeTypes.value.length > 0 ? 1 : 0)
 )
 
 /** 任一筛选（含搜索词与目录）生效时才出现复位按钮——原版无此按钮，避免常驻多一个控件。 */
 const hasActiveFilters = computed(
   () =>
     activeFilterCount.value > 0 ||
-    collectionFilter.value !== '' ||
-    keyword.value !== '' ||
+    collectionFilter.value.length > 0 ||
+    appliedKeyword.value !== '' ||
     dirFilter.value !== ''
 )
 
@@ -219,17 +301,24 @@ const hiddenOptions = computed(() => [
   { label: t('pages.varfile.filters.visible'), value: 'visible' }
 ])
 
+const fileStatusOptions = computed(() => [
+  { label: t('pages.varfile.filters.all'), value: 'all' },
+  { label: t('pages.varfile.filters.abnormalOnlyStatus'), value: 'abnormal' }
+])
+
 function clearAdvancedFilters(): void {
   favoriteFilter.value = 'all'
   hiddenFilter.value = 'all'
-  abnormalOnly.value = false
+  fileStatus.value = 'all'
   typeFilter.value = []
+  excludeTypes.value = []
 }
 
 function clearAllFilters(): void {
   clearAdvancedFilters()
-  collectionFilter.value = ''
+  collectionFilter.value = []
   keyword.value = ''
+  appliedKeyword.value = ''
   dirFilter.value = ''
 }
 
@@ -411,8 +500,20 @@ async function toggleFavorite(pkg: VarPackageInfo): Promise<void> {
   }
 }
 
-/** 选中集：仅当前页的卡片/表格选择（原版勾选后右侧出现批量操作条）。 */
+/** 选中集：仅当前页的卡片/表格选择（原版勾选后工具栏出现「清空 / 查看已选的 N 个文件」）。 */
 const selected = ref<Set<string>>(new Set())
+/** 当前页是否已经全选（原版「全选」按钮变主色浅底）。 */
+const pageAllSelected = computed(
+  () => paged.value.length > 0 && paged.value.every((pkg) => selected.value.has(pkg.fileName))
+)
+/** 「查看已选的 N 个文件」：只看勾选结果，再次点击或清空选择即退出。 */
+const selectedOnly = ref(false)
+watch(
+  () => selected.value.size,
+  (size) => {
+    if (size === 0) selectedOnly.value = false
+  }
+)
 
 function toggleSelect(pkg: VarPackageInfo): void {
   const next = new Set(selected.value)
@@ -461,48 +562,40 @@ async function refreshCollections(): Promise<void> {
     const data = await loadCollections()
     collections.value = data.collections
     collectionGroups.value = data.groups
-    if (
-      collectionFilter.value &&
-      !data.collections.some((item) => item.id === collectionFilter.value)
-    ) {
-      collectionFilter.value = ''
-    }
+    collectionFilter.value = collectionFilter.value.filter((id) =>
+      data.collections.some((item) => item.id === id)
+    )
   } catch {
     // 合集库暂时读不到时不影响 VAR 列表；筛选下拉保持空。
   }
 }
 
-/** 从预设文件解析依赖，并选中库内匹配的 VAR（同 base 取最新版本）。 */
+/** 从预设选择：弹窗勾选预设 → 解析依赖 → 自动勾选库内匹配的 VAR。 */
 const scanningPreset = ref(false)
+const showPresetSelect = ref(false)
 
-async function selectFromPreset(): Promise<void> {
-  const picked = await api.path.selectFile([
-    { name: 'Preset', extensions: ['vap', 'json'] },
-    { name: 'All', extensions: ['*'] }
-  ])
-  if (!picked) return
+async function applyPresetSelection(paths: string[]): Promise<void> {
+  if (paths.length === 0) return
   scanningPreset.value = true
   let sessionId = ''
   try {
-    const begun = await api.capsule.presetDepsBegin([picked])
+    const begun = await api.capsule.presetDepsBegin(paths)
     sessionId = begun?.sessionId ?? ''
     if (!sessionId) {
       message.error(t('pages.varfile.presetSessionFailed'))
       return
     }
-    const result = await api.capsule.presetDepsGet(sessionId, picked)
-    const dependencies = result?.dependencies ?? []
-    const matched = matchPresetDependencies(dependencies, packages.value)
+    const dependencies = new Set<string>()
+    await mapConcurrent(paths, 3, async (file) => {
+      const result = await api.capsule.presetDepsGet(sessionId, file)
+      for (const dependency of result?.dependencies ?? []) dependencies.add(dependency)
+    })
+    const matched = matchPresetDependencies([...dependencies], packages.value)
     selected.value = new Set(matched.files)
     if (matched.files.length === 0) {
-      message.warning(t('pages.varfile.presetNoMatch', { n: dependencies.length }))
+      message.warning(t('pages.varfile.presetNoMatch', { n: dependencies.size }))
     } else {
-      message.success(
-        t('pages.varfile.presetSelected', {
-          n: matched.files.length,
-          missing: matched.missing.length
-        })
-      )
+      message.success(t('pages.varfile.presetAutoSelected', { n: matched.files.length }))
     }
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
@@ -512,10 +605,19 @@ async function selectFromPreset(): Promise<void> {
   }
 }
 
-/** 导出：复制到用户选择的目录；可选把已索引的依赖闭包一起带上。 */
+/**
+ * 导出所选包（原版 `ExportPackages`，480×370）。
+ *
+ * 原版字段：操作方式（复制到 / 移动到）、目标路径（输入框 + 选择…）、
+ * 同名文件处理（覆盖 / 跳过开关 + 当前策略说明）、取消 / 开始复制。
+ * 「带上依赖」是本仓扩展选项（原版没有），保留在弹窗内。
+ */
 const showExport = ref(false)
 const exportWithDependencies = ref(false)
 const exporting = ref(false)
+const exportMode = ref<'copy' | 'move'>('copy')
+const exportTarget = ref('')
+const exportOverwrite = ref(false)
 
 function openExport(): void {
   if (selected.value.size === 0) {
@@ -523,6 +625,11 @@ function openExport(): void {
     return
   }
   showExport.value = true
+}
+
+async function pickExportTarget(): Promise<void> {
+  const folder = (await api.path.selectFolder()) as string | null
+  if (typeof folder === 'string' && folder) exportTarget.value = folder
 }
 
 async function expandWithDependencies(
@@ -533,6 +640,10 @@ async function expandWithDependencies(
 
 async function exportSelected(): Promise<void> {
   if (exporting.value || selected.value.size === 0) return
+  if (!exportTarget.value.trim()) {
+    message.warning(t('pages.varfile.exportTargetRequired'))
+    return
+  }
   exporting.value = true
   try {
     const expanded = exportWithDependencies.value
@@ -546,7 +657,9 @@ async function exportSelected(): Promise<void> {
       message.warning(t('pages.varfile.exportNoFiles'))
       return
     }
-    const result = (await api.fs.exportFiles(items)) as {
+    const result = (await (exportMode.value === 'move'
+      ? api.fs.moveFilesToFolder(items, exportOverwrite.value, exportTarget.value)
+      : api.fs.exportFiles(items, exportOverwrite.value, exportTarget.value))) as {
       done: number
       skipped: number
       aborted: boolean
@@ -601,43 +714,60 @@ async function openGameRoot(): Promise<void> {
   }
 }
 
-/** 批量删除（原版工具栏最后一颗按钮）：二次确认后逐项删除，失败项保留在列表。 */
-const dialog = useDialog()
+/**
+ * 批量删除（原版 `BatchDeleteDialog`，500×248 卡片弹窗）：
+ * 已选 N 个包 / 「删除所选包的依赖」开关（只删没被其他资源需要的依赖）/
+ * 「将要删除 N 个包，是否确认？」+ 确认删除 / 取消。
+ */
+const showDelete = ref(false)
+const deleteWithDeps = ref(false)
 
 function confirmDeleteSelected(): void {
   if (selected.value.size === 0) {
     message.warning(t('pages.varfile.toolbar.deleteEmpty'))
     return
   }
+  deleteWithDeps.value = false
+  showDelete.value = true
+}
+
+async function runDelete(): Promise<void> {
   const targets = packages.value.filter((pkg) => selected.value.has(pkg.fileName))
-  const bytes = targets.reduce((sum, pkg) => sum + pkg.size, 0)
-  dialog.warning({
-    title: t('pages.varfile.toolbar.deleteTitle'),
-    content: t('pages.varfile.toolbar.deleteConfirm', {
-      n: targets.length,
-      size: formatBytes(bytes)
-    }),
-    positiveText: t('common.delete'),
-    negativeText: t('common.cancel'),
-    autoFocus: false,
-    onPositiveClick: async () => {
-      const results = (await api.fs.deleteFilesDetailed(targets.map((pkg) => pkg.filePath))) as {
-        path: string
-        ok: boolean
-        missing?: boolean
-        reason?: string
-      }[]
-      const removed = new Set(results.filter((row) => row.ok || row.missing).map((row) => row.path))
-      const failed = results.filter((row) => !row.ok && !row.missing).length
-      packages.value = packages.value.filter((pkg) => !removed.has(pkg.filePath))
-      selected.value = new Set()
-      if (failed > 0) {
-        message.warning(t('pages.varfile.toolbar.deletePartial', { deleted: removed.size, failed }))
-      } else {
-        message.success(t('pages.varfile.toolbar.deleteDone', { n: removed.size }))
-      }
+  if (targets.length === 0) return
+  // 「删除所选包的依赖」：只删既被选中、又没有被其他保留包需要的包（原版描述）
+  let paths = targets.map((pkg) => pkg.filePath)
+  if (deleteWithDeps.value) {
+    const kept = packages.value.filter((pkg) => !selected.value.has(pkg.fileName))
+    const dependencyMap = await queryPackageDependencies(kept.map((pkg) => pkg.fileName))
+    const requiredByKept = new Set<string>()
+    for (const deps of dependencyMap.values()) {
+      for (const dep of deps) requiredByKept.add(dep.toLowerCase())
     }
-  })
+    paths = targets
+      .filter((pkg) => !requiredByKept.has(`${pkg.creator}.${pkg.packageName}`.toLowerCase()))
+      .map((pkg) => pkg.filePath)
+  }
+  if (paths.length === 0) {
+    showDelete.value = false
+    message.info(t('pages.varfile.toolbar.deleteNothing'))
+    return
+  }
+  const results = (await api.fs.deleteFilesDetailed(paths)) as {
+    path: string
+    ok: boolean
+    missing?: boolean
+    reason?: string
+  }[]
+  const removed = new Set(results.filter((row) => row.ok || row.missing).map((row) => row.path))
+  const failed = results.filter((row) => !row.ok && !row.missing).length
+  packages.value = packages.value.filter((pkg) => !removed.has(pkg.filePath))
+  selected.value = new Set()
+  showDelete.value = false
+  if (failed > 0) {
+    message.warning(t('pages.varfile.toolbar.deletePartial', { deleted: removed.size, failed }))
+  } else {
+    message.success(t('pages.varfile.toolbar.deleteDone', { n: removed.size }))
+  }
 }
 
 /**
@@ -651,14 +781,129 @@ const sortField = ref<SortField>('createTime')
 const sortDesc = ref(true)
 
 /** 原版「···」溢出菜单：依赖优先级设置 + 重新同步索引。 */
-const moreActions = computed(() => [
-  { label: t('pages.varfile.toolbar.dependencyPriority'), key: 'priority' },
-  { label: t('common.refresh'), key: 'refresh', disabled: !appStore.activeGameRoot }
+/**
+ * 「设置到…」（原版 `MoveToCollection`，450×562）：把选中的包批量加入/移除
+ * 「隐藏列表 / 收藏列表」旁车。语义与收藏星标完全一致，只是批量入口。
+ */
+const showSetTo = ref(false)
+const setToList = ref<'hide' | 'fav'>('hide')
+const setToAction = ref<'add' | 'remove'>('add')
+const setToTypes = ref<string[]>(['scene'])
+const setToBusy = ref(false)
+
+function openSetTo(): void {
+  if (selected.value.size === 0) {
+    message.warning(t('pages.varfile.selection.empty'))
+    return
+  }
+  showSetTo.value = true
+}
+
+/** 原版「选择操作范围」只列场景/服饰/发型，按包的 contentTypes 判定。 */
+const setToTypeOptions = computed(() => [
+  { label: t('pages.varfile.categories.scene'), value: 'scene' },
+  { label: t('pages.varfile.categories.clothes'), value: 'clothes' },
+  { label: t('pages.varfile.categories.hair'), value: 'hair' }
 ])
 
-function onMoreAction(key: string): void {
-  if (key === 'priority') showAdvanced.value = true
-  else if (key === 'refresh') void scan()
+function setToMatches(pkg: VarRow): boolean {
+  if (setToTypes.value.length === 0) return true
+  return setToTypes.value.some(
+    (type) => normalizeCategory(pkg.category) === type || pkg.contentTypes.includes(type)
+  )
+}
+
+async function runSetTo(): Promise<void> {
+  if (setToBusy.value || !prefsDir.value) return
+  const targets = packages.value
+    .filter((pkg) => selected.value.has(pkg.fileName) && setToMatches(pkg))
+    .map((pkg) => pkg.fileName)
+  if (targets.length === 0) {
+    message.warning(t('pages.varfile.setTo.nothing'))
+    return
+  }
+  setToBusy.value = true
+  try {
+    const on = setToAction.value === 'add'
+    const kind: 'fav' | 'hide' = setToList.value
+    if (on) await api.pref.setList(prefsDir.value, targets, kind, true)
+    else await api.pref.removeList(prefsDir.value, targets, kind)
+    // 立即刷新本页的收藏/隐藏集合，筛选与星标都跟上
+    await loadPrefs()
+    showSetTo.value = false
+    message.success(
+      t(on ? 'pages.varfile.setTo.done' : 'pages.varfile.setTo.removed', { n: targets.length })
+    )
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    setToBusy.value = false
+  }
+}
+
+/**
+ * 「设置依赖获取优先级」（原版工具栏 `···` 位置就是这颗按钮，不是溢出菜单）。
+ *
+ * 原版弹窗 600×251：一句说明 + 目录优先级列表（每行目录名 + 完整路径 +
+ * 上移/下移两颗按钮）+ 取消/保存。原版只列 `AddonPackages` 一个目录，
+ * 本仓按库根下的实际目录列全部候选。
+ */
+const showPriority = ref(false)
+const priorityDirs = ref<string[]>([])
+const prioritySaving = ref(false)
+
+/**
+ * 原版列表里的每一项是一个 `AddonPackages` 目录（同名文件按此顺序取）。
+ * 本仓支持多库根，所以按库根列各自的 `AddonPackages`；保存的是完整路径。
+ */
+async function loadPriorityDirs(): Promise<void> {
+  const roots = appStore.gameRoots
+  if (roots.length === 0) {
+    priorityDirs.value = []
+    return
+  }
+  const all = roots.map((root) => joinRoot(root, 'AddonPackages'))
+  try {
+    const stored = (await api.store.get(STORE_KEY.dependencyPathPriority)) as unknown
+    const saved = Array.isArray(stored)
+      ? stored.filter((item): item is string => typeof item === 'string')
+      : []
+    const lower = (value: string) => value.replace(/\//g, '\\').toLowerCase()
+    const savedLower = new Set(saved.map(lower))
+    priorityDirs.value = [
+      ...saved.filter((path) => all.some((item) => lower(item) === lower(path))),
+      ...all.filter((item) => !savedLower.has(lower(item)))
+    ]
+  } catch {
+    priorityDirs.value = all
+  }
+}
+
+function openPriority(): void {
+  showPriority.value = true
+  void loadPriorityDirs()
+}
+
+/** 列表主文案：目录名（原版第一行 `AddonPackages`；多库根时同名，靠第二行路径区分）。 */
+const PRIORITY_ENTRY_NAME = 'AddonPackages'
+
+function movePriority(index: number, delta: number): void {
+  const next = [...priorityDirs.value]
+  const target = index + delta
+  if (target < 0 || target >= next.length) return
+  ;[next[index], next[target]] = [next[target], next[index]]
+  priorityDirs.value = next
+}
+
+async function savePriority(): Promise<void> {
+  if (prioritySaving.value) return
+  prioritySaving.value = true
+  try {
+    await api.store.set(STORE_KEY.dependencyPathPriority, [...priorityDirs.value])
+    showPriority.value = false
+  } finally {
+    prioritySaving.value = false
+  }
 }
 
 const viewOptions = computed<{ value: ViewMode; icon: string; label: string }[]>(() => [
@@ -712,13 +957,15 @@ const paged = computed(() =>
 watch(
   [
     keyword,
+    appliedKeyword,
     packages,
     dirFilter,
     collectionFilter,
     favoriteFilter,
     hiddenFilter,
-    abnormalOnly,
+    fileStatus,
     typeFilter,
+    excludeTypes,
     sortField,
     sortDesc
   ],
@@ -805,7 +1052,7 @@ const columns = computed<DataTableColumns<VarRow>>(
       {
         title: t('pages.varfile.columns.name'),
         key: 'fileName',
-        minWidth: 300,
+        width: 322,
         ellipsis: { tooltip: true },
         render: (row) =>
           h('span', null, [
@@ -994,6 +1241,15 @@ async function scan(force = false): Promise<void> {
 
 /** 进页面就加载：原版是列表页，不该要求用户先点「刷新」。 */
 onMounted(() => {
+  // 统计页「查看全部异常包 →」：`/resources/varfile?filterAbnormal=true`
+  const abnormalQuery = route.query.filterAbnormal
+  if (
+    abnormalQuery === 'true' ||
+    (Array.isArray(abnormalQuery) && abnormalQuery.includes('true'))
+  ) {
+    fileStatus.value = 'abnormal'
+    showAdvanced.value = true
+  }
   void refreshCollections()
   if (appStore.activeGameRoot) void scan()
 })
@@ -1090,23 +1346,28 @@ watch(
         <Panel class="var-page__toolbar">
           <div class="var-page__toolbar-inner">
             <div class="var-page__toolbar-row">
+              <!-- 原版：输入框是草稿，回车或点搜索按钮才应用；点按钮同时打开搜索弹窗 -->
               <NInputGroup class="var-page__search">
                 <NInput
                   v-model:value="keyword"
                   :placeholder="t('common.search')"
                   :input-props="{ 'aria-label': t('common.search') }"
                   clearable
+                  @keydown.enter="applySearch(keyword)"
                 />
-                <NButton :aria-label="t('common.search')">
+                <NButton :aria-label="t('common.search')" @click="openSearch">
                   <template #icon
                     ><NIcon :size="16"><AppIcon name="search" /></NIcon
                   ></template>
                 </NButton>
               </NInputGroup>
 
+              <!-- 原版「筛选合集」是多选 select（可同时按多个合集的并集过滤） -->
               <NSelect
                 v-model:value="collectionFilter"
+                multiple
                 clearable
+                max-tag-count="responsive"
                 class="var-page__collection-filter"
                 :options="collectionOptions"
                 :disabled="collectionOptions.length === 0"
@@ -1117,7 +1378,7 @@ watch(
                 {{ t('pages.varfile.advancedFilter') }}
               </NButton>
 
-              <NButton :loading="scanningPreset" @click="selectFromPreset">
+              <NButton :loading="scanningPreset" @click="showPresetSelect = true">
                 <template #icon
                   ><NIcon :size="15"><AppIcon name="presetDots" /></NIcon
                 ></template>
@@ -1129,7 +1390,7 @@ watch(
                 <template #trigger>
                   <NButton
                     class="var-page__icon-btn"
-                    :aria-label="t('pages.varfile.clearFilters')"
+                    :aria-label="t('pages.varfile.clearFiltersAll')"
                     @click="clearAllFilters"
                   >
                     <template #icon
@@ -1137,14 +1398,20 @@ watch(
                     ></template>
                   </NButton>
                 </template>
-                {{ t('pages.varfile.clearFilters') }}
+                {{ t('pages.varfile.clearFiltersAll') }}
               </NTooltip>
             </div>
 
             <div class="var-page__toolbar-row">
               <!-- 原版行 2 左：全选 / 反选 / 清除选择（图标）三键一体 -->
               <NButtonGroup>
-                <NButton :disabled="paged.length === 0" @click="toggleAll">
+                <!-- 原版：全选在当前页全选后变主色浅底（primary + secondary） -->
+                <NButton
+                  :type="pageAllSelected ? 'primary' : 'default'"
+                  :secondary="pageAllSelected"
+                  :disabled="paged.length === 0"
+                  @click="toggleAll"
+                >
                   <template #icon
                     ><NIcon :size="15"><AppIcon name="selectCircle" /></NIcon
                   ></template>
@@ -1168,6 +1435,16 @@ watch(
                 </NButton>
               </NButtonGroup>
 
+              <!-- 原版已选条：有勾选时抽出「清空」和「查看已选的 N 个文件」 -->
+              <template v-if="selected.size > 0">
+                <NButton size="medium" @click="selected = new Set()">
+                  {{ t('pages.varfile.selection.clear') }}
+                </NButton>
+                <NButton size="medium" type="primary" secondary @click="selectedOnly = true">
+                  {{ t('pages.varfile.selection.viewSelected', { n: selected.size }) }}
+                </NButton>
+              </template>
+
               <div class="var-page__toolbar-spacer" />
 
               <!-- 原版行 2 右：带上依赖 + 「···」，再一组 导出 / 加号 / 合集 / 删除 -->
@@ -1183,14 +1460,21 @@ watch(
                   ></template>
                   {{ t('pages.varfile.toolbar.withDependencies') }}
                 </NButton>
-                <!-- 原版「···」溢出菜单：收纳低频动作（依赖优先级设置、刷新索引） -->
-                <NDropdown trigger="click" :options="moreActions" @select="onMoreAction">
-                  <NButton class="var-page__icon-btn" :aria-label="t('pages.varfile.toolbar.more')">
-                    <template #icon
-                      ><NIcon :size="15"><AppIcon name="more" /></NIcon
-                    ></template>
-                  </NButton>
-                </NDropdown>
+                <!-- 原版第 5 颗按钮就是「设置依赖获取优先级」（省略号图标），不是溢出菜单 -->
+                <NTooltip trigger="hover" :delay="250">
+                  <template #trigger>
+                    <NButton
+                      class="var-page__icon-btn"
+                      :aria-label="t('pages.varfile.toolbar.dependencyPriority')"
+                      @click="openPriority"
+                    >
+                      <template #icon
+                        ><NIcon :size="15"><AppIcon name="more" /></NIcon
+                      ></template>
+                    </NButton>
+                  </template>
+                  {{ t('pages.varfile.toolbar.dependencyPriority') }}
+                </NTooltip>
               </NButtonGroup>
 
               <NButtonGroup>
@@ -1208,6 +1492,23 @@ watch(
                     </NButton>
                   </template>
                   {{ t('pages.varfile.toolbar.export') }}
+                </NTooltip>
+
+                <!-- 原版第 3 颗：「设置到…」= 批量写入隐藏/收藏旁车 -->
+                <NTooltip trigger="hover" :delay="250">
+                  <template #trigger>
+                    <NButton
+                      class="var-page__icon-btn"
+                      :disabled="selected.size === 0"
+                      :aria-label="t('pages.varfile.toolbar.moveTo')"
+                      @click="openSetTo"
+                    >
+                      <template #icon
+                        ><NIcon :size="15"><AppIcon name="addCircle" /></NIcon
+                      ></template>
+                    </NButton>
+                  </template>
+                  {{ t('pages.varfile.toolbar.moveTo') }}
                 </NTooltip>
 
                 <NTooltip trigger="hover" :delay="250">
@@ -1230,22 +1531,6 @@ watch(
                   <template #trigger>
                     <NButton
                       class="var-page__icon-btn"
-                      :aria-label="t('pages.varfile.toolbar.manageCollections')"
-                      @click="router.push('/resources/collection')"
-                    >
-                      <template #icon
-                        ><NIcon :size="15"><AppIcon name="collection" /></NIcon
-                      ></template>
-                    </NButton>
-                  </template>
-                  {{ t('pages.varfile.toolbar.manageCollections') }}
-                </NTooltip>
-
-                <NTooltip trigger="hover" :delay="250">
-                  <template #trigger>
-                    <NButton
-                      class="var-page__icon-btn"
-                      type="error"
                       :disabled="selected.size === 0"
                       :aria-label="t('pages.varfile.toolbar.batchDelete')"
                       @click="confirmDeleteSelected"
@@ -1292,26 +1577,31 @@ watch(
                 </NButton>
               </NButtonGroup>
 
-              <NInputGroup class="var-page__sort-group">
-                <NSelect
-                  :value="sortField"
-                  size="small"
-                  class="var-page__sort"
-                  :options="sortOptions"
-                  :aria-label="t('pages.varfile.sort.label')"
-                  @update:value="setSortField"
-                />
-                <NButton
-                  size="small"
-                  :aria-label="t('pages.varfile.sort.toggle')"
-                  :title="t('pages.varfile.sort.toggle')"
-                  @click="sortDesc = !sortDesc"
-                >
-                  <template #icon
-                    ><NIcon :size="18"><AppIcon :name="sortDesc ? 'sortDesc' : 'sortAsc'" /></NIcon
-                  ></template>
-                </NButton>
-              </NInputGroup>
+              <!-- 原版：排序下拉 100 宽 + 独立 38 宽升降序按钮（中间 8px） -->
+              <NSelect
+                :value="sortField"
+                size="small"
+                class="var-page__sort"
+                :options="sortOptions"
+                :aria-label="t('pages.varfile.sort.label')"
+                @update:value="setSortField"
+              />
+              <NTooltip trigger="hover" :delay="250">
+                <template #trigger>
+                  <NButton
+                    size="small"
+                    class="var-page__sort-order"
+                    :aria-label="t('pages.varfile.sort.toggle')"
+                    @click="sortDesc = !sortDesc"
+                  >
+                    <template #icon
+                      ><NIcon :size="18"
+                        ><AppIcon :name="sortDesc ? 'sortDesc' : 'sortAsc'" /></NIcon
+                    ></template>
+                  </NButton>
+                </template>
+                {{ sortDesc ? t('pages.varfile.sort.descHint') : t('pages.varfile.sort.ascHint') }}
+              </NTooltip>
 
               <NButton
                 size="small"
@@ -1407,7 +1697,9 @@ watch(
                     class="var-info-card__check"
                     @click.stop
                     @update:checked="toggleSelect(pkg)"
-                  />
+                  >
+                    {{ t('pages.varfile.selection.selectLabel') }}
+                  </NCheckbox>
                   <dl class="var-info-card__meta">
                     <div class="var-info-card__row">
                       <dt>{{ t('pages.varfile.columns.dependenciesCount') }}</dt>
@@ -1515,6 +1807,43 @@ watch(
       </section>
     </div>
 
+    <!-- 搜索 VAR 文件（原版 400 宽）：输入框 + 搜索 + 可清空的搜索历史 -->
+    <NModal
+      v-model:show="showSearch"
+      preset="card"
+      :title="t('pages.varfile.search.title')"
+      style="width: 400px"
+    >
+      <div class="var-search">
+        <NInputGroup>
+          <NInput
+            v-model:value="searchDraft"
+            :placeholder="t('pages.varfile.search.placeholder')"
+            clearable
+            @keydown.enter="submitSearch"
+          />
+          <NButton @click="submitSearch">{{ t('pages.varfile.search.submit') }}</NButton>
+        </NInputGroup>
+
+        <template v-if="searchHistory.length > 0">
+          <div class="var-search__head">
+            <span class="var-search__label">{{ t('pages.varfile.search.history') }}</span>
+            <NButton size="small" @click="clearSearchHistory">
+              {{ t('pages.varfile.search.clear') }}
+            </NButton>
+          </div>
+          <ul class="var-search__list">
+            <li v-for="term in searchHistory" :key="term">
+              <button type="button" class="var-search__item" @click="applySearch(term)">
+                {{ term }}
+              </button>
+            </li>
+          </ul>
+        </template>
+        <p v-else class="var-search__empty">{{ t('pages.varfile.search.empty') }}</p>
+      </div>
+    </NModal>
+
     <!-- 高级筛选（D-24）：收藏/隐藏/异常/内容类型；条件即时生效 -->
     <NModal
       v-model:show="showAdvanced"
@@ -1522,67 +1851,261 @@ watch(
       :title="t('pages.varfile.filters.title')"
       style="width: 520px"
     >
+      <!-- 原版 520×360：筛选类型 / 排除类型（多选）+ 用户偏好（收藏/隐藏/文件状态三列） -->
       <div class="var-filter-form">
-        <label class="var-filter-form__field">
-          <span>{{ t('pages.varfile.filters.favorite') }}</span>
-          <NSelect v-model:value="favoriteFilter" size="small" :options="favoriteOptions" />
-        </label>
-        <label class="var-filter-form__field">
-          <span>{{ t('pages.varfile.filters.hidden') }}</span>
-          <NSelect v-model:value="hiddenFilter" size="small" :options="hiddenOptions" />
-        </label>
         <label class="var-filter-form__field var-filter-form__field--wide">
-          <span>{{ t('pages.varfile.filters.type') }}</span>
+          <span class="var-filter-form__label">{{ t('pages.varfile.toolbar.filterType') }}</span>
           <NSelect
             v-model:value="typeFilter"
-            size="small"
             multiple
             clearable
             :options="typeOptions"
-            :placeholder="t('pages.varfile.filters.typePlaceholder')"
+            :placeholder="t('pages.varfile.toolbar.filterType')"
           />
         </label>
-        <NCheckbox v-model:checked="abnormalOnly" class="var-filter-form__wide">
-          {{ t('pages.varfile.filters.abnormal') }}
+        <label class="var-filter-form__field var-filter-form__field--wide">
+          <span class="var-filter-form__label">{{ t('pages.varfile.toolbar.excludeType') }}</span>
+          <NSelect
+            v-model:value="excludeTypes"
+            multiple
+            clearable
+            :options="typeOptions"
+            :placeholder="t('pages.varfile.toolbar.excludeType')"
+          />
+        </label>
+
+        <div class="var-filter-form__field var-filter-form__field--wide">
+          <span class="var-filter-form__label">{{
+            t('pages.varfile.toolbar.userPreference')
+          }}</span>
+          <div class="var-filter-form__prefs">
+            <label class="var-filter-form__pref">
+              <span>{{ t('pages.varfile.filters.favorite') }}</span>
+              <NSelect v-model:value="favoriteFilter" :options="favoriteOptions" />
+            </label>
+            <label class="var-filter-form__pref">
+              <span>{{ t('pages.varfile.filters.hidden') }}</span>
+              <NSelect v-model:value="hiddenFilter" :options="hiddenOptions" />
+            </label>
+            <label class="var-filter-form__pref">
+              <span>{{ t('pages.varfile.filters.fileStatus') }}</span>
+              <NSelect v-model:value="fileStatus" :options="fileStatusOptions" />
+            </label>
+          </div>
+        </div>
+      </div>
+    </NModal>
+
+    <!-- 导出所选包（原版 ExportPackages，480×370）：操作方式 / 目标路径 / 同名处理 -->
+    <NModal
+      v-model:show="showExport"
+      preset="card"
+      :title="t('pages.varfile.exportTitle')"
+      style="width: 480px"
+    >
+      <div class="var-export">
+        <div class="var-export__field">
+          <span class="var-export__label">{{ t('pages.varfile.exportMode') }}</span>
+          <NRadioGroup v-model:value="exportMode">
+            <NSpace>
+              <NRadio value="copy">{{ t('pages.varfile.exportCopy') }}</NRadio>
+              <NRadio value="move">{{ t('pages.varfile.exportMove') }}</NRadio>
+            </NSpace>
+          </NRadioGroup>
+        </div>
+
+        <div class="var-export__field">
+          <span class="var-export__label">{{ t('pages.varfile.exportTarget') }}</span>
+          <NInputGroup>
+            <NInput
+              :value="exportTarget"
+              readonly
+              :placeholder="t('pages.varfile.exportTargetPlaceholder')"
+            />
+            <NButton @click="pickExportTarget">{{ t('pages.varfile.exportChoose') }}</NButton>
+          </NInputGroup>
+        </div>
+
+        <div class="var-export__field">
+          <span class="var-export__label">{{ t('pages.varfile.exportSameName') }}</span>
+          <NSpace align="center" :size="8">
+            <NSwitch v-model:value="exportOverwrite">
+              <template #checked>{{ t('pages.varfile.exportOverwrite') }}</template>
+              <template #unchecked>{{ t('pages.varfile.exportSkip') }}</template>
+            </NSwitch>
+            <span class="var-export__hint">
+              {{
+                exportOverwrite
+                  ? t('pages.varfile.exportOverwriteHint')
+                  : t('pages.varfile.exportSkipHint')
+              }}
+            </span>
+          </NSpace>
+        </div>
+
+        <NCheckbox v-model:checked="exportWithDependencies">
+          {{ t('pages.varfile.exportWithDependencies') }}
         </NCheckbox>
+        <p class="var-export__hint">{{ t('pages.varfile.exportSummary', { n: selected.size }) }}</p>
       </div>
       <template #footer>
         <div class="var-filter-form__footer">
-          <NButton text @click="clearAllFilters">{{ t('pages.varfile.filters.clearAll') }}</NButton>
+          <NButton @click="showExport = false">{{ t('common.cancel') }}</NButton>
           <div class="var-filter-form__spacer" />
-          <NButton size="small" @click="showAdvanced = false">
-            {{ t('pages.varfile.filters.done') }}
+          <NButton type="primary" :loading="exporting" @click="exportSelected">
+            {{
+              exportMode === 'move'
+                ? t('pages.varfile.exportStartMove')
+                : t('pages.varfile.exportConfirm')
+            }}
           </NButton>
         </div>
       </template>
     </NModal>
 
-    <!-- 导出：复制而非移动；可选择把依赖闭包一起带上 -->
+    <!-- 设置到…（原版 450×562）：批量加入/移除隐藏列表、收藏列表 -->
     <NModal
-      v-model:show="showExport"
+      v-model:show="showSetTo"
       preset="card"
-      :title="t('pages.varfile.exportTitle')"
-      style="width: 440px"
+      :title="t('pages.varfile.setTo.title')"
+      style="width: 450px"
     >
-      <div class="var-export">
-        <p class="var-export__summary">
-          {{ t('pages.varfile.exportSummary', { n: selected.size }) }}
-        </p>
-        <NCheckbox v-model:checked="exportWithDependencies">
-          {{ t('pages.varfile.exportWithDependencies') }}
-        </NCheckbox>
-        <p class="var-export__hint">{{ t('pages.varfile.exportHint') }}</p>
+      <div class="var-setto">
+        <p class="var-export__hint">{{ t('pages.varfile.setTo.hint') }}</p>
+
+        <div class="var-setto__row">
+          <span class="var-export__label">{{ t('pages.varfile.setTo.count') }}</span>
+          <strong class="vt-num">{{ selected.size }}</strong>
+        </div>
+
+        <div class="var-setto__block">
+          <span class="var-export__label">{{ t('pages.varfile.setTo.targetList') }}</span>
+          <NRadioGroup v-model:value="setToList">
+            <NSpace>
+              <NRadio value="hide">
+                <NTag size="small">{{ t('pages.varfile.setTo.hideList') }}</NTag>
+              </NRadio>
+              <NRadio value="fav">
+                <NTag size="small">{{ t('pages.varfile.setTo.favList') }}</NTag>
+              </NRadio>
+            </NSpace>
+          </NRadioGroup>
+        </div>
+
+        <div class="var-setto__block">
+          <span class="var-export__label">{{ t('pages.varfile.setTo.action') }}</span>
+          <NRadioGroup v-model:value="setToAction">
+            <NSpace>
+              <NRadio value="add">{{ t('pages.varfile.setTo.add') }}</NRadio>
+              <NRadio value="remove">{{ t('pages.varfile.setTo.remove') }}</NRadio>
+            </NSpace>
+          </NRadioGroup>
+        </div>
+
+        <div class="var-setto__block">
+          <span class="var-export__label">{{ t('pages.varfile.setTo.scope') }}</span>
+          <NCheckboxGroup v-model:value="setToTypes">
+            <NSpace>
+              <NCheckbox
+                v-for="option in setToTypeOptions"
+                :key="option.value"
+                :value="option.value"
+                :label="option.label"
+              />
+            </NSpace>
+          </NCheckboxGroup>
+        </div>
       </div>
       <template #footer>
         <div class="var-filter-form__footer">
-          <NButton size="small" @click="showExport = false">{{ t('common.cancel') }}</NButton>
+          <NButton @click="showSetTo = false">{{ t('common.cancel') }}</NButton>
           <div class="var-filter-form__spacer" />
-          <NButton type="primary" size="small" :loading="exporting" @click="exportSelected">
-            {{ t('pages.varfile.exportConfirm') }}
+          <NButton type="primary" :loading="setToBusy" @click="runSetTo">
+            {{ t('pages.varfile.setTo.run') }}
           </NButton>
         </div>
       </template>
     </NModal>
+
+    <!-- 批量删除确认（原版 500×248）：已选 N 个包 / 删除依赖开关 / 将要删除 N 个包 -->
+    <NModal
+      v-model:show="showDelete"
+      preset="card"
+      bordered
+      :title="t('pages.varfile.toolbar.deleteDialogTitle')"
+      style="width: 500px"
+    >
+      <div class="var-delete">
+        <div class="var-delete__row">
+          <span>{{ t('pages.varfile.toolbar.deleteSelectedLabel') }}</span>
+          <strong class="vt-num">{{ selected.size }}</strong>
+          <span>{{ t('pages.varfile.toolbar.deleteUnit') }}</span>
+        </div>
+
+        <div class="var-delete__row">
+          <span>{{ t('pages.varfile.toolbar.deleteDeps') }}</span>
+          <NSwitch v-model:value="deleteWithDeps" />
+        </div>
+        <p class="var-export__hint">{{ t('pages.varfile.toolbar.deleteDepsHint') }}</p>
+
+        <p class="var-delete__confirm">
+          {{ t('pages.varfile.toolbar.deleteWill', { n: selected.size }) }}
+        </p>
+      </div>
+      <template #footer>
+        <div class="var-filter-form__footer">
+          <NButton type="primary" :disabled="selected.size === 0" @click="runDelete">
+            {{ t('pages.varfile.toolbar.deleteConfirmButton') }}
+          </NButton>
+          <NButton @click="showDelete = false">{{ t('common.cancel') }}</NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 设置依赖获取优先级（原版 600×251） -->
+    <NModal
+      v-model:show="showPriority"
+      preset="card"
+      :title="t('pages.varfile.priority.title')"
+      style="width: 600px"
+    >
+      <p class="var-priority__hint">{{ t('pages.varfile.priority.hint') }}</p>
+      <ul class="var-priority__list">
+        <li v-for="(dir, index) in priorityDirs" :key="dir" class="var-priority__item">
+          <div class="var-priority__names">
+            <span>{{ PRIORITY_ENTRY_NAME }}</span>
+            <span class="var-priority__path">{{ dir }}</span>
+          </div>
+          <NSpace :size="8">
+            <NButton size="small" :disabled="index === 0" @click="movePriority(index, -1)">
+              <template #icon
+                ><NIcon :size="14"><AppIcon name="sortAsc" /></NIcon
+              ></template>
+            </NButton>
+            <NButton
+              size="small"
+              :disabled="index === priorityDirs.length - 1"
+              @click="movePriority(index, 1)"
+            >
+              <template #icon
+                ><NIcon :size="14"><AppIcon name="sortDesc" /></NIcon
+              ></template>
+            </NButton>
+          </NSpace>
+        </li>
+      </ul>
+      <template #footer>
+        <div class="var-filter-form__footer">
+          <NButton @click="showPriority = false">{{ t('common.cancel') }}</NButton>
+          <div class="var-filter-form__spacer" />
+          <NButton type="primary" :loading="prioritySaving" @click="savePriority">
+            {{ t('common.save') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <PresetSelectModal v-model:show="showPresetSelect" @confirm="applyPresetSelection" />
 
     <CollectionPickerModal
       v-model:show="showCollectionPicker"
@@ -1616,27 +2139,38 @@ watch(
 </template>
 
 <style scoped>
-.var-page__collection-filter {
-  width: 160px;
-}
-
+/* 原版高级筛选：单列三块，块间 16，块内标签 + 控件 gap 4 */
 .var-filter-form {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: var(--vt-space-3);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .var-filter-form__field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: var(--vt-font-size-sm);
-  color: var(--vt-text-secondary);
+  gap: 4px;
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-primary);
 }
 
-.var-filter-form__field--wide,
-.var-filter-form__wide {
-  grid-column: 1 / -1;
+.var-filter-form__label {
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-primary);
+}
+
+/* 原版「用户偏好」是 3 列网格（收藏/隐藏/文件状态），列宽 152、间隙 8 */
+.var-filter-form__prefs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.var-filter-form__pref {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--vt-font-size-base);
 }
 
 .var-filter-form__footer {
@@ -1664,6 +2198,147 @@ watch(
   margin: 0;
   font-size: var(--vt-font-size-xs);
   color: var(--vt-text-tertiary);
+}
+
+/* 原版导出弹窗：三个 n-form-item（top label 14px + 控件 34 高），项间距 18 */
+.var-export__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.var-export__label {
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-primary);
+}
+
+/* 原版批量删除弹窗：三行（已选 / 依赖开关 / 将要删除） */
+.var-delete {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.var-delete__row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: var(--vt-font-size-base);
+}
+
+.var-delete__confirm {
+  margin: 0;
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-primary);
+}
+
+/* 原版搜索弹窗：输入组 + 「搜索历史 / 清空」行 + 可点历史列表 */
+.var-search {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.var-search__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.var-search__label {
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-tertiary);
+}
+
+.var-search__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.var-search__item {
+  width: 100%;
+  padding: 8px 4px;
+  font: inherit;
+  color: var(--vt-text-primary);
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--vt-divider);
+}
+
+.var-search__item:hover {
+  color: var(--vt-primary-text);
+}
+
+.var-search__empty {
+  margin: 0;
+  color: var(--vt-text-tertiary);
+  opacity: 0.5;
+}
+
+/* 原版「设置到」弹窗：说明 + 数量 + 三个小节（目标列表/执行操作/操作范围） */
+.var-setto {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.var-setto__row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: var(--vt-font-size-base);
+}
+
+.var-setto__block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 原版依赖优先级弹窗：说明 + n-list（分隔线、每行目录名+路径+上移/下移） */
+.var-priority__hint {
+  margin: 0 0 12px;
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-secondary);
+}
+
+.var-priority__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--vt-divider);
+  border-radius: var(--vt-radius-sm);
+}
+
+.var-priority__item {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+}
+
+.var-priority__item + .var-priority__item {
+  border-top: 1px solid var(--vt-divider);
+}
+
+.var-priority__names {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--vt-font-size-base);
+}
+
+.var-priority__path {
+  overflow: hidden;
+  font-size: var(--vt-font-size-xs);
+  color: var(--vt-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .var-page {
@@ -1762,9 +2437,15 @@ watch(
 }
 
 /* 工具栏行内控件间隔 8px（原版 n-space 行内 size=small）；行间距 12 */
+/* 原版搜索组 146 宽（输入 100 + 按钮 46），合集筛选 160 宽 */
 .var-page__search {
   flex: none;
-  width: 145px;
+  width: 146px;
+}
+
+.var-page__collection-filter {
+  flex: none;
+  width: 160px;
 }
 
 /* 原版图标按钮统一 46 宽（与文字按钮同高 34） */
@@ -1870,6 +2551,7 @@ watch(
   padding: 12px;
 }
 
+/* 原版表头：47 高、背景 #FAFAFC、14px/500 */
 .var-page__table :deep(.n-data-table-th) {
   font-weight: 500;
 }
@@ -1901,7 +2583,7 @@ watch(
   border-radius: 2px;
 }
 
-/* 信息视图：原版 var-info-card 360×156、内容 12px、缩略图 100×100 圆角 6 */
+/* 信息视图：原版 var-info-card 352×156、内容 12px、缩略图 100×100 圆角 6 */
 .var-info-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
@@ -1961,10 +2643,10 @@ watch(
   position: absolute;
   top: 4px;
   right: 4px;
-  padding: 0 5px;
-  font-size: 11px;
+  padding: 0 7px;
+  font-size: 12px;
   font-weight: 400;
-  line-height: 18px;
+  line-height: 22px;
   color: #fff;
   border-radius: 2px;
 }
@@ -1991,14 +2673,16 @@ watch(
 
 .var-info-card__row {
   display: flex;
-  gap: var(--vt-space-3);
+  gap: 8px;
+  align-items: center;
+  height: 22px;
   font-size: var(--vt-font-size-md);
-  color: var(--vt-text-secondary);
+  color: var(--vt-text-primary);
 }
 
+/* 原版信息卡统计行：标签灰色、值同字号，无固定标签宽度 */
 .var-info-card__row dt {
   flex: none;
-  min-width: 56px;
   color: var(--vt-text-tertiary);
 }
 

@@ -510,14 +510,15 @@ export const useAppStore = defineStore('app', () => {
   async function addGameRoot(path: string): Promise<void> {
     if (gameRoots.value.includes(path)) return
     gameRoots.value = [...gameRoots.value, path]
-    await api.store.set(STORE_KEY.gameRoots, gameRoots.value)
+    // 传纯数组：ref 里的数组是响应式 Proxy，structuredClone 过不了 IPC
+    await api.store.set(STORE_KEY.gameRoots, [...gameRoots.value])
     if (!activeGameRoot.value) await setActiveRoot(path)
     else await syncWatchers()
   }
 
   async function removeGameRoot(path: string): Promise<void> {
     gameRoots.value = gameRoots.value.filter((r) => r !== path)
-    await api.store.set(STORE_KEY.gameRoots, gameRoots.value)
+    await api.store.set(STORE_KEY.gameRoots, [...gameRoots.value])
     if (activeGameRoot.value === path) {
       const next = gameRoots.value[0] ?? ''
       activeGameRoot.value = next

@@ -14,7 +14,7 @@ interface Row {
   creator: string
   packageName: string
   filePath: string
-  contentTypes: string[]
+  category: string
   parsingStatus: string
 }
 
@@ -24,7 +24,7 @@ const rows: Row[] = [
     creator: 'A',
     packageName: 'One',
     filePath: 'C:/VaM/AddonPackages/Clothing/A.One.1.var',
-    contentTypes: ['Clothing'],
+    category: 'clothes',
     parsingStatus: 'Normal'
   },
   {
@@ -32,7 +32,7 @@ const rows: Row[] = [
     creator: 'B',
     packageName: 'Two',
     filePath: 'C:/VaM/AddonPackages/Scene/B.Two.2.var',
-    contentTypes: ['Scene'],
+    category: 'scene',
     parsingStatus: 'Failed'
   },
   {
@@ -40,7 +40,7 @@ const rows: Row[] = [
     creator: 'C',
     packageName: 'Three',
     filePath: 'C:/VaM/AddonPackages/Clothing/Sub/C.Three.3.var',
-    contentTypes: ['Clothing', 'Scene'],
+    category: 'clothes',
     parsingStatus: 'Normal'
   }
 ]
@@ -56,7 +56,7 @@ function options(overrides: Partial<VarFilterOptions> = {}): VarFilterOptions {
     favoriteFilter: 'all',
     hiddenFilter: 'all',
     abnormalOnly: false,
-    contentTypes: [],
+    categories: [],
     favorites: new Set(),
     hidden: new Set(),
     ...overrides
@@ -78,13 +78,20 @@ describe('filterVarRows', () => {
     expect(result.map((row) => row.fileName)).toEqual(['A.One.1.var'])
   })
 
-  it('filters abnormal packages and content types', () => {
+  it('filters abnormal packages and display categories', () => {
     expect(filterVarRows(rows, options({ abnormalOnly: true })).map((row) => row.fileName)).toEqual(
       ['B.Two.2.var']
     )
     expect(
-      filterVarRows(rows, options({ contentTypes: ['Scene'] })).map((row) => row.fileName)
-    ).toEqual(['B.Two.2.var', 'C.Three.3.var'])
+      filterVarRows(rows, options({ categories: ['scene'] })).map((row) => row.fileName)
+    ).toEqual(['B.Two.2.var'])
+    // 多选取并集；排除取差集（原版「筛选类型」/「排除类型」）
+    expect(
+      filterVarRows(rows, options({ categories: ['clothes', 'scene'] })).map((row) => row.fileName)
+    ).toEqual(['A.One.1.var', 'B.Two.2.var', 'C.Three.3.var'])
+    expect(
+      filterVarRows(rows, options({ excludeCategories: ['clothes'] })).map((row) => row.fileName)
+    ).toEqual(['B.Two.2.var'])
   })
 
   it('keeps directory filtering subtree-scoped and searches name fields', () => {

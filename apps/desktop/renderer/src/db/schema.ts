@@ -176,39 +176,16 @@ export interface VarAnnotationRow {
   filename: string
   rating: number
   updatedAt: number
-}
-
-/**
- * 趋势快照行（alignment-plan B5）。
- *
- * **放在独立库**（`StatisticsDatabase`）里，不进 `CollectionDatabase`：
- * 后者与 1.2.2 逐字同构（库名/版本/表/索引串），升版本会让 1.2.2 打开时报
- * `VersionError`（Dexie 不支持降级），两仓数据就无法互通。见 D-29。
- *
- * 每次「扫描完成」写一行，趋势页读最近 N 行画点。只存聚合值，不存明细
- * ——明细是 `basePackageTable` 的事，重复存会让库随扫描次数线性膨胀。
- */
-export interface LibrarySnapshotRow {
-  /** `${库根}|${时间戳}`，主键 */
-  id: string
-  /** 库根路径（多库根时按根分开算趋势） */
-  gameRoot: string
-  /** 快照时间（毫秒） */
-  takenAt: number
-  /** VAR 个数 */
-  total: number
-  /** 总字节 */
-  bytes: number
-  /** 重复占用字节 */
-  duplicateBytes: number
-  /** 作者数 */
-  creators: number
+  /** 标注标签（原版 `varAnnotationTable` 的非索引字段；本仓评分入口暂不写标签） */
+  tags?: string[]
 }
 
 export interface TagDefinitionRow {
   id: string
   name: string
   createdAt: number
+  /** 标签色（原版标签排行用；非索引字段） */
+  color?: string
 }
 
 /**
@@ -360,30 +337,11 @@ export class CollectionDatabase extends Dexie {
   }
 }
 
-/**
- * 趋势快照库（alignment-plan B5）。
- *
- * **本仓自有库，不与 1.2.2 同构**——1.2.2 没有这个能力。独立成库的原因：
- * `CollectionDatabase` 已与 1.2.2 逐字同构，给它加表就必须升版本，
- * 而 Dexie 不支持降级，1.2.2 打开本仓写过的库会直接 `VersionError`。
- */
-export class StatisticsDatabase extends Dexie {
-  declare librarySnapshotTable: Table<LibrarySnapshotRow, string>
-
-  constructor() {
-    super('StatisticsDatabase')
-    this.version(1).stores({
-      librarySnapshotTable: 'id,gameRoot,takenAt,[gameRoot+takenAt]'
-    })
-  }
-}
-
 let common: CommonDatabase | null = null
 let packages: PackageDatabase | null = null
 let demand: DemandDatabase | null = null
 let presets: PresetDatabase | null = null
 let collections: CollectionDatabase | null = null
-let statistics: StatisticsDatabase | null = null
 
 export function getCommonDatabase(): CommonDatabase {
   common ??= new CommonDatabase()
@@ -410,16 +368,11 @@ export function getCollectionDatabase(): CollectionDatabase {
   return collections
 }
 
-export function getStatisticsDatabase(): StatisticsDatabase {
-  statistics ??= new StatisticsDatabase()
-  return statistics
-}
-
 /**
  * 断开全部实例（测试与「清空本地数据」用）。
  * 生产环境只在设置页显式清理时调用。
  */
 export async function closeAllDatabases(): Promise<void> {
-  for (const db of [common, packages, demand, presets, collections, statistics]) db?.close()
-  common = packages = demand = presets = collections = statistics = null
+  for (const db of [common, packages, demand, presets, collections]) db?.close()
+  common = packages = demand = presets = collections = null
 }

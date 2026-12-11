@@ -36,6 +36,8 @@ export const STORE_KEY = {
   downloadDependencySavePath: 'download.dependencySavePath',
   /** 精确依赖扫描模式（对应原版 global:set-precise-dependencies-mode） */
   preciseDependenciesMode: 'dependencies.preciseMode',
+  /** 依赖获取优先级：同名文件按此目录顺序取（原版「设置依赖获取优先级」弹窗） */
+  dependencyPathPriority: 'dependencies.pathPriority',
   /** LLM 端点配置（用户自填，默认空） */
   llmConfig: 'llm.config',
   /** 公告已读记录 */

@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { computed, h, onMounted, onUnmounted, ref } from 'vue'
+import { computed, h, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
 import {
   NButton,
   NCheckbox,
   NDataTable,
   NIcon,
   NInput,
+  NInputGroup,
   NModal,
   NProgress,
   NSpin,
@@ -22,9 +24,12 @@ import Panel from '../../components/common/Panel.vue'
 import TagTabs from '../../components/common/TagTabs.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import DownloadListModal from '../../components/common/DownloadListModal.vue'
+import VarPickerModal from '../../components/download/VarPickerModal.vue'
+import PresetPickerModal from '../../components/download/PresetPickerModal.vue'
+import MissingDepsPanel from '../../components/download/MissingDepsPanel.vue'
 import { api, ApiError } from '../../api'
-import { queryPackages, queryPresets } from '../../db/repositories'
-import { matchDependencyFiles } from '../../utils/preset-dependencies'
+import { queryPackages } from '../../db/repositories'
+import { dependencyPackageBaseName, matchDependencyFiles } from '../../utils/preset-dependencies'
 import { useAppStore } from '../../stores/app'
 
 /**
@@ -52,9 +57,24 @@ interface DownloadRow {
   status: 'queued' | 'running' | 'done' | 'failed'
 }
 
-type TabKey = 'package' | 'specified' | 'local' | 'missing'
+/**
+ * 标签 key 与 1.2.2 一致（`['var', 'specify', 'local', 'missing']`），
+ * 这样 `?tab=var` / `?tab=missing` 这类原版跳转链接能直接生效。
+ */
+type TabKey = 'var' | 'specify' | 'local' | 'missing'
 
-const activeTab = ref<TabKey>('package')
+const route = useRoute()
+const router = useRouter()
+
+const TAB_KEYS: readonly TabKey[] = ['var', 'specify', 'local', 'missing']
+
+function tabFromQuery(value: unknown): TabKey | null {
+  return typeof value === 'string' && (TAB_KEYS as readonly string[]).includes(value)
+    ? (value as TabKey)
+    : null
+}
+
+const activeTab = ref<TabKey>(tabFromQuery(route.query.tab) ?? 'var')
 const rows = ref<DownloadRow[]>([])
 const counters = ref({ total: 0, failed: 0, skipped: 0 })
 const processed = ref(0)
@@ -62,8 +82,32 @@ const progressMessage = ref('')
 const lastFailure = ref('')
 const activeDownload = ref(false)
 const resolving = ref(false)
-const missingDeps = ref<string[]>([])
-const scanningDeps = ref(false)
+
+/** 包依赖下载：来源 + 分析结果（原版「已选包（用于解析依赖）」）。 */
+const showVarPicker = ref(false)
+const showPresetPicker = ref(false)
+const packageVarSources = ref<string[]>([])
+const packagePresetSources = ref<string[]>([])
+const analysisLoading = ref(false)
+const analysisReferenced = ref(0)
+const analysisMissing = ref<string[]>([])
+const analysisSelected = ref<Set<string>>(new Set())
+const analysisHub = ref<Map<string, HubResult | null>>(new Map())
+const analysisHubLoaded = ref(false)
+let analysisToken = 0
+
+/** 检索缺失依赖：扫描范围（库根）。扫描与结果展示在 `MissingDepsPanel` 内。 */
+const scanScopeRoots = ref<string[]>([])
+
+/**
+ * 检索缺失依赖 →「发送到下载模块」的直达依赖清单（原版 `downloadVarDependencyDirect`）。
+ *
+ * 原版把这批依赖写进 store 后跳到「包依赖下载」，`useVarDependency` 在挂载时
+ * 看到 `direct=true` 就不再重新读来源包的依赖，直接拿这份清单去查 Hub。
+ * 这里同样：下一次分析消费掉该清单，之后手动「重新分析」回到按来源包解析的口径。
+ */
+const directDeps = ref<string[] | null>(null)
+
 const browserState = ref<{
   remaining: number
   indexStart: number
@@ -141,33 +185,11 @@ const importPercent = computed(() => {
   return Math.round((progress.done / progress.total) * 100)
 })
 
-/** 检索缺失依赖（原版工具条：开始扫描 / 扫描范围 / 已选 N 个库目录）。 */
-const showScanScope = ref(false)
-const scanScopeRoots = ref<string[]>([])
-
-/** 实际生效的扫描范围：没勾选时回落到活动库根（与原版一致）。 */
-const effectiveScanScope = computed<string[]>(() => {
-  const roots = scanScopeRoots.value.filter(Boolean)
-  if (roots.length > 0) return roots
-  return appStore.activeGameRoot ? [appStore.activeGameRoot] : []
-})
-
-function toggleScanScopeRoot(root: string, on: boolean): void {
-  const next = new Set(scanScopeRoots.value)
-  if (on) next.add(root)
-  else next.delete(root)
-  scanScopeRoots.value = [...next]
-}
-
-function selectAllScanScopeRoots(on: boolean): void {
-  scanScopeRoots.value = on ? [...appStore.gameRoots] : []
-}
-
 const unsubscribers: (() => void)[] = []
 
 const tabs = computed(() => [
-  { key: 'package', label: t('pages.download.tabs.package') },
-  { key: 'specified', label: t('pages.download.tabs.specified') },
+  { key: 'var', label: t('pages.download.tabs.package') },
+  { key: 'specify', label: t('pages.download.tabs.specified') },
   { key: 'local', label: t('pages.download.tabs.local') },
   { key: 'missing', label: t('pages.download.tabs.missing') }
 ])
@@ -532,9 +554,188 @@ async function browserStop(): Promise<void> {
   browserState.value = null
 }
 
-async function downloadMissing(): Promise<void> {
-  if (missingDeps.value.length === 0) return
-  const resolved = await resolveUrls(missingDeps.value)
+/** 包依赖下载：打开库内选择器（原版 VarFilesSelectModal / 预设选择弹窗）。 */
+function openVarPicker(): void {
+  if (!appStore.activeGameRoot) {
+    message.warning(t('pages.start.noRoot'))
+    return
+  }
+  showVarPicker.value = true
+}
+
+function openPresetPicker(): void {
+  if (!appStore.activeGameRoot) {
+    message.warning(t('pages.start.noRoot'))
+    return
+  }
+  showPresetPicker.value = true
+}
+
+async function onVarPicked(fileNames: string[]): Promise<void> {
+  const root = appStore.activeGameRoot
+  if (!root) return
+  const packages = await queryPackages(root)
+  const byName = new Map(packages.map((pkg) => [pkg.fileName, pkg.filePath]))
+  packageVarSources.value = fileNames
+    .map((name) => byName.get(name))
+    .filter((path): path is string => Boolean(path))
+  await analyzePackageSources()
+}
+
+async function onPresetPicked(paths: string[]): Promise<void> {
+  packagePresetSources.value = paths
+  await analyzePackageSources()
+}
+
+function clearPackageSources(): void {
+  analysisToken += 1
+  packageVarSources.value = []
+  packagePresetSources.value = []
+  analysisReferenced.value = 0
+  analysisMissing.value = []
+  analysisSelected.value = new Set()
+  analysisHub.value = new Map()
+  analysisLoading.value = false
+}
+
+const packageSourcesCount = computed(
+  () => packageVarSources.value.length + packagePresetSources.value.length
+)
+
+/**
+ * 包依赖下载：解析所选包 / 预设的依赖，与库内包求差。
+ * 原版「分析将自动开始」即此步；结果在包依赖下载标签内展示。
+ */
+async function analyzePackageSources(): Promise<void> {
+  const direct = directDeps.value
+  // 直达清单只消费一次：之后手动「重新分析」回到按来源包解析的口径（原版同样清 direct 标志）
+  directDeps.value = null
+  const files = [...packageVarSources.value, ...packagePresetSources.value]
+  if (!direct && files.length === 0) {
+    clearPackageSources()
+    return
+  }
+  const token = ++analysisToken
+  analysisLoading.value = true
+  analysisHub.value = new Map()
+  analysisHubLoaded.value = false
+  let sessionId = ''
+  try {
+    let referenced: Set<string>
+    let missing: string[]
+    if (direct) {
+      // 原版 direct 模式：这批依赖已在扫描时确认缺失，直接进入 Hub 可下载性查询
+      referenced = new Set(direct)
+      missing = [...referenced].sort((a, b) => a.localeCompare(b))
+    } else {
+      const begun = await api.capsule.presetDepsBegin(files)
+      sessionId = begun?.sessionId ?? ''
+      if (!sessionId) {
+        message.error(t('pages.download.depsSessionFailed'))
+        return
+      }
+      referenced = new Set<string>()
+      for (const file of files) {
+        if (token !== analysisToken) return
+        try {
+          const result = await api.capsule.presetDepsGet(sessionId, file)
+          for (const dep of result?.dependencies ?? []) referenced.add(dep)
+        } catch {
+          // 单个来源解析失败跳过，不中断整批
+        }
+      }
+      if (token !== analysisToken) return
+      const installed = new Set(
+        (await queryPackages(appStore.activeGameRoot)).map((record) =>
+          `${record.creator}.${record.packageName}`.toLowerCase()
+        )
+      )
+      if (token !== analysisToken) return
+      missing = [...referenced]
+        .filter((name) => !installed.has(dependencyPackageBaseName(name).toLowerCase()))
+        .sort((a, b) => a.localeCompare(b))
+    }
+    analysisReferenced.value = referenced.size
+    analysisMissing.value = missing
+    analysisSelected.value = new Set(missing)
+    if (missing.length === 0) {
+      message.success(t('pages.download.depsAllPresent', { n: referenced.size }))
+    } else {
+      message.warning(t('pages.download.depsFound', { n: missing.length }))
+      void resolveAnalysisHub(missing)
+    }
+  } catch (error) {
+    if (token === analysisToken) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
+  } finally {
+    if (sessionId) await api.capsule.presetDepsEnd(sessionId).catch(() => undefined)
+    if (token === analysisToken) analysisLoading.value = false
+  }
+}
+
+/** 缺失依赖的 Hub 可下载性（原版「可下载 / 不在Hub上的包」提示）。 */
+async function resolveAnalysisHub(names: string[]): Promise<void> {
+  const token = analysisToken
+  try {
+    const infos = await api.download.info(names)
+    if (token !== analysisToken || !infos) return
+    const map = new Map<string, HubResult | null>()
+    names.forEach((name, index) => {
+      const info = infos[index]
+      const downloadable =
+        info && info.filename !== 'null' && info.downloadUrl && info.downloadUrl !== 'null'
+      map.set(
+        name,
+        downloadable
+          ? {
+              filename: info.filename,
+              fileSize: info.file_size,
+              licenseType: info.licenseType,
+              username: info.username,
+              downloadUrl: info.downloadUrl
+            }
+          : null
+      )
+    })
+    analysisHub.value = map
+  } catch {
+    // Hub 不可达时仍可复制/导出缺失清单
+  } finally {
+    if (token === analysisToken) analysisHubLoaded.value = true
+  }
+}
+
+const analysisDownloadableCount = computed(
+  () => analysisMissing.value.filter((name) => analysisHub.value.get(name)).length
+)
+
+function toggleAnalysisDep(name: string, on: boolean): void {
+  const next = new Set(analysisSelected.value)
+  if (on) next.add(name)
+  else next.delete(name)
+  analysisSelected.value = next
+}
+
+function selectAllAnalysis(on: boolean): void {
+  analysisSelected.value = on ? new Set(analysisMissing.value) : new Set()
+}
+
+async function copyAnalysisMissing(): Promise<void> {
+  const names = [...analysisSelected.value]
+  if (names.length === 0) return
+  try {
+    await navigator.clipboard.writeText(names.join('\n'))
+    message.success(t('pages.download.copiedMissing', { n: names.length }))
+  } catch {
+    message.error(t('pages.download.copyFailed'))
+  }
+}
+
+async function downloadAnalysisSelected(): Promise<void> {
+  const names = [...analysisSelected.value]
+  if (names.length === 0) return
+  const resolved = await resolveUrls(names)
   if (!resolved) return
   startVarDownload(
     resolved.urls,
@@ -543,81 +744,32 @@ async function downloadMissing(): Promise<void> {
   )
 }
 
-/**
- * 检索缺失依赖（alignment-plan B2）：用户选预设 → 解析引用 → 与库内包求差。
- * 结果可直接交给 Hub 查询并下载。
- */
-async function pickPreset(): Promise<void> {
-  const root = appStore.activeGameRoot
-  if (!root) {
-    message.warning(t('pages.start.noRoot'))
-    return
-  }
-  const picked = await api.path.selectFile([
-    { name: 'Preset', extensions: ['vap', 'json'] },
-    { name: 'All', extensions: ['*'] }
-  ])
-  if (!picked) return
-  await analyzeMissingDeps([picked], root)
-}
-
-async function pickVar(): Promise<void> {
-  const root = appStore.activeGameRoot
-  if (!root) {
-    message.warning(t('pages.start.noRoot'))
-    return
-  }
-  const picked = await api.path.selectFile([{ name: 'VAR', extensions: ['var'] }])
-  if (!picked) return
-  await analyzeMissingDeps([picked], root)
+function reanalyzePackageSources(): void {
+  void analyzePackageSources()
 }
 
 /**
- * 解析给定文件的依赖并与库内包求差。
+ * 检索缺失依赖 →「发送到下载模块」（原版 `handleSendToDownload` 的确认回调）。
  *
- * `roots` 是「已安装」的判定范围——原版「检索缺失依赖」按扫描范围里的
- * 多个库目录合并判断，因此这里收数组（`queryPackages` 本就支持多根）。
+ * 原版依次写 store 的 `downloadVarDependencyPackages` / `Direct` / `SourcePackages`
+ * 三项，再 `router.push({ name: 'download', query: { tab: 'var' } })`。这里等价地：
+ * 来源包文件路径填进「已选包」，去重依赖清单以 direct 模式交给下一次分析，
+ * 切换标签后立即分析（原版由 `useVarDependency` 挂载逻辑触发）。
  */
-async function analyzeMissingDeps(files: string[], roots: string | string[]): Promise<void> {
-  const scope = Array.isArray(roots) ? roots : [roots]
-  scanningDeps.value = true
-  let sessionId = ''
-  try {
-    const begun = await api.capsule.presetDepsBegin(files)
-    sessionId = begun?.sessionId ?? ''
-    if (!sessionId) {
-      message.error(t('pages.download.depsSessionFailed'))
-      return
-    }
-
-    const referenced = new Set<string>()
-    for (const file of files) {
-      try {
-        const result = await api.capsule.presetDepsGet(sessionId, file)
-        for (const dep of result?.dependencies ?? []) referenced.add(dep)
-      } catch {
-        // 单个预设解析失败跳过，不中断整批
-      }
-    }
-
-    const installed = new Set<string>()
-    for (const record of await queryPackages(scope)) {
-      installed.add(`${record.creator}.${record.packageName}`.toLowerCase())
-    }
-
-    const missing = [...referenced].filter((name) => !installed.has(name.toLowerCase())).sort()
-    missingDeps.value = missing
-    if (missing.length === 0) {
-      message.success(t('pages.download.depsAllPresent', { n: referenced.size }))
-    } else {
-      message.warning(t('pages.download.depsFound', { n: missing.length }))
-    }
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
-  } finally {
-    if (sessionId) await api.capsule.presetDepsEnd(sessionId).catch(() => undefined)
-    scanningDeps.value = false
+function onMissingSendToDownload(payload: {
+  deps: string[]
+  sources: { name: string; filepath: string }[]
+}): void {
+  directDeps.value = [...payload.deps]
+  packagePresetSources.value = []
+  packageVarSources.value = payload.sources
+    .map((item) => item.filepath)
+    .filter((filepath): filepath is string => Boolean(filepath))
+  activeTab.value = 'var'
+  if (route.query.tab !== 'var') {
+    void router.replace({ query: { ...route.query, tab: 'var' } })
   }
+  void analyzePackageSources()
 }
 
 function normalizePathKey(value: string): string {
@@ -872,54 +1024,10 @@ async function restoreImportPaths(): Promise<void> {
   }
 }
 
-/**
- * 原版「开始扫描」：对扫描范围内的库目录逐个预设比对缺失依赖。
- *
- * 预设按扫描范围内的每个库根分别从 PresetDatabase 取（`gameId` 即库根），
- * 「已安装」也按同一组库根合并判定——原版工具条上的「已选 N 个库目录」
- * 就是这两个范围。
- */
-async function scanMissingDeps(): Promise<void> {
-  const roots = effectiveScanScope.value
-  if (roots.length === 0) {
-    message.warning(t('pages.start.noRoot'))
-    return
-  }
-  scanningDeps.value = true
-  try {
-    const files: string[] = []
-    for (const root of roots) {
-      const presets = await queryPresets(root)
-      for (const preset of presets) files.push(preset.filepath)
-    }
-    if (files.length === 0) {
-      message.info(t('pages.download.noPresets'))
-      return
-    }
-    await analyzeMissingDeps([...new Set(files)].slice(0, 200), roots)
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
-  } finally {
-    scanningDeps.value = false
-  }
-}
-
-async function exportMissing(): Promise<void> {
-  if (missingDeps.value.length === 0) return
-  try {
-    const content = missingDeps.value.join('\n')
-    const saved = await api.path.saveTextFile('missing-dependencies.txt', content)
-    if (saved) message.success(t('pages.download.depsExported'))
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
-  }
-}
-
 onMounted(() => {
   hubResults.value = loadPersistedHubResults()
   if (hubResults.value.length > 0) hubSearched.value = true
-  // 默认扫描范围 = 当前活动库根（原版「已选 1 个库目录」）
-  if (appStore.activeGameRoot) scanScopeRoots.value = [appStore.activeGameRoot]
+  // 扫描范围默认值由 `MissingDepsPanel` 挂载时按「全部库目录」写入（原版 getAll）
   void restoreImportPaths()
   unsubscribers.push(
     api.fs.onTransferProgress((progress) => {
@@ -988,6 +1096,15 @@ onMounted(() => {
   )
 })
 
+// 深链与页面内跳转共用 `?tab=`（原版 `?tab=var|specify|local|missing`）
+watch(
+  () => route.query.tab,
+  (value) => {
+    const next = tabFromQuery(value)
+    if (next && next !== activeTab.value) activeTab.value = next
+  }
+)
+
 onUnmounted(() => {
   for (const unsubscribe of unsubscribers) unsubscribe()
   unsubscribers.length = 0
@@ -1000,58 +1117,164 @@ onUnmounted(() => {
 
     <TagTabs v-model:value="activeTab" :items="tabs" class="download__tabs" />
 
-    <!-- ── 包依赖下载：原版大卡片空态 ── -->
-    <template v-if="activeTab === 'package'">
+    <!-- ── 包依赖下载：空态 / 分析结果 / 下载队列 ── -->
+    <template v-if="activeTab === 'var'">
       <Panel class="download__stage" padded>
         <!-- 原版空态卡里没有计数条：只有队列非空时才显示三个计数 -->
-        <div v-if="rows.length > 0" class="download__counters">
-          <div v-for="counter in counterItems" :key="counter.key" class="download__counter">
-            <span class="download__counter-label">{{ counter.label }}</span>
-            <span class="download__counter-value vt-num">{{ counter.value }}</span>
+        <template v-if="rows.length > 0">
+          <div class="download__counters">
+            <div v-for="counter in counterItems" :key="counter.key" class="download__counter">
+              <span class="download__counter-label">{{ counter.label }}</span>
+              <span class="download__counter-value vt-num">{{ counter.value }}</span>
+            </div>
           </div>
+
+          <div class="download__toolbar">
+            <span class="download__progress-message">{{ lastFailure || progressMessage }}</span>
+            <NButton size="small" :disabled="!activeDownload" @click="cancelDownload">
+              {{ t('pages.download.cancelDownload') }}
+            </NButton>
+          </div>
+
+          <NDataTable
+            :columns="columns"
+            :data="rows"
+            :row-key="(row: DownloadRow) => row.id"
+            size="small"
+            :bordered="false"
+          />
+        </template>
+
+        <!-- 分析结果：原版「已选包（用于解析依赖）」+ 缺失清单 -->
+        <div v-else-if="packageSourcesCount > 0" class="download__analysis">
+          <div class="download__analysis-head">
+            <div class="download__analysis-title">
+              <h2>{{ t('pages.download.analysisSelectedTitle') }}</h2>
+              <p>
+                {{
+                  t('pages.download.analysisSourceSummary', {
+                    vars: packageVarSources.length,
+                    presets: packagePresetSources.length
+                  })
+                }}
+              </p>
+            </div>
+            <div class="download__analysis-actions">
+              <NButton size="small" @click="openVarPicker">
+                {{ t('pages.download.addVar') }}
+              </NButton>
+              <NButton size="small" @click="openPresetPicker">
+                {{ t('pages.download.addPreset') }}
+              </NButton>
+              <NButton size="small" :loading="analysisLoading" @click="reanalyzePackageSources">
+                {{ t('pages.download.reanalyze') }}
+              </NButton>
+              <NButton size="small" @click="clearPackageSources">
+                {{ t('pages.download.clearSelected') }}
+              </NButton>
+            </div>
+          </div>
+
+          <div v-if="analysisLoading" class="download__analysis-loading">
+            <NSpin size="small" />
+            <span>{{ t('pages.download.analyzing') }}</span>
+          </div>
+
+          <template v-else>
+            <div class="download__analysis-summary">
+              <span>{{ t('pages.download.analysisDone') }}</span>
+              <span class="download__analysis-stat">
+                {{ t('pages.download.analysisTotal', { n: analysisReferenced }) }}
+              </span>
+              <span
+                class="download__analysis-stat"
+                :class="{ 'download__analysis-stat--warn': analysisMissing.length > 0 }"
+              >
+                {{ t('pages.download.analysisMissing', { n: analysisMissing.length }) }}
+              </span>
+              <span v-if="analysisMissing.length > 0" class="download__analysis-stat">
+                {{ t('pages.download.analysisDownloadable', { n: analysisDownloadableCount }) }}
+              </span>
+            </div>
+
+            <div v-if="analysisMissing.length === 0" class="download__analysis-ok">
+              <NIcon :size="28"><AppIcon name="leaf" /></NIcon>
+              <p>{{ t('pages.download.depsAllPresent', { n: analysisReferenced }) }}</p>
+            </div>
+
+            <template v-else>
+              <div class="download__analysis-toolbar">
+                <NButton size="small" @click="selectAllAnalysis(true)">
+                  {{ t('common.selectAll') }}
+                </NButton>
+                <NButton size="small" @click="selectAllAnalysis(false)">
+                  {{ t('pages.download.selectNone') }}
+                </NButton>
+                <NButton size="small" @click="copyAnalysisMissing">
+                  {{ t('pages.download.copyMissing') }}
+                </NButton>
+                <div class="download__analysis-spacer" />
+                <NButton
+                  size="small"
+                  type="primary"
+                  :loading="resolving"
+                  :disabled="analysisSelected.size === 0"
+                  @click="downloadAnalysisSelected"
+                >
+                  {{ t('pages.download.startDownloadCount', { n: analysisSelected.size }) }}
+                </NButton>
+              </div>
+
+              <ul class="download__dep-list">
+                <li v-for="name in analysisMissing" :key="name" class="download__dep-row">
+                  <NCheckbox
+                    :checked="analysisSelected.has(name)"
+                    @update:checked="(on: boolean) => toggleAnalysisDep(name, on)"
+                  >
+                    <span class="download__dep-name">{{ name }}</span>
+                  </NCheckbox>
+                  <NTag
+                    v-if="analysisHubLoaded && !analysisHub.get(name)"
+                    size="small"
+                    :bordered="false"
+                    type="warning"
+                  >
+                    {{ t('pages.download.notOnHub') }}
+                  </NTag>
+                </li>
+              </ul>
+            </template>
+          </template>
         </div>
 
-        <div v-if="rows.length > 0" class="download__toolbar">
-          <span class="download__progress-message">{{ lastFailure || progressMessage }}</span>
-          <NButton size="small" :disabled="!activeDownload" @click="cancelDownload">
-            {{ t('pages.download.cancelDownload') }}
-          </NButton>
-        </div>
-
-        <NDataTable
-          v-if="rows.length > 0"
-          :columns="columns"
-          :data="rows"
-          :row-key="(row: DownloadRow) => row.id"
-          size="small"
-          :bordered="false"
-        />
-
+        <!-- 空态：原版大卡片（图标 → 标题 → 说明 → 双按钮 → 检索提示卡） -->
         <div v-else class="download__empty">
           <span class="download__empty-icon">
-            <NIcon :size="28"><AppIcon name="download" /></NIcon>
+            <NIcon :size="32"><AppIcon name="download" /></NIcon>
           </span>
           <h2 class="download__empty-title">{{ t('pages.download.emptyTitle') }}</h2>
           <p class="download__empty-hint">{{ t('pages.download.emptyHint') }}</p>
           <div class="download__empty-actions">
-            <NButton type="primary" size="large" @click="pickVar">
+            <NButton type="primary" @click="openVarPicker">
               <template #icon
                 ><NIcon :size="16"><AppIcon name="cube" /></NIcon
               ></template>
               {{ t('pages.download.addVar') }}
             </NButton>
-            <NButton size="large" @click="pickPreset">
+            <NButton @click="openPresetPicker">
               <template #icon
                 ><NIcon :size="16"><AppIcon name="preset" /></NIcon
               ></template>
               {{ t('pages.download.addPreset') }}
             </NButton>
           </div>
-          <button type="button" class="download__search-hint" @click="activeTab = 'missing'">
-            <NIcon :size="16"><AppIcon name="search" /></NIcon>
-            <span>{{ t('pages.download.unsureHint') }}</span>
-            <strong>{{ t('pages.download.goSearch') }}</strong>
-          </button>
+          <div class="download__search-hint">
+            <NIcon :size="18"><AppIcon name="search" /></NIcon>
+            <span class="download__search-hint-text">{{ t('pages.download.unsureHint') }}</span>
+            <NButton text type="primary" @click="activeTab = 'missing'">
+              {{ t('pages.download.goSearch') }}
+            </NButton>
+          </div>
         </div>
       </Panel>
     </template>
@@ -1059,25 +1282,27 @@ onUnmounted(() => {
     <!-- ── 指定包下载（原版左右双栏）：
          左：搜索卡（输入 + 搜索 + 搜索最新版本）/ 结果卡（搜索使用说明 或 结果行）
          右：「准备下载（N）」卡（清空 + 下载所选 + 已选行） ── -->
-    <div v-else-if="activeTab === 'specified'" class="download__specified">
+    <div v-else-if="activeTab === 'specify'" class="download__specified">
       <div class="download__specified-left">
         <Panel class="download__hub-search">
           <div class="download__hub-search-inner">
-            <NInput
-              v-model:value="hubKeyword"
-              :placeholder="t('pages.download.hubSearchPlaceholder')"
-              :input-props="{ 'aria-label': t('pages.download.hubSearchPlaceholder') }"
-              @keyup.enter="hubSearch"
-            />
-            <NButton
-              type="primary"
-              class="download__hub-search-btn"
-              :loading="hubSearching"
-              :disabled="!hubKeyword.trim()"
-              @click="hubSearch"
-            >
-              {{ t('common.search') }}
-            </NButton>
+            <NInputGroup class="download__hub-search-group">
+              <NInput
+                v-model:value="hubKeyword"
+                :placeholder="t('pages.download.hubSearchPlaceholder')"
+                :input-props="{ 'aria-label': t('pages.download.hubSearchPlaceholder') }"
+                @keyup.enter="hubSearch"
+              />
+              <NButton
+                type="primary"
+                class="download__hub-search-btn"
+                :loading="hubSearching"
+                :disabled="!hubKeyword.trim()"
+                @click="hubSearch"
+              >
+                {{ t('common.search') }}
+              </NButton>
+            </NInputGroup>
             <NCheckbox v-model:checked="hubLatestOnly">
               {{ t('pages.download.searchLatest') }}
             </NCheckbox>
@@ -1173,11 +1398,10 @@ onUnmounted(() => {
             {{ t('pages.download.preparedTitle', { n: prepared.length }) }}
           </span>
           <div class="download__prepared-actions">
-            <NButton size="small" :disabled="prepared.length === 0" @click="prepared = []">
+            <NButton :disabled="prepared.length === 0" @click="prepared = []">
               {{ t('pages.download.clear') }}
             </NButton>
             <NButton
-              size="small"
               type="primary"
               :disabled="prepared.length === 0 || activeDownload"
               @click="downloadPrepared"
@@ -1250,30 +1474,43 @@ onUnmounted(() => {
           <span class="download__step-sub">{{ t('pages.download.step1Sub') }}</span>
         </div>
         <div class="download__step-body">
-          <div class="download__step-actions">
-            <NButton type="primary" size="small" @click="pickLocalSource('var')">
-              <template #icon
-                ><NIcon :size="15"><AppIcon name="add" /></NIcon
-              ></template>
-              {{ t('pages.download.addVar') }}
-            </NButton>
-            <NButton size="small" @click="pickLocalSource('preset')">
-              <template #icon
-                ><NIcon :size="15"><AppIcon name="add" /></NIcon
-              ></template>
-              {{ t('pages.download.fromPreset') }}
-            </NButton>
-          </div>
-
           <div v-if="localAllSources.length === 0" class="download__step-empty">
             <span class="download__step-empty-icon">
-              <NIcon :size="28"><AppIcon name="download" /></NIcon>
+              <NIcon :size="32"><AppIcon name="download" /></NIcon>
             </span>
             <p class="download__step-empty-title">{{ t('pages.download.step1EmptyTitle') }}</p>
             <p class="download__step-empty-hint">{{ t('pages.download.step1EmptyHint') }}</p>
+            <div class="download__step-actions">
+              <NButton type="primary" @click="pickLocalSource('var')">
+                <template #icon
+                  ><NIcon :size="18"><AppIcon name="add" /></NIcon
+                ></template>
+                {{ t('pages.download.addVar') }}
+              </NButton>
+              <NButton @click="pickLocalSource('preset')">
+                <template #icon
+                  ><NIcon :size="18"><AppIcon name="add" /></NIcon
+                ></template>
+                {{ t('pages.download.fromPreset') }}
+              </NButton>
+            </div>
           </div>
 
           <template v-else>
+            <div class="download__step-actions">
+              <NButton type="primary" size="small" @click="pickLocalSource('var')">
+                <template #icon
+                  ><NIcon :size="15"><AppIcon name="add" /></NIcon
+                ></template>
+                {{ t('pages.download.addVar') }}
+              </NButton>
+              <NButton size="small" @click="pickLocalSource('preset')">
+                <template #icon
+                  ><NIcon :size="15"><AppIcon name="add" /></NIcon
+                ></template>
+                {{ t('pages.download.fromPreset') }}
+              </NButton>
+            </div>
             <div v-if="localSources.length > 0" class="download__source-group">
               <h3 class="download__step-h3">{{ t('pages.download.selectedPackages') }}</h3>
               <ul class="download__source-list">
@@ -1314,8 +1551,6 @@ onUnmounted(() => {
           <p class="download__step-meta">
             {{ t('pages.download.step2Total') }}
             <span class="vt-num">{{ localDependencyTotal }}</span>
-            <span class="download__step-sep">·</span>
-            {{ t('pages.download.matchedDepsCount', { n: localMatchedCount }) }}
           </p>
 
           <div class="download__path-box">
@@ -1336,7 +1571,12 @@ onUnmounted(() => {
           <p v-if="importUnderScan" class="download__path-warning">
             {{ t('pages.download.importUnderScan') }}
           </p>
-          <p class="download__step-note">{{ t('pages.download.step2Usage') }}</p>
+          <div class="download__step-usage">
+            <p>{{ t('pages.download.step2UsageTitle') }}</p>
+            <p>{{ t('pages.download.step2Usage1') }}</p>
+            <p>{{ t('pages.download.step2Usage2') }}</p>
+            <p>{{ t('pages.download.step2Usage3') }}</p>
+          </div>
         </div>
       </Panel>
 
@@ -1358,7 +1598,19 @@ onUnmounted(() => {
             </p>
           </div>
 
-          <p class="download__step-note">{{ t('pages.download.step3Note') }}</p>
+          <p class="download__step-deps">
+            {{
+              t('pages.download.step3Deps', {
+                total: localDependencyTotal,
+                matched: localMatchedCount
+              })
+            }}
+          </p>
+
+          <div class="download__step-info">
+            <NIcon :size="24"><AppIcon name="info" /></NIcon>
+            <p>{{ t('pages.download.step3Note') }}</p>
+          </div>
 
           <div class="download__step-actions">
             <NButton
@@ -1375,6 +1627,14 @@ onUnmounted(() => {
         </div>
       </Panel>
     </div>
+
+    <!-- ── 检索缺失依赖（对齐 1.2.2 MissingDependencies：工具条卡 + 结果卡 + 大空态）── -->
+    <MissingDepsPanel
+      v-else-if="activeTab === 'missing'"
+      v-model:roots="scanScopeRoots"
+      :active-root="appStore.activeGameRoot"
+      @send-to-download="onMissingSendToDownload"
+    />
 
     <!-- 导入核对 / 进度 / 结果（原版确认窗口） -->
     <NModal
@@ -1469,94 +1729,17 @@ onUnmounted(() => {
       </template>
     </NModal>
 
-    <!-- ── 检索缺失依赖（原版：工具条卡 + 大空态卡）── -->
-    <div v-if="activeTab === 'missing'" class="download__missing">
-      <Panel class="download__missing-toolbar">
-        <div class="download__missing-toolbar-inner">
-          <NButton type="primary" :loading="scanningDeps" @click="scanMissingDeps">
-            <template #icon
-              ><NIcon :size="15"><AppIcon name="search" /></NIcon
-            ></template>
-            {{ t('pages.download.startScan') }}
-          </NButton>
-          <NButton @click="showScanScope = true">{{ t('pages.download.scanScope') }}</NButton>
-          <span class="download__missing-scope">
-            {{ t('pages.download.scopeSelected') }}
-            <span class="download__missing-scope-num vt-num">{{ effectiveScanScope.length }}</span>
-            {{ t('pages.download.scopeUnit') }}
-          </span>
-        </div>
-      </Panel>
-
-      <Panel class="download__missing-body" padded>
-        <div v-if="missingDeps.length > 0" class="download__missing-result">
-          <div class="download__missing-head">
-            <span class="download__missing-title">
-              {{ t('pages.download.depsFoundTitle', { n: missingDeps.length }) }}
-            </span>
-            <div class="download__missing-actions">
-              <NButton size="small" @click="exportMissing">
-                {{ t('pages.download.exportMissing') }}
-              </NButton>
-              <NButton size="small" type="primary" :loading="resolving" @click="downloadMissing">
-                {{ t('pages.download.startImport') }}
-              </NButton>
-            </div>
-          </div>
-          <ul class="download__dep-list">
-            <li v-for="dep in missingDeps" :key="dep" class="download__dep-row">
-              <span class="download__dep-name">{{ dep }}</span>
-            </li>
-          </ul>
-        </div>
-
-        <div v-else class="download__missing-empty">
-          <span class="download__missing-empty-icon">
-            <NIcon :size="32"><AppIcon name="leaf" /></NIcon>
-          </span>
-          <h2 class="download__missing-empty-title">{{ t('pages.download.missingEmptyTitle') }}</h2>
-          <p class="download__missing-empty-hint">{{ t('pages.download.missingEmptyHint') }}</p>
-        </div>
-      </Panel>
-    </div>
-
-    <!-- 扫描范围（原版工具条弹窗）：多选库目录，未选时回落到活动库根 -->
-    <NModal
-      v-model:show="showScanScope"
-      preset="card"
-      :title="t('pages.download.scanScope')"
-      style="width: 460px"
-    >
-      <div class="download__scope">
-        <p class="download__scope-hint">{{ t('pages.download.scopeHint') }}</p>
-        <div class="download__scope-actions">
-          <NButton size="small" @click="selectAllScanScopeRoots(true)">
-            {{ t('pages.download.scopeSelectAll') }}
-          </NButton>
-          <NButton size="small" @click="selectAllScanScopeRoots(false)">
-            {{ t('pages.download.scopeSelectNone') }}
-          </NButton>
-        </div>
-        <div v-if="appStore.gameRoots.length > 0" class="download__scope-list">
-          <NCheckbox
-            v-for="root in appStore.gameRoots"
-            :key="root"
-            :checked="scanScopeRoots.includes(root)"
-            @update:checked="(on: boolean) => toggleScanScopeRoot(root, on)"
-          >
-            <span class="download__scope-root" :title="root">{{ root }}</span>
-          </NCheckbox>
-        </div>
-        <p v-else class="download__scope-hint">{{ t('pages.download.scopeEmpty') }}</p>
-      </div>
-      <template #footer>
-        <div class="download__scope-footer">
-          <NButton size="small" type="primary" @click="showScanScope = false">
-            {{ t('pages.download.scopeApply') }}
-          </NButton>
-        </div>
-      </template>
-    </NModal>
+    <!-- 包依赖下载：库内 VAR / 预设选择器（原版 VarFilesSelectModal 语义） -->
+    <VarPickerModal
+      v-model:show="showVarPicker"
+      :root="appStore.activeGameRoot"
+      @confirm="onVarPicked"
+    />
+    <PresetPickerModal
+      v-model:show="showPresetPicker"
+      :root="appStore.activeGameRoot"
+      @confirm="onPresetPicked"
+    />
   </div>
 </template>
 
@@ -1569,8 +1752,19 @@ onUnmounted(() => {
   min-height: 0;
 }
 
+/* Naive 的输入框边框画在 `.n-input__border` 上，默认透明；统一补成实测边框色 */
+.download :deep(.n-input .n-input__border) {
+  border: 1px solid var(--vt-border);
+}
+
 .download__tabs {
   flex: none;
+  gap: 36px;
+}
+
+.download__tabs :deep(.tag-tabs__item) {
+  padding: 10px 0;
+  line-height: 1.5;
 }
 
 /* 主卡片：原版为大面积 n-card（占满剩余高度） */
@@ -1666,7 +1860,7 @@ onUnmounted(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: var(--vt-space-3);
+  gap: var(--vt-space-2);
   min-height: 0;
   text-align: center;
 }
@@ -1678,7 +1872,8 @@ onUnmounted(() => {
 .download__empty-title {
   margin: 0;
   font-size: 24px;
-  font-weight: 500;
+  font-weight: 400;
+  line-height: 1.6;
   color: var(--vt-text-primary);
 }
 
@@ -1686,120 +1881,128 @@ onUnmounted(() => {
   max-width: 620px;
   margin: 0;
   font-size: var(--vt-font-size-base);
-  line-height: 1.7;
+  line-height: 1.6;
   color: var(--vt-text-tertiary);
 }
 
 .download__empty-actions {
   display: flex;
   gap: var(--vt-space-3);
-  margin-top: var(--vt-space-2);
+  margin-top: var(--vt-space-4);
 }
 
-/* 原版检索胶囊：圆角 16px、灰底、内部「前往检索」为主色链接 */
+/* 原版检索提示卡：embedded card（圆角 8、浅底、13px 次要文字 + 主色文字按钮） */
 .download__search-hint {
   display: flex;
   gap: var(--vt-space-2);
   align-items: center;
-  margin-top: var(--vt-space-4);
-  padding: var(--vt-space-2) var(--vt-space-4);
-  font: inherit;
-  font-size: var(--vt-font-size-base);
+  margin-top: 24px;
+  padding: 12px 16px;
   color: var(--vt-text-tertiary);
-  cursor: pointer;
-  background: var(--vt-bg-card);
+  background: var(--vt-bg-sunken);
   border: 1px solid var(--vt-divider);
-  border-radius: var(--vt-radius-pill);
+  border-radius: 8px;
 }
 
-.download__search-hint strong {
-  color: var(--vt-primary-text);
-  font-weight: 500;
+.download__search-hint-text {
+  font-size: 13px;
 }
 
-.download__search-hint:hover {
-  border-color: color-mix(in srgb, var(--vt-primary) 45%, transparent);
-}
-
-/* 检索缺失依赖：左检索区 + 右 360px 侧栏 */
-.download__missing {
+/* 包依赖下载：分析结果（已选包 + 缺失清单） */
+.download__analysis {
   display: flex;
   flex: 1;
+  flex-direction: column;
   gap: var(--vt-space-4);
   min-height: 0;
 }
 
-.download__search-area {
-  flex: 1;
-  min-width: 0;
-  overflow: auto;
+.download__analysis-head {
+  display: flex;
+  gap: var(--vt-space-4);
+  align-items: flex-start;
+  justify-content: space-between;
 }
 
-/* 依赖侧栏：原版 360px */
-.download__deps {
+.download__analysis-title h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.download__analysis-title p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--vt-text-tertiary);
+}
+
+.download__analysis-actions {
   display: flex;
-  flex: none;
-  flex-direction: column;
-  width: 360px;
-  overflow: hidden;
-  background: var(--vt-bg-card);
+  flex-wrap: wrap;
+  gap: var(--vt-space-2);
+  justify-content: flex-end;
+}
+
+.download__analysis-loading {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+  padding: 32px 0;
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-tertiary);
+}
+
+.download__analysis-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-4);
+  align-items: center;
+  padding: 12px 16px;
+  font-size: var(--vt-font-size-base);
+  background: var(--vt-bg-sunken);
   border: 1px solid var(--vt-divider);
   border-radius: var(--vt-radius-sm);
 }
 
-.download__deps-head {
+.download__analysis-stat {
+  color: var(--vt-text-secondary);
+}
+
+.download__analysis-stat--warn {
+  color: var(--vt-warning);
+}
+
+.download__analysis-ok {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--vt-space-2);
+  align-items: center;
+  justify-content: center;
+  padding: 48px 0;
+  color: var(--vt-text-tertiary);
+}
+
+.download__analysis-ok p {
+  margin: 0;
+  font-size: var(--vt-font-size-base);
+}
+
+.download__analysis-toolbar {
   display: flex;
   gap: var(--vt-space-2);
   align-items: center;
-  padding: var(--vt-space-3) var(--vt-space-4);
-  border-bottom: 1px solid var(--vt-divider);
 }
 
-.download__deps-title {
-  font-size: 16px;
-  font-weight: 500;
-  color: var(--vt-text-primary);
-}
-
-.download__deps-count {
-  padding: 1px 6px;
-  font-size: var(--vt-font-size-2xs);
-  color: var(--vt-warning);
-  background: color-mix(in srgb, var(--vt-warning) 16%, transparent);
-  border-radius: var(--vt-radius-sm);
-}
-
-.download__deps-body {
+.download__analysis-spacer {
   flex: 1;
-  min-height: 0;
-  padding: var(--vt-space-3) var(--vt-space-4);
-  overflow: auto;
 }
 
+/* 缺失依赖清单：分析结果与详情弹窗共用 */
 .download__dep-list {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-1);
-}
-
-/* 原版 dependency-row：名称 + 标签、悬停高亮 */
-.download__dep {
-  display: flex;
-  gap: var(--vt-space-2);
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--vt-space-1) var(--vt-space-2);
-  font: inherit;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-  border-radius: var(--vt-radius-sm);
-}
-
-.download__dep:hover {
-  background: var(--vt-bg-hover);
 }
 
 .download__dep-name {
@@ -1808,35 +2011,6 @@ onUnmounted(() => {
   font-size: var(--vt-font-size-sm);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.download__dep-tag {
-  flex-shrink: 0;
-  padding: 0 5px;
-  font-size: var(--vt-font-size-xs);
-  line-height: 16px;
-  color: var(--vt-text-tertiary);
-  background: var(--vt-bg-hover);
-  border-radius: var(--vt-radius-xs);
-}
-
-.download__deps-empty {
-  margin: 0;
-  font-size: var(--vt-font-size-base);
-  color: var(--vt-text-tertiary);
-}
-
-.download__deps-actions {
-  display: flex;
-  gap: var(--vt-space-2);
-  padding: var(--vt-space-3) var(--vt-space-4);
-  border-top: 1px solid var(--vt-divider);
-}
-
-@media (max-width: 1200px) {
-  .download__deps {
-    width: 300px;
-  }
 }
 
 /* ── 指定包下载：原版左右双栏（左 579 / 右 380，gap 16） ── */
@@ -1860,17 +2034,22 @@ onUnmounted(() => {
 /* 搜索卡：60 高，输入框与按钮连体 */
 .download__hub-search-inner {
   display: flex;
-  gap: var(--vt-space-2);
+  gap: var(--vt-space-3);
   align-items: center;
   padding: 12px 16px;
 }
 
-.download__hub-search :deep(.n-input) {
-  width: 254px;
+.download__hub-search-group {
+  width: 306px;
+}
+
+.download__hub-search-group :deep(.n-input) {
+  width: 250px;
 }
 
 .download__hub-search-btn {
-  min-width: 62px;
+  width: 56px;
+  padding: 0;
 }
 
 /* 结果卡 / 说明卡 */
@@ -1955,10 +2134,12 @@ onUnmounted(() => {
 /* 使用说明：居中图标 + 22px 标题 + 四条编号说明（原版 24px 标题、行高 22） */
 .download__hub-guide {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--vt-space-3);
   align-items: center;
-  padding: 120px 24px;
+  justify-content: center;
+  padding: 0 24px;
   text-align: center;
 }
 
@@ -2086,7 +2267,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 12px 16px 0;
+  padding: 12px 16px 16px;
 }
 
 .download__step-title {
@@ -2103,27 +2284,27 @@ onUnmounted(() => {
 .download__step-body {
   display: flex;
   flex-direction: column;
-  gap: var(--vt-space-3);
-  padding: 12px 16px 16px;
+  gap: var(--vt-space-3-5);
+  padding: 2px 16px 16px;
 }
 
 .download__step-h3 {
   margin: 0;
   font-size: 16px;
-  font-weight: 400;
+  font-weight: 500;
 }
 
 .download__step-meta {
   display: flex;
   gap: 6px;
   margin: 0;
-  font-size: var(--vt-font-size-md);
+  font-size: var(--vt-font-size-base);
   color: var(--vt-text-secondary);
 }
 
 .download__step-note {
   margin: 0;
-  font-size: var(--vt-font-size-md);
+  font-size: var(--vt-font-size-base);
   line-height: 1.6;
   color: var(--vt-text-secondary);
 }
@@ -2135,10 +2316,13 @@ onUnmounted(() => {
 
 .download__step-empty {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: var(--vt-space-2);
   align-items: center;
-  padding: 40px 24px 48px;
+  justify-content: center;
+  min-height: 220px;
+  padding: 24px;
   text-align: center;
 }
 
@@ -2149,20 +2333,15 @@ onUnmounted(() => {
 
 .download__step-empty-title {
   margin: 0;
-  font-size: 22px;
+  font-size: 20px;
+  line-height: 1.5;
 }
 
 .download__step-empty-hint {
   margin: 0;
   max-width: 560px;
-  font-size: var(--vt-font-size-md);
+  font-size: var(--vt-font-size-base);
   color: var(--vt-text-secondary);
-}
-
-.download__step-empty-actions {
-  display: flex;
-  gap: var(--vt-space-2);
-  margin-top: var(--vt-space-2);
 }
 
 .download__source-list {
@@ -2196,9 +2375,9 @@ onUnmounted(() => {
 .download__path-box {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   padding: 12px 16px;
-  background: var(--vt-bg-elevated);
+  background: var(--vt-bg-sunken);
   border: 1px solid var(--vt-divider);
   border-radius: var(--vt-radius-sm);
 }
@@ -2210,20 +2389,20 @@ onUnmounted(() => {
 }
 
 .download__path-label {
-  font-size: var(--vt-font-size-md);
+  font-size: var(--vt-font-size-base);
 }
 
 .download__path-value {
   margin: 0;
   overflow: hidden;
-  font-size: var(--vt-font-size-md);
+  font-size: var(--vt-font-size-base);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .download__path-meta {
   margin: 0;
-  font-size: var(--vt-font-size-md);
+  font-size: var(--vt-font-size-base);
 }
 
 /* 本地导入：来源分组 / 核对弹窗 */
@@ -2236,6 +2415,45 @@ onUnmounted(() => {
 .download__step-sep {
   margin: 0 6px;
   color: var(--vt-text-tertiary);
+}
+
+.download__step-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-left: 4px;
+  font-size: var(--vt-font-size-base);
+  line-height: 1.6;
+  color: var(--vt-text-tertiary);
+}
+
+.download__step-usage p {
+  margin: 0;
+}
+
+.download__step-deps {
+  margin: 0;
+  font-size: var(--vt-font-size-base);
+  line-height: 1.6;
+  color: var(--vt-text-tertiary);
+}
+
+.download__step-info {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: flex-start;
+  color: var(--vt-text-secondary);
+}
+
+.download__step-info :deep(.app-icon) {
+  flex: none;
+  color: var(--vt-text-tertiary);
+}
+
+.download__step-info p {
+  margin: 0;
+  font-size: var(--vt-font-size-base);
+  line-height: 1.6;
 }
 
 .download__path-warning {
@@ -2283,143 +2501,5 @@ onUnmounted(() => {
   font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* ── 检索缺失依赖：工具条 + 大空态 ── */
-.download__missing {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 16px;
-  min-height: 0;
-  overflow: auto;
-}
-
-.download__missing-toolbar {
-  flex: none;
-}
-
-.download__missing-toolbar-inner {
-  display: flex;
-  gap: var(--vt-space-2);
-  align-items: center;
-  padding: 12px 16px;
-}
-
-.download__missing-scope {
-  display: inline-flex;
-  gap: 4px;
-  align-items: baseline;
-  margin-left: var(--vt-space-2);
-  font-size: var(--vt-font-size-md);
-  color: var(--vt-text-secondary);
-}
-
-.download__missing-scope-num {
-  color: var(--vt-primary-text);
-}
-
-.download__missing-body {
-  flex: 1;
-  min-height: 501px;
-}
-
-.download__missing-result {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-3);
-}
-
-.download__missing-head {
-  display: flex;
-  gap: var(--vt-space-3);
-  align-items: center;
-  justify-content: space-between;
-}
-
-.download__missing-title {
-  font-size: var(--vt-font-size-lg);
-}
-
-.download__missing-actions {
-  display: flex;
-  gap: var(--vt-space-2);
-}
-
-.download__dep-row {
-  display: flex;
-  gap: var(--vt-space-2);
-  align-items: center;
-  padding: 8px 12px;
-  font-size: var(--vt-font-size-md);
-  background: var(--vt-bg-elevated);
-  border: 1px solid var(--vt-divider);
-  border-radius: var(--vt-radius-sm);
-}
-
-.download__missing-empty {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-2);
-  align-items: center;
-  padding: 160px 24px;
-  text-align: center;
-}
-
-.download__missing-empty-icon {
-  color: var(--vt-text-tertiary);
-  opacity: 0.5;
-}
-
-.download__missing-empty-title {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 400;
-}
-
-.download__missing-empty-hint {
-  margin: 0;
-  font-size: var(--vt-font-size-md);
-  color: var(--vt-text-tertiary);
-}
-
-/* 扫描范围弹窗 */
-.download__scope {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-3);
-}
-
-.download__scope-hint {
-  margin: 0;
-  font-size: var(--vt-font-size-sm);
-  color: var(--vt-text-tertiary);
-}
-
-.download__scope-actions {
-  display: flex;
-  gap: var(--vt-space-2);
-}
-
-.download__scope-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-2);
-  max-height: 320px;
-  overflow-y: auto;
-}
-
-.download__scope-root {
-  display: inline-block;
-  max-width: 360px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: bottom;
-}
-
-.download__scope-footer {
-  display: flex;
-  justify-content: flex-end;
 }
 </style>

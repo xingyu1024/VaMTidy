@@ -1,18 +1,17 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { NButton, NIcon, NSelect } from 'naive-ui'
+import { NButton, NIcon } from 'naive-ui'
 import PageTitle from '../../components/common/PageTitle.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import HeroCarousel from '../../components/start/HeroCarousel.vue'
 import AnnouncementsPanel from '../../components/start/AnnouncementsPanel.vue'
 import CommonFoldersPanel from '../../components/start/CommonFoldersPanel.vue'
+import GameManageBar from '../../components/start/GameManageBar.vue'
 import LaunchSettingsDialog from '../../components/start/LaunchSettingsDialog.vue'
-import { api } from '../../api'
 import { useGameLaunch } from '../../composables/useGameLaunch'
 import { useAppStore } from '../../stores/app'
-import { useStartStore } from '../../stores/start'
 
 /**
  * 开始页（原版 start）。
@@ -32,33 +31,17 @@ import { useStartStore } from '../../stores/start'
 const { t } = useI18n()
 const router = useRouter()
 const appStore = useAppStore()
-const startStore = useStartStore()
 const launchSettings = ref(false)
-const { availableFiles, targetPath, launching, loading, refresh, launch } = useGameLaunch()
-const rootOptions = computed(() =>
-  appStore.gameRoots.map((path) => ({ label: rootName(path), value: path }))
-)
-const launchMode = computed(() =>
-  t(
-    startStore.currentLaunchPreference.mode === 'custom'
-      ? 'pages.start.launchSettings.custom'
-      : 'pages.start.launchSettings.auto'
-  )
-)
-
-function rootName(path: string): string {
-  const parts = path.replace(/\\/g, '/').split('/').filter(Boolean)
-  return parts[parts.length - 1] ?? path
-}
-
-async function selectRoot(path: string): Promise<void> {
-  await appStore.setActiveRoot(path)
-}
-
-async function openRoot(): Promise<void> {
-  if (!appStore.activeGameRoot) return
-  await api.path.openFolder(appStore.activeGameRoot)
-}
+const {
+  launchFileNames,
+  launchFileOptions,
+  selectedFileName,
+  targetPath,
+  launching,
+  loading,
+  refresh,
+  launch
+} = useGameLaunch()
 </script>
 
 <template>
@@ -70,26 +53,7 @@ async function openRoot(): Promise<void> {
         <!-- 标题行：标题 + 库根选择 + 管理 + 路径（原版 header-section 51px） -->
         <header class="start__top">
           <PageTitle :title="t('pages.start.title')" />
-          <div class="start__rootbar">
-            <NSelect
-              v-model:value="appStore.activeGameRoot"
-              class="start__root-select"
-              :options="rootOptions"
-              :placeholder="t('pages.start.noRoot')"
-              :disabled="rootOptions.length === 0"
-              @update:value="selectRoot"
-            />
-            <NButton size="small" @click="router.push('/resources/libraryDir')">
-              {{ t('pages.start.manage') }}
-            </NButton>
-            <span
-              class="start__root-path"
-              :title="appStore.activeGameRoot || t('pages.start.noRoot')"
-              @click="openRoot"
-            >
-              {{ appStore.activeGameRoot || t('pages.start.noRoot') }}
-            </span>
-          </div>
+          <GameManageBar />
         </header>
 
         <HeroCarousel />
@@ -101,10 +65,8 @@ async function openRoot(): Promise<void> {
     <!-- 底部操作条 60px：启动设置 + 启动目标 ······ 书签形启动按钮 -->
     <div class="start__actionbar">
       <div class="start__launch-info">
+        <!-- 原版按钮只有文字（无图标，75×28） -->
         <NButton size="small" @click="launchSettings = true">
-          <template #icon
-            ><NIcon :size="16"><AppIcon name="settings" /></NIcon
-          ></template>
           {{ t('pages.start.launchSettings.label') }}
         </NButton>
 
@@ -138,15 +100,14 @@ async function openRoot(): Promise<void> {
             {{ t('pages.start.selectLaunchFile') }}
           </NButton>
         </div>
+        <!-- 原版就绪态是纯文本「即将启动 <path>」，无状态点/徽章 -->
         <div v-else class="start__launch-status start__launch-status--ready" role="status">
-          <span class="start__status-dot" aria-hidden="true"></span>
           <span
             class="start__launch-target"
             :title="`${t('pages.start.launchingTarget')} ${targetPath}`"
           >
             {{ t('pages.start.launchingTarget') }} {{ targetPath }}
           </span>
-          <span class="start__launch-mode">{{ launchMode }}</span>
         </div>
       </div>
 
@@ -164,8 +125,9 @@ async function openRoot(): Promise<void> {
 
     <LaunchSettingsDialog
       v-model:show="launchSettings"
-      :available-files="availableFiles"
-      :target-path="targetPath"
+      :options="launchFileOptions"
+      :available-files="launchFileNames"
+      :selected="selectedFileName"
       @saved="refresh"
     />
   </section>
@@ -195,37 +157,6 @@ async function openRoot(): Promise<void> {
   align-items: center;
   min-width: 0;
   min-height: 51px;
-}
-
-.start__rootbar {
-  display: flex;
-  flex: 1;
-  gap: var(--vt-space-3);
-  align-items: center;
-  min-width: 0;
-}
-
-.start__root-select {
-  flex: none;
-  width: 200px;
-}
-
-/* 原版 `game-path-text`：14px、opacity .5、点击打开库根 */
-.start__root-path {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--vt-font-size-base);
-  color: var(--vt-text-primary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-  opacity: 0.5;
-  transition: opacity 0.2s ease-out;
-}
-
-.start__root-path:hover {
-  opacity: 0.8;
 }
 
 /* 主体：原版 n-grid(24 栏, span 18/6, gap 16) 在 992 宽下即 740 / 236，
@@ -334,16 +265,6 @@ async function openRoot(): Promise<void> {
 .start__launch-message,
 .start__launch-target {
   flex: 1;
-}
-
-.start__launch-mode {
-  flex: none;
-  padding: 1px 6px;
-  font-size: var(--vt-font-size-xs);
-  color: var(--vt-text-tertiary);
-  border: 1px solid var(--vt-divider);
-  border-radius: var(--vt-radius-sm);
-  opacity: 1;
 }
 
 .start__spinner {

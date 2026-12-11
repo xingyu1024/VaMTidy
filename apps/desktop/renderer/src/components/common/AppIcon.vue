@@ -243,6 +243,22 @@ defineProps<{ name: string; size?: number }>()
       />
       <path d="m10.6 15 -3 3 3 3" transform="translate(0 -1.5)" />
     </template>
+    <template v-else-if="name === 'checkCircle'">
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="m8.2 12.3 2.5 2.6 5.1-5.5" />
+    </template>
+    <template v-else-if="name === 'closeCircle'">
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="m9.4 9.4 5.2 5.2M14.6 9.4l-5.2 5.2" />
+    </template>
+    <template v-else-if="name === 'controller'">
+      <path
+        d="M7.6 7.5h8.8c2.8 0 4.4 2.1 4.9 5.2.4 2.5.2 4.3-1.4 4.9-1.3.5-2.5-.5-3.5-2-.6-.9-1.3-1.3-2.4-1.3h-4c-1.1 0-1.8.4-2.4 1.3-1 1.5-2.2 2.5-3.5 2-1.6-.6-1.8-2.4-1.4-4.9.5-3.1 2.1-5.2 4.9-5.2Z"
+      />
+      <path d="M8 10.4v3.2M6.4 12h3.2" />
+      <circle cx="15.2" cy="11" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="16.9" cy="12.8" r="0.9" fill="currentColor" stroke="none" />
+    </template>
     <template v-else-if="name === 'caret'">
       <path d="m9 6 6 6-6 6" />
     </template>

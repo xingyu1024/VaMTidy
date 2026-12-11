@@ -65,7 +65,7 @@ function writeVar(root: string, name: string): void {
   )
 }
 
-test('A-1 扫描范围弹窗可多选库目录，计数随选择变化', async () => {
+test('A-1 扫描范围弹窗可多选库目录，计数随勾选即时变化', async () => {
   const first = makeRoot('audit-root1')
   const second = makeRoot('audit-root2')
   const { page, cleanup } = await launch([first, second])
@@ -73,26 +73,26 @@ test('A-1 扫描范围弹窗可多选库目录，计数随选择变化', async (
     await openRoute(page, 'resources/download')
     await page.getByRole('tab', { name: '检索缺失依赖' }).click()
 
-    // 未选时回落到活动库根：显示 1
-    const counter = page.locator('.download__missing-scope-num')
-    await expect(counter).toHaveText('1')
+    // 原版进页面即把全部库目录设为扫描范围（getAll），这里应显示 2
+    const counter = page.locator('.missing-deps__scope-num')
+    await expect(counter).toHaveText('2')
 
     // 点「扫描范围」必须真的弹出面板（此前按钮无绑定，点了没反应）
     await page.getByRole('button', { name: '扫描范围' }).click()
     const modal = page.locator('.n-modal').filter({ hasText: '扫描范围' })
     await expect(modal).toBeVisible()
 
-    // 全选两个库根 → 计数变 2
-    await modal.getByRole('button', { name: '全选' }).click()
-    await modal.getByRole('button', { name: '确定' }).click()
+    // 取消第一个库根 → 勾选即时写回，关闭窗口后计数为 1
+    await modal.getByRole('checkbox').first().uncheck()
+    await modal.getByRole('button', { name: '关闭窗口' }).click()
     await expect(modal).toBeHidden()
-    await expect(counter).toHaveText('2')
-
-    // 清空 → 回落到活动库根 1
-    await page.getByRole('button', { name: '扫描范围' }).click()
-    await modal.getByRole('button', { name: '清空' }).click()
-    await modal.getByRole('button', { name: '确定' }).click()
     await expect(counter).toHaveText('1')
+
+    // 重新勾选 → 回到 2
+    await page.getByRole('button', { name: '扫描范围' }).click()
+    await modal.getByRole('checkbox').first().check()
+    await modal.getByRole('button', { name: '关闭窗口' }).click()
+    await expect(counter).toHaveText('2')
   } finally {
     await cleanup()
   }

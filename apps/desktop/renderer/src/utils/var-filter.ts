@@ -15,7 +15,12 @@ export interface VarFilterRow {
   creator: string
   packageName: string
   filePath: string
-  contentTypes: readonly string[]
+  /**
+   * 展示分类（`外观/服饰/发型/场景/插件/姿势/资产/其他`）。
+   * 原版「筛选类型」筛的就是这个标签，不是 `contentTypes` 里的
+   * `Custom` / `Saves` 这类顶层词。缺省视为「其他」。
+   */
+  category?: string
   parsingStatus: string
 }
 
@@ -31,8 +36,10 @@ export interface VarFilterOptions {
   hiddenFilter: HiddenFilter
   /** `parsingStatus !== 'Normal'` 视为异常包 */
   abnormalOnly: boolean
-  /** 为空表示不限类型；多个类型取并集 */
-  contentTypes: readonly string[]
+  /** 为空表示不限类型；多个分类取并集（原版「筛选类型」7 项） */
+  categories: readonly string[]
+  /** 排除分类：命中任一即排除（原版「排除类型」多选） */
+  excludeCategories?: readonly string[]
   favorites: ReadonlySet<string>
   hidden: ReadonlySet<string>
 }
@@ -59,9 +66,13 @@ export function filterVarRows<T extends VarFilterRow>(
   if (options.abnormalOnly) {
     list = list.filter((row) => row.parsingStatus !== 'Normal')
   }
-  if (options.contentTypes.length > 0) {
-    const types = new Set(options.contentTypes)
-    list = list.filter((row) => row.contentTypes.some((type) => types.has(type)))
+  if (options.categories.length > 0) {
+    const categories = new Set(options.categories)
+    list = list.filter((row) => categories.has(row.category ?? 'other'))
+  }
+  if (options.excludeCategories && options.excludeCategories.length > 0) {
+    const excluded = new Set(options.excludeCategories)
+    list = list.filter((row) => !excluded.has(row.category ?? 'other'))
   }
   if (options.dir) {
     const prefix = options.dir

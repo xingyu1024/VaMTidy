@@ -2,6 +2,7 @@ import { readdir, stat } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import {
   AppError,
+  BUILTIN_LAUNCH_FILES,
   ERROR_CODE,
   LAUNCH_FILE_CANDIDATES,
   LAUNCH_FILE_EXTENSIONS,
@@ -11,6 +12,9 @@ import {
   type LaunchPreference
 } from '@vamtidy/contracts'
 import { assertInside, samePath } from '../../util/path-guard'
+
+/** 未选启动文件或选择失效时的默认启动文件（1.2.2 `DEFAULT_START_FILE`）。 */
+const DEFAULT_START_FILE = BUILTIN_LAUNCH_FILES[0]
 
 export type OpenPath = (path: string) => Promise<string>
 
@@ -34,11 +38,14 @@ export async function launchGame(
 
   if (typeof request.targetPath === 'string' && request.targetPath.trim()) {
     targetPath = assertInside(root, request.targetPath, '启动文件')
-  } else if (preference?.mode === 'custom') {
-    if (!preference.customPath) {
-      throw new AppError(ERROR_CODE.invalidArgument, '自定义启动文件不能为空')
-    }
-    targetPath = assertInside(root, preference.customPath, '启动文件')
+  } else if (preference?.fileName) {
+    // 1.2.2 `resolveStartVaMPath`：配置里的文件名拼回库根；
+    // 不是内置三项也不是用户加过的自定义项时退回默认启动文件。
+    const known =
+      (BUILTIN_LAUNCH_FILES as readonly string[]).includes(preference.fileName) ||
+      (preference.customFiles ?? []).includes(preference.fileName)
+    const fileName = known ? preference.fileName : DEFAULT_START_FILE
+    targetPath = assertInside(root, join(root, fileName), '启动文件')
   } else {
     const entries = await readdir(root)
     const fileName = selectLaunchFileName(entries)

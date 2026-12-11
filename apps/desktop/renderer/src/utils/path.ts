@@ -14,6 +14,11 @@ export function normalizeWindowsPath(input: string): string {
   return input.replace(/\//g, '\\').replace(/\\+$/, '')
 }
 
+/** Windows 路径等价判断：分隔符不敏感、大小写不敏感、忽略尾部分隔符。 */
+export function sameWindowsPath(left: string, right: string): boolean {
+  return normalizeWindowsPath(left).toLowerCase() === normalizeWindowsPath(right).toLowerCase()
+}
+
 /**
  * 在库根下拼路径。
  *

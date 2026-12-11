@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NDrawer, NDrawerContent, NIcon, useDialog, useMessage } from 'naive-ui'
+import { NButton, NDrawer, NDrawerContent, NIcon, NRate, useDialog, useMessage } from 'naive-ui'
 import AppIcon from '../common/AppIcon.vue'
 import DownloadListModal from '../common/DownloadListModal.vue'
 import { api } from '../../api'
+import { loadVarRating, saveVarRating } from '../../db/repositories'
 import type { VarPackageInfo } from '@vamtidy/contracts'
 
 /** 页面传入的行（与 `VarFilePage` 的 `VarRow` 同形）。 */
@@ -99,6 +100,7 @@ const { t } = useI18n()
 const message = useMessage()
 const dialog = useDialog()
 
+const ratingValue = ref(0)
 const contentOpen = ref(false)
 const contentRows = ref<{ path: string; size: number }[]>([])
 const contentLoading = ref(false)
@@ -112,7 +114,8 @@ const completeOpen = ref(false)
 
 watch(
   () => props.row?.filePath,
-  () => {
+  async () => {
+    ratingValue.value = props.row ? await loadVarRating(props.row.fileName) : 0
     contentOpen.value = false
     contentRows.value = []
     imagesOpen.value = false
@@ -130,6 +133,18 @@ watch(
     if (!show) completeOpen.value = false
   }
 )
+
+/** 评分写 `CollectionDatabase.varAnnotationTable`；清空（0）会删记录。 */
+async function updateRating(value: number | null): Promise<void> {
+  if (!props.row) return
+  const next = Number(value) || 0
+  ratingValue.value = next
+  try {
+    await saveVarRating(props.row.fileName, next)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
 
 const statusOk = computed(() => props.row?.parsingStatus === 'Normal')
 const installedPackages = computed(() => props.ownedPackages ?? new Set<string>())
@@ -357,6 +372,10 @@ function confirmDelete(): void {
           <NButton size="small" class="var-drawer__add" @click="emit('addToCollection', row)">
             {{ t('pages.varfile.drawerAddMore') }}
           </NButton>
+          <div class="var-drawer__rating">
+            <span class="var-drawer__rating-label">{{ t('pages.varfile.drawerRating') }}</span>
+            <NRate :value="ratingValue" size="small" clearable @update:value="updateRating" />
+          </div>
         </section>
 
         <!-- 4. 操作 -->
@@ -728,6 +747,19 @@ function confirmDelete(): void {
 
 .var-drawer__add {
   align-self: flex-start;
+}
+
+/* 评分行：原版标注卡内的星级控件 */
+.var-drawer__rating {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.var-drawer__rating-label {
+  font-size: 13px;
+  color: var(--vt-text-secondary);
 }
 
 /* 操作按钮：原版 2 行 + 独立一行「重新扫描」 */

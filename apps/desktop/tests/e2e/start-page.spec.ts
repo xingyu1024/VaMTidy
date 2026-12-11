@@ -42,6 +42,8 @@ async function launchStart(
     mkdirSync(join(fixtureDir, 'zh-CN', 'Text'), { recursive: true })
     if (options.withLaunchFile !== false) {
       writeFileSync(join(root, 'VaM (Desktop Mode).bat'), '@echo off\r\nexit /b 0\r\n')
+      writeFileSync(join(root, 'VaM (OpenVR).bat'), '@echo off\r\nexit /b 0\r\n')
+      writeFileSync(join(root, 'VaM (Config).bat'), '@echo off\r\nexit /b 0\r\n')
     }
   }
   if (secondRoot) {
@@ -155,15 +157,47 @@ test('切换库根会同步常用文件夹与启动目标，启动设置可打�
   const fixture = await launchStart({ seedFolders: true })
   try {
     const { page, secondRoot } = fixture
-    await page.locator('.start__root-select').click()
+    await page.locator('.game-manage-bar__select').click()
     await page.locator('.n-base-select-option').filter({ hasText: 'VAM-Two' }).click()
-    await expect(page.locator('.start__root-path')).toContainText(secondRoot)
+    await expect(page.locator('.game-manage-bar__path')).toContainText(secondRoot)
     await expect(page.locator('.start__launch-target')).toContainText('VaM.exe')
     await expect(page.locator('.start__folder-card')).toHaveCount(0)
 
     await page.getByRole('button', { name: '启动设置' }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
     await expect(page.getByRole('dialog')).toContainText('VaM.exe')
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('启动设置按原版单选文件，选点即存并让启动目标跟随', async () => {
+  const fixture = await launchStart()
+  try {
+    const { page } = fixture
+    await expect(page.locator('.start__launch-target')).toContainText('VaM (Desktop Mode).bat')
+
+    await page.getByRole('button', { name: '启动设置' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    // 原版结构：标题 + 两块说明 + 三颗内置 radio + 两颗默认按钮（无 footer）
+    await expect(dialog).toContainText('选择启动文件')
+    await expect(dialog).toContainText('自定义启动文件')
+    await expect(dialog).toContainText('暂无内容')
+    await expect(dialog.locator('.n-radio')).toHaveCount(3)
+    await expect(dialog.getByRole('button', { name: '打开 VaM (Config).bat' })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: '手动添加启动文件' })).toBeVisible()
+
+    await dialog.locator('.n-radio').filter({ hasText: 'VaM (OpenVR).bat' }).click()
+    await expect(page.locator('.start__launch-target')).toContainText('VaM (OpenVR).bat')
+
+    // 选点即存：关掉再开仍是同一选择
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await page.getByRole('button', { name: '启动设置' }).click()
+    await expect(page.getByRole('dialog').locator('.n-radio--checked')).toContainText(
+      'VaM (OpenVR).bat'
+    )
   } finally {
     await fixture.cleanup()
   }

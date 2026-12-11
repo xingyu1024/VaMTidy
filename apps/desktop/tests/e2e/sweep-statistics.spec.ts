@@ -237,18 +237,19 @@ test('统计页复用扫描结果并随清理更新真实指标', async () => {
 
   try {
     await openRoute(fixture.page, 'launch/dataStatistics')
-    await expect(fixture.page.locator('.stats__progress')).toHaveCount(0)
     const kpis = fixture.page.locator('.stats__kpi')
-    await expect(kpis.filter({ hasText: 'VAR 总数' })).toContainText('3')
-    // 创作者数 / 重复占用 / 健康分口径从 KPI 行移入概况卡补充行（原版 3 个 KPI）
-    await expect(fixture.page.locator('.stats__creators')).toContainText('2')
-    await expect(fixture.page.locator('.stats__duplicate')).toContainText('10B')
-    await expect(fixture.page.locator('.stats__health-copy')).toContainText('不代表依赖完整性')
+    await expect(kpis).toHaveCount(3)
+    await expect(kpis.filter({ hasText: '总资源包数' })).toContainText('3')
+    // 非 zip 夹具全部解析失败：健康度环中心显示异常数与占比，分解出「解析失败」
+    await expect(fixture.page.locator('.stats__gauge-count')).toContainText('3')
+    await expect(fixture.page.locator('.stats__break-row')).toContainText('解析失败')
 
-    // 资源分析标签页：作者排行与多版本包表
-    await fixture.page.getByRole('tab', { name: '资源分析' }).click()
+    // 资源分析标签页：作者排行、多版本包表、热门依赖卡都在（原版四卡）
+    await fixture.page.locator('.stats__tabs .n-tabs-tab').filter({ hasText: '资源分析' }).click()
     await expect(fixture.page.locator('.stats__rank-list')).toContainText('Acme')
-    await expect(fixture.page.locator('.stats__version-list')).toContainText('2 / 1')
+    await expect(fixture.page.locator('.stats__version-list')).toContainText('Acme.Package')
+    await expect(fixture.page.locator('.stats__version-list')).toContainText('2')
+    await expect(fixture.page.getByText('热门依赖 TOP 15', { exact: true })).toBeVisible()
 
     await openRoute(fixture.page, 'resources/sweep')
     await fixture.page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
@@ -259,9 +260,8 @@ test('统计页复用扫描结果并随清理更新真实指标', async () => {
     await expect(acme).toHaveCount(0)
 
     await openRoute(fixture.page, 'launch/dataStatistics')
-    await expect(fixture.page.locator('.stats__progress')).toHaveCount(0)
-    await expect(kpis.filter({ hasText: 'VAR 总数' })).toContainText('2')
-    await expect(fixture.page.locator('.stats__duplicate')).toContainText('0 B')
+    await expect(kpis.filter({ hasText: '总资源包数' })).toContainText('2')
+    await expect(fixture.page.locator('.stats__gauge-count')).toContainText('2')
   } finally {
     await fixture.cleanup()
   }
@@ -328,40 +328,27 @@ test('变形页扫描含变形的包并展开条目（A6）', async () => {
   }
 })
 
-test('趋势洞察：扫描两次得到两个快照点；重复扫描不新增（B5）', async () => {
+test('趋势洞察：按 meta.json 创建时间画增长并列出最近动态', async () => {
   const fixture = await launch([
     { path: 'AddonPackages/Acme.A.1.var', content: 'a' },
     { path: 'AddonPackages/Beta.B.1.var', content: 'b' }
   ])
   try {
     const { page } = fixture
-    await openRoute(page, 'resources/sweep')
-    await page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
-    await expect(page.locator('.sweep__scanbar')).toBeVisible()
-
-    // 第 1 次扫描已写快照
     await openRoute(page, 'launch/dataStatistics')
-    await page.locator('.stats__tabs').getByRole('tab', { name: '趋势洞察' }).click()
-    await expect(page.locator('.stats__trend')).toBeVisible()
-    await expect(page.locator('.stats__trend-svg')).toBeVisible()
+    await page.locator('.stats__tabs .n-tabs-tab').filter({ hasText: '趋势洞察' }).click()
+    await expect(page.locator('.stats__chart')).toBeVisible()
+    await expect(page.locator('.stats__timeline')).toContainText('Acme.A.1')
 
-    // 内容不变时再扫一次：不新增点
-    const rowsBefore = await page.locator('.stats__table tbody tr').count()
-    await openRoute(page, 'resources/sweep')
-    await page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
-    await openRoute(page, 'launch/dataStatistics')
-    await page.locator('.stats__tabs').getByRole('tab', { name: '趋势洞察' }).click()
-    await expect(page.locator('.stats__table tbody tr')).toHaveCount(rowsBefore)
-
-    // 加一个包再扫：新增点，且变化量显示
+    // 新增包后重新进页：索引同步把新包写进库，最近动态出现它
     const { writeFileSync: write } = await import('node:fs')
     write(join(fixture.root, 'AddonPackages', 'Gamma.C.1.var'), 'c')
+    // 等文件监听把新包写进索引，否则统计页读到的是写入前的库
+    await expect(page.locator('.app-bottom__count')).toHaveText('3', { timeout: 30_000 })
     await openRoute(page, 'resources/sweep')
-    await page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
     await openRoute(page, 'launch/dataStatistics')
-    await page.locator('.stats__tabs').getByRole('tab', { name: '趋势洞察' }).click()
-    await expect(page.locator('.stats__table tbody tr')).toHaveCount(rowsBefore + 1)
-    await expect(page.locator('.stats__trend-delta')).toContainText('包数变化')
+    await page.locator('.stats__tabs .n-tabs-tab').filter({ hasText: '趋势洞察' }).click()
+    await expect(page.locator('.stats__timeline')).toContainText('Gamma.C.1')
   } finally {
     await fixture.cleanup()
   }
@@ -377,8 +364,8 @@ test('评分标注：打分后重载仍在（B5）', async () => {
     await openRoute(page, 'resources/sweep')
     await page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
     await openRoute(page, 'launch/dataStatistics')
-    await page.locator('.stats__tabs').getByRole('tab', { name: '评分标注' }).click()
-    await expect(page.locator('.stats__empty')).toContainText('还没有给任何包打过分')
+    await page.locator('.stats__tabs .n-tabs-tab').filter({ hasText: '评分标注' }).click()
+    await expect(page.locator('.stats__rating-layout')).toContainText('未评分')
 
     // 直接写一条评分记录（UI 的星级控件在表格行里，逐星点击在 E2E 里不稳定）
     await page.evaluate(async () => {
@@ -402,9 +389,12 @@ test('评分标注：打分后重载仍在（B5）', async () => {
     await page.reload()
     await page.waitForLoadState('domcontentloaded')
     await openRoute(page, 'launch/dataStatistics')
-    await page.locator('.stats__tabs').getByRole('tab', { name: '评分标注' }).click()
-    await expect(page.locator('.stats__rating-summary')).toContainText('已评分 1 个')
-    await expect(page.locator('.stats__table')).toContainText('Acme.Rated.1.var')
+    await page.locator('.stats__tabs .n-tabs-tab').filter({ hasText: '评分标注' }).click()
+    await expect(page.locator('.stats__rating-layout')).toContainText('已评分')
+    await expect(page.locator('.stats__rating-layout .stats__ring-total')).toContainText('1')
+    await expect(page.locator('.stats__rating-layout .stats__legend-card').nth(1)).toContainText(
+      '1'
+    )
   } finally {
     await fixture.cleanup()
   }

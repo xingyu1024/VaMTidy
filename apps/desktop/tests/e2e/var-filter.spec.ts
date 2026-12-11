@@ -39,7 +39,9 @@ async function launch(): Promise<{
           contentList: ['Clothing'],
           dependencies: {}
         })
-      }
+      },
+      // 展示分类由包内条目路径判定（原版口径）：`Custom/Clothing/**` → 服饰
+      { name: 'Custom/Clothing/Item/item.vam', content: 'x' }
     ])
   )
   writeFileSync(
@@ -53,7 +55,8 @@ async function launch(): Promise<{
           contentList: ['Scene'],
           dependencies: {}
         })
-      }
+      },
+      { name: 'Saves/scene/Demo.json', content: '{}' }
     ])
   )
   writeFileSync(join(addon, 'CreatorC.Broken.1.var'), EMPTY_ZIP)
@@ -94,6 +97,20 @@ async function openAdvanced(page: Page): Promise<ReturnType<Page['locator']>> {
   return modal
 }
 
+/**
+ * 原版高级筛选没有 footer（改动即时生效），关窗只能点右上 ×。
+ * 先按 Escape 收起可能展开的下拉，再点 × 关掉卡片。
+ */
+async function closeAdvanced(page: Page): Promise<void> {
+  const modal = page.locator('.n-modal').filter({ hasText: '高级筛选' })
+  // 第一次 Escape 收起展开的下拉，第二次才关弹窗；弹窗已关就不要再按。
+  for (let attempt = 0; attempt < 3 && (await modal.isVisible()); attempt += 1) {
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(200)
+  }
+  await expect(modal).toBeHidden()
+}
+
 async function selectOption(
   page: Page,
   trigger: ReturnType<Page['locator']>,
@@ -111,43 +128,83 @@ test('Var 富筛选：收藏/隐藏/异常/类型/合集叠加生效', async () 
     await expect(page.locator('.var-card')).toHaveCount(3, { timeout: 20_000 })
     await page.waitForTimeout(500)
 
+    // 原版高级筛选：筛选类型 / 排除类型 / 用户偏好（收藏·隐藏·文件状态），即时生效、无 footer。
     // 收藏筛选
     let modal = await openAdvanced(page)
-    await selectOption(page, modal.locator('.n-base-selection').nth(0), '已收藏')
-    await modal.getByRole('button', { name: '完成' }).click()
+    await selectOption(
+      page,
+      modal.locator('.var-filter-form__pref .n-base-selection').nth(0),
+      '已收藏'
+    )
+    await closeAdvanced(page)
     await expect(page.locator('.var-card')).toHaveCount(1)
     await expect(page.locator('.var-card__name')).toContainText('Clothing')
 
     // 清除全部筛选
-    await page.getByRole('button', { name: '清除筛选' }).click()
+    await page.getByRole('button', { name: '清除全部筛选' }).click()
     await expect(page.locator('.var-card')).toHaveCount(3)
 
     // 隐藏筛选
     modal = await openAdvanced(page)
-    await selectOption(page, modal.locator('.n-base-selection').nth(1), '已隐藏')
-    await modal.getByRole('button', { name: '完成' }).click()
+    await selectOption(
+      page,
+      modal.locator('.var-filter-form__pref .n-base-selection').nth(1),
+      '已隐藏'
+    )
+    await closeAdvanced(page)
     await expect(page.locator('.var-card')).toHaveCount(1)
     await expect(page.locator('.var-card__name')).toContainText('Scene')
-    await page.getByRole('button', { name: '清除筛选' }).click()
+    await page.getByRole('button', { name: '清除全部筛选' }).click()
 
-    // 异常包筛选
+    // 异常包筛选（用户偏好第三列「文件状态」）
     modal = await openAdvanced(page)
-    await modal.locator('.n-checkbox').click()
-    await expect(modal.locator('.n-checkbox')).toHaveClass(/n-checkbox--checked/)
-    await modal.getByRole('button', { name: '完成' }).click()
+    await selectOption(
+      page,
+      modal.locator('.var-filter-form__pref .n-base-selection').nth(2),
+      '仅异常'
+    )
+    await closeAdvanced(page)
     await expect(page.locator('.var-card')).toHaveCount(1)
     await expect(page.locator('.var-card__name')).toContainText('Broken')
-    await page.getByRole('button', { name: '清除筛选' }).click()
+    await page.getByRole('button', { name: '清除全部筛选' }).click()
 
-    // 内容类型筛选
+    // 筛选类型 = 原版 7 项展示分类（外观/服饰/发型/场景/插件/姿势/资产，无「其他」）
     modal = await openAdvanced(page)
-    await selectOption(page, modal.locator('.n-base-selection').nth(2), 'Clothing')
-    // 多选下拉不会自动收起，先点标题收起再点完成。
-    await modal.locator('.n-card-header').click()
-    await modal.getByRole('button', { name: '完成' }).click()
+    const typeSelect = modal.locator('.var-filter-form__field .n-base-selection').nth(0)
+    await typeSelect.click()
+    await expect(page.locator('.n-base-select-option')).toHaveText([
+      '外观',
+      '服饰',
+      '发型',
+      '场景',
+      '插件',
+      '姿势',
+      '资产'
+    ])
+    await page
+      .locator('.n-base-select-option')
+      .filter({ hasText: /^服饰$/ })
+      .click()
+    await page.keyboard.press('Escape')
+    // 多选取并集：服饰 + 场景 → 两个包
+    await selectOption(
+      page,
+      modal.locator('.var-filter-form__field .n-base-selection').nth(0),
+      '场景'
+    )
+    await closeAdvanced(page)
+    await expect(page.locator('.var-card')).toHaveCount(2)
+    // 排除类型：排除服饰后只剩场景
+    modal = await openAdvanced(page)
+    await selectOption(
+      page,
+      modal.locator('.var-filter-form__field .n-base-selection').nth(1),
+      '服饰'
+    )
+    await closeAdvanced(page)
     await expect(page.locator('.var-card')).toHaveCount(1)
-    await expect(page.locator('.var-card__name')).toContainText('Clothing')
-    await page.getByRole('button', { name: '清除筛选' }).click()
+    await expect(page.locator('.var-card__name')).toContainText('Scene')
+    await page.getByRole('button', { name: '清除全部筛选' }).click()
 
     // 加入合集后按合集筛选
     // U24：点卡片打开详情抽屉，勾选走左上勾选框
@@ -174,7 +231,7 @@ test('Var 富筛选：收藏/隐藏/异常/类型/合集叠加生效', async () 
     await expect(page.getByRole('button', { name: '从预设选择' })).toBeVisible()
     await page.locator('.var-card').first().locator('.var-card__check .n-checkbox').click()
     await page.getByRole('button', { name: '导出' }).click()
-    const exportModal = page.locator('.n-modal').filter({ hasText: '导出 VAR' })
+    const exportModal = page.locator('.n-modal').filter({ hasText: '导出所选包' })
     await expect(exportModal).toBeVisible()
     await expect(exportModal).toContainText('带上依赖')
     await exportModal.getByRole('button', { name: '取消' }).click()
@@ -206,9 +263,12 @@ test('导出：主进程弹目录选择器，复制选中 VAR 到库外目录', 
     }, exportDir)
 
     await page.getByRole('button', { name: '导出' }).click()
-    const modal = page.locator('.n-modal').filter({ hasText: '导出 VAR' })
+    const modal = page.locator('.n-modal').filter({ hasText: '导出所选包' })
     await expect(modal).toBeVisible()
-    await modal.getByRole('button', { name: '选择目录并导出' }).click()
+    // 原版导出弹窗自带「目标路径 + 选择...」，先选目录再开始复制
+    await modal.getByRole('button', { name: '选择...' }).click()
+    await expect(modal.getByPlaceholder('请选择目标文件夹...')).toHaveValue(exportDir)
+    await modal.getByRole('button', { name: '开始复制' }).click()
     await expect(modal).toBeHidden()
     await expect(page.getByText('已导出 1 个 VAR')).toBeVisible()
 

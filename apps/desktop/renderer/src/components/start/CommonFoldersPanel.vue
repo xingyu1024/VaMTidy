@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NButton, NButtonGroup, NIcon, useMessage } from 'naive-ui'
 import { COMMON_FOLDER_CANDIDATES, type CommonFolder } from '@vamtidy/contracts'
@@ -128,6 +128,14 @@ async function importFolders(): Promise<void> {
 }
 
 onMounted(() => startStore.hydrate().catch((error) => message.error(messageOf(error))))
+
+// 切库后常用文件夹要跟着换库：store 的缓存按库根分桶，新增库根不会自动补
+watch(
+  () => appStore.activeGameRoot,
+  () => {
+    void startStore.reloadCommonFolders().catch((error) => message.error(messageOf(error)))
+  }
+)
 </script>
 
 <template>

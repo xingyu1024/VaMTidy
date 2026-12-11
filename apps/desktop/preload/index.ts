@@ -117,8 +117,14 @@ const api = {
     deleteFiles: (paths: string[]) => invoke(CHANNEL.fsDeleteFiles, paths),
     copyFiles: (items: { from: string; to: string }[]) => invoke(CHANNEL.fsCopyFiles, items),
     /** 导出：主进程弹目录选择器，目标允许在库根外；源仍受库根守卫。 */
-    exportFiles: (items: { from: string; name: string }[]) =>
-      invoke<TransferBatchResult>(CHANNEL.fsCopyFilesDialog, items),
+    exportFiles: (items: { from: string; name: string }[], overwrite = true, folder?: string) =>
+      invoke<TransferBatchResult>(CHANNEL.fsCopyFilesDialog, items, overwrite, folder),
+    /** 移动到用户选定的目录（库外允许，语义同 `exportFiles`）。 */
+    moveFilesToFolder: (
+      items: { from: string; name: string }[],
+      overwrite = true,
+      folder?: string
+    ) => invoke<TransferBatchResult>(CHANNEL.fsMoveFilesDialog, items, overwrite, folder),
     /** 中断正在跑的复制批次；无活跃批次时返回 `{ aborted: false }`。 */
     copyFilesAbort: () => invoke(CHANNEL.fsCopyFilesAbort),
     moveFiles: (items: { from: string; to: string }[]) =>

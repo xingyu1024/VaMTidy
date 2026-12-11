@@ -457,6 +457,14 @@ store 增加 `syncCanceled`，取消后跳过依赖阶段并刷新计数——
 **取舍**：一次只选**一个**文件。契约里没有 `pathSelectFiles`（多选文件），
 新增会动当前 182 通道基线与守卫；单选已够「我手上这个预设缺什么」这个主场景。
 
+**2026-12-10 复核（取代上面的单选流程）**：`检索缺失依赖` 改为对扫描范围内的
+**所有包**做完整性检查：读取 `packageDependencyTable` 的依赖串，按包名主干与
+`queryPackages()` 的已安装集合求差，结果按包分组（包名 / 缺失数 / 详情），
+支持搜索、全选/全不选、逐包勾选、导出 Excel（CSV）与发送到下载模块。
+`包依赖下载` 的「添加包 / 添加预设」改用页内选择器（`VarPickerModal` /
+`PresetPickerModal`），选完在标签内展示分析结果，不再走系统文件选择器。
+见 `deviations.md` D-38；2026-12-11 由 D-62 按原版 `MissingDependencies` 重建。
+
 ---
 
 ### B3 缩略图压缩
@@ -505,21 +513,21 @@ store 增加 `syncCanceled`，取消后跳过依赖阶段并刷新计数——
   （schema 已有 `filename, rating, updatedAt`，现在完全没用）。
 - `trends`：需要跨时间快照 → 定期把 `Database: N` 与体积写进一张历史表。
 
-**验收**：给 3 个包打分 → 重启后仍在；跑两次扫描 → 趋势出现两点。
+**验收**：给 3 个包打分 → 重启后仍在；趋势验收已由 D-61 改为按 `metaCreateTime` 月份聚合。
 
-### B5 完成情况（2026-11-30）
+### B5 完成情况（2026-11-30；趋势快照方案已被 D-61 撤回）
 
 - **评分标注**：复用 `collectionDatabase.varAnnotationTable`（schema 里早有、一直没用），
   新增 `loadVarRatings` / `saveVarRating`。`rating <= 0` 是**删除记录**而不是存 0
   —— 存 0 会让「已评分数」把它算进去。读时过滤 0/越界/NaN 历史脏值。
   统计页显示平均星、1–5 星分布条、可搜索表格，星级可原地改。
-- **趋势洞察**：每次扫描成功写一条快照（`total` / `bytes` / `duplicateBytes` / `creators`）。
-  **与上一条完全相同则不写**，否则连点扫描会刷出一串相同的点。
-  趋势页用 SVG 折线（总占用实线 + 重复占用虚线）、变化量、快照表；
-  纵向范围留 5% 边距，避免「几乎没变」时两点贴边看不出方向。
-- **快照放独立库** `StatisticsDatabase`，**没有**给 `CollectionDatabase` 加表升版本。
-  原因见 D-29：Dexie 不支持降级，升版本会让 1.2.2 打开本仓写过的库时报 `VersionError`。
-- 8 条单测（含「<=0 删除」「重复快照不写」「按库根隔离」三条回归守卫）。
+- **趋势洞察**（已由 D-61 撤回）：原实现是每次扫描成功写一条快照
+  （`total` / `bytes` / `duplicateBytes` / `creators`），相同则不写；
+  D-61 起改为按 `basePackageTable.metaCreateTime` 的月份聚合，不再存快照。
+- **快照放独立库** `StatisticsDatabase`（已由 D-61 撤回）：当时没有给
+  `CollectionDatabase` 加表升版本，原因见 D-29；该库与写入逻辑已随 D-61 移除。
+- 5 条单测（`ratings-trends.test.ts`：`<=0` 删除、钳位、脏值过滤、主干匹配、空文件名；
+  统计四标签计算见 `statistics-model.test.ts`）。
 
 ---
 

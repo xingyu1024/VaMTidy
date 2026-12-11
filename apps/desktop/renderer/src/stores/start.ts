@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
+  COMMON_FOLDER_CANDIDATES,
   STORE_KEY,
   type CommonFolder,
   type CommonFoldersByRoot,
@@ -9,6 +10,8 @@ import {
 } from '@vamtidy/contracts'
 import { api } from '../api'
 import { loadCommonFolders, saveCommonFolders } from '../db/repositories'
+import { i18n } from '../i18n'
+import { joinRoot, sameWindowsPath } from '../utils/path'
 import { useAppStore } from './app'
 import { isRecord } from '@vamtidy/contracts'
 
@@ -34,13 +37,13 @@ function readLaunchPreferences(value: unknown): LaunchPreferences {
   if (!isRecord(value)) return {}
   const result: LaunchPreferences = {}
   for (const [root, preference] of Object.entries(value)) {
-    if (
-      isRecord(preference) &&
-      (preference.mode === 'auto' || preference.mode === 'custom') &&
-      typeof preference.customPath === 'string'
-    ) {
-      result[root] = { mode: preference.mode, customPath: preference.customPath }
-    }
+    if (!isRecord(preference)) continue
+    const fileName = typeof preference.fileName === 'string' ? preference.fileName : ''
+    const customFiles = Array.isArray(preference.customFiles)
+      ? preference.customFiles.filter((item): item is string => typeof item === 'string')
+      : []
+    if (!fileName && customFiles.length === 0) continue
+    result[root] = { fileName, customFiles }
   }
   return result
 }
@@ -59,8 +62,8 @@ export const useStartStore = defineStore('start', () => {
   )
   const currentLaunchPreference = computed<LaunchPreference>(() =>
     appStore.activeGameRoot
-      ? (launchPreferences.value[appStore.activeGameRoot] ?? { mode: 'auto', customPath: '' })
-      : { mode: 'auto', customPath: '' }
+      ? (launchPreferences.value[appStore.activeGameRoot] ?? { fileName: '', customFiles: [] })
+      : { fileName: '', customFiles: [] }
   )
 
   /**
@@ -140,6 +143,26 @@ export const useStartStore = defineStore('start', () => {
       .catch(() => undefined)
   }
 
+  /**
+   * 新增游戏本体后按 1.2.2 的 `CommonFolderService.quickCreate` 语义，
+   * 一次性写入标准常用文件夹（已有内容则不动）。
+   */
+  async function quickCreateCommonFolders(root: string): Promise<void> {
+    const existing = await loadCommonFolders(root).catch(() => [] as CommonFolder[])
+    if (existing.length > 0) return
+    const stamp = Date.now().toString(36)
+    const folders: CommonFolder[] = COMMON_FOLDER_CANDIDATES.map((candidate, index) => ({
+      id: `${candidate.id}-${stamp}-${index}`,
+      label: i18n.global.t(candidate.labelKey),
+      path: joinRoot(root, ...candidate.segments)
+    }))
+    await saveCommonFolders(root, folders)
+    commonFoldersByRoot.value = { ...commonFoldersByRoot.value, [root]: folders }
+    if (appStore.activeGameRoot && sameWindowsPath(appStore.activeGameRoot, root)) {
+      await reloadCommonFolders()
+    }
+  }
+
   async function setLaunchPreference(preference: LaunchPreference): Promise<void> {
     const root = appStore.activeGameRoot
     if (!root) return
@@ -181,6 +204,7 @@ export const useStartStore = defineStore('start', () => {
     hydrate,
     reloadCommonFolders,
     setCurrentFolders,
+    quickCreateCommonFolders,
     setLaunchPreference,
     markAnnouncementRead
   }

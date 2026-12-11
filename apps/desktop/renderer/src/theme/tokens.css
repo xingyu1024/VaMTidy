@@ -42,6 +42,9 @@
   /* 兼容旧名（部分页面仍用 --vt-bg-elevated 表示卡片） */
   --vt-bg-elevated: var(--vt-bg-card);
 
+  /* Naive `actionColor`（内嵌块/路径条底）：深色是 6% 白色叠层，浅色 #fafafc */
+  --vt-bg-action: rgb(255 255 255 / 6%);
+
   /* ── 文本（对应原版 alpha1..alpha5） ── */
   --vt-text-primary: rgb(255 255 255 / 90%);
   --vt-text-secondary: rgb(255 255 255 / 82%);
@@ -157,6 +160,8 @@
 
   --vt-bg-hover: rgb(0 0 0 / 4%);
   --vt-bg-active: rgb(0 0 0 / 7%);
+  /* 原版 `--n-action-color` 浅色实测：rgb(250, 250, 252) */
+  --vt-bg-action: #fafafc;
 
   /* 浅底文本用黑 + 透明度，与深色同构 */
   --vt-text-primary: rgb(0 0 0 / 90%);

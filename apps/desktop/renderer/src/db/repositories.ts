@@ -3,7 +3,7 @@ import { parseVarFileName } from '@vamtidy/vam-formats'
 import { api } from '../api'
 import { mapConcurrent } from '../utils/concurrency'
 import { dependencyPackageBaseName, matchDependencyFiles } from '../utils/preset-dependencies'
-import { joinRoot, normalizeWindowsPath } from '../utils/path'
+import { joinRoot, normalizeWindowsPath, sameWindowsPath } from '../utils/path'
 
 export { joinRoot }
 import {
@@ -12,7 +12,7 @@ import {
   getDemandDatabase,
   getPackageDatabase,
   getPresetDatabase,
-  getStatisticsDatabase,
+  type AddonLibraryRow,
   type BasePackageRow,
   type BasePresetRow,
   type CollectionGroupRow,
@@ -25,7 +25,7 @@ import {
   type PackageDependencyRow,
   type PackagePathRow,
   type GameDirectoryRow,
-  type LibrarySnapshotRow
+  type VarAnnotationRow
 } from './schema'
 
 /**
@@ -110,7 +110,7 @@ export async function syncGameDirectories(roots: readonly string[]): Promise<Gam
   const existing = await db.gameDirectoryTable.toArray()
   const rows: GameDirectoryRow[] = []
   for (const root of roots) {
-    const prev = existing.find((row) => row.gamePath.toLowerCase() === root.toLowerCase())
+    const prev = existing.find((row) => sameWindowsPath(row.gamePath, root))
     let isNtfs = prev?.isNTFS ?? false
     let isValid = false
     try {
@@ -121,9 +121,10 @@ export async function syncGameDirectories(roots: readonly string[]): Promise<Gam
     }
     rows.push({
       id: prev?.id ?? newId(),
-      name: baseNameOf(root),
+      // 开始页「管理游戏本体」里改过的命名与 VaM.exe 路径要跨同步保留
+      name: prev?.name ?? baseNameOf(root),
       gamePath: root,
-      vamPath: joinRoot(root, 'VaM.exe'),
+      vamPath: prev?.vamPath ?? joinRoot(root, 'VaM.exe'),
       addonPath: joinRoot(root, 'AddonPackages'),
       isValid,
       isTransfer: prev?.isTransfer ?? false,
@@ -138,6 +139,25 @@ export async function syncGameDirectories(roots: readonly string[]): Promise<Gam
   return rows
 }
 
+/** 读取某个库根对应的游戏本体行（开始页启动目标与命名）。 */
+export async function loadGameDirectory(root: string): Promise<GameDirectoryRow | undefined> {
+  const rows = await getCommonDatabase().gameDirectoryTable.toArray()
+  return rows.find((row) => sameWindowsPath(row.gamePath, root))
+}
+
+/** 写入一条游戏本体行（开始页「管理游戏本体」的新增/编辑）。 */
+export async function saveGameDirectory(row: GameDirectoryRow): Promise<void> {
+  await getCommonDatabase().gameDirectoryTable.put(row)
+}
+
+/** 删除一条游戏本体行（按库根匹配，避免渲染层拼 id）。 */
+export async function deleteGameDirectory(gamePath: string): Promise<void> {
+  const db = getCommonDatabase()
+  const rows = await db.gameDirectoryTable.toArray()
+  const row = rows.find((item) => sameWindowsPath(item.gamePath, gamePath))
+  if (row) await db.gameDirectoryTable.delete(row.id)
+}
+
 /**
  * 库根在 `gameDirectoryTable` 里的行 id（常用文件夹的 `game_id` 外键）。
  *
@@ -146,7 +166,7 @@ export async function syncGameDirectories(roots: readonly string[]): Promise<Gam
  */
 async function gameIdOf(root: string): Promise<string> {
   const rows = await getCommonDatabase().gameDirectoryTable.toArray()
-  const found = rows.find((row) => row.gamePath.toLowerCase() === root.toLowerCase())
+  const found = rows.find((row) => sameWindowsPath(row.gamePath, root))
   if (found) return found.id
   const created = await syncGameDirectories([...rows.map((row) => row.gamePath), root])
   return created[created.length - 1].id
@@ -1125,7 +1145,9 @@ export async function loadCollections(): Promise<{
       getPackageDatabase().basePackageTable.toArray()
     ])
     const rules = new Map(ruleRows.map((row) => [row.collectionId, row.ruleJson ?? '']))
-    const rated = new Set(ratings.filter((row) => row.rating >= 4).map((row) => row.filename))
+    const rated = new Set(
+      ratings.filter((row) => row.rating >= 4).map((row) => stemOf(row.filename))
+    )
     const since = Date.now() - 30 * 24 * 60 * 60 * 1000
     for (const id of dynamicIds) {
       const rule = rules.get(id)
@@ -1474,10 +1496,10 @@ export async function saveDemand(
   })
 }
 
-// ── 评分标注 / 趋势快照（alignment-plan B5） ──────────────────────
+// ── 评分标注（1.2.2 `varAnnotationTable`） ─────────────────────────
 
 export interface VarRatingEntry {
-  /** 包文件名（含 `.var`），与 `basePackageTable.filename` 同形 */
+  /** 包文件名（含 `.var`），与 `basePackageTable.filename` 的 `.var` 形式对应 */
   filename: string
   /** 1–5 星；0 表示清空评分 */
   rating: number
@@ -1499,6 +1521,15 @@ export async function loadVarRatings(): Promise<VarRatingEntry[]> {
     .sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
+/** 读单个包的评分；没有记录时返回 0（供 Var 详情抽屉的星级控件）。 */
+export async function loadVarRating(filename: string): Promise<number> {
+  if (!filename) return 0
+  const stem = stemOf(filename)
+  const rows = await getCollectionDatabase().varAnnotationTable.toArray()
+  const row = rows.find((item) => stemOf(item.filename) === stem)
+  return row && Number.isFinite(row.rating) ? row.rating : 0
+}
+
 /**
  * 写一个包的评分。`rating <= 0` 删除记录（不是存 0）——
  * 存 0 会让「已评分」计数把它算进去。
@@ -1506,89 +1537,62 @@ export async function loadVarRatings(): Promise<VarRatingEntry[]> {
 export async function saveVarRating(filename: string, rating: number): Promise<void> {
   const db = getCollectionDatabase()
   if (!filename) throw new Error('评分必须指定包文件名')
+  const stem = stemOf(filename)
   if (!Number.isFinite(rating) || rating <= 0) {
     await db.varAnnotationTable.delete(filename)
+    // 历史数据可能用不含 `.var` 的主键，按主干再删一次
+    if (stem !== filename) await db.varAnnotationTable.delete(stem)
     return
   }
   const clamped = Math.min(5, Math.max(1, Math.round(rating)))
+  if (stem !== filename) await db.varAnnotationTable.delete(stem)
   await db.varAnnotationTable.put({ filename, rating: clamped, updatedAt: Date.now() })
 }
 
-/**
- * 每个库根保留的快照上限。
- *
- * 趋势图只画最近 30 条，但表此前只写不删——每次指标变化（增删包、清理重复）
- * 都新增一行，一年下来能积累数千行，且每次记录都要把该库根的全部行读出来。
- * 200 条足够覆盖「30 天每天扫几次」的观察窗口，超出部分对用户不可见。
- */
-export const LIBRARY_SNAPSHOT_LIMIT = 200
+// ── 统计页数据源（1.2.2 MemberStatistics 四个标签） ──────────────
 
-/**
- * 记录一次库快照（扫描完成后调用）。
- *
- * 与**最新一条**比较：`total`、`bytes`、`duplicateBytes`、`creators` 全都没变
- * 就**不写**——否则用户点十次「开始清理」，趋势图就会多出十个相同的点。
- * 返回 `true` 表示真的新增了一条。
- *
- * 回归（2026-12-09）：原实现用 `.reverse().sortBy('takenAt')` 后取
- * `previous[previous.length - 1]`。Dexie 的 `sortBy()` **总是按升序**返回
- * （`reverse()` 只影响游标方向，不影响 `sortBy` 的排序结果），于是取到的是
- * **最旧**一条而不是最新一条。后果是指标 A→B→A 时，第三条因为「与最旧一条
- * 相同」被误判为无变化而跳过，趋势图上少了真实的回落点。
- * 现在改成显式取最大 `takenAt`。
- */
-export async function recordLibrarySnapshot(input: {
-  gameRoot: string
-  total: number
-  bytes: number
-  duplicateBytes: number
-  creators: number
-}): Promise<boolean> {
-  const db = getStatisticsDatabase()
-  const previous = await db.librarySnapshotTable
-    .where('gameRoot')
-    .equals(input.gameRoot)
-    .sortBy('takenAt')
-  // `sortBy` 升序，最后一条即最新
-  const last = previous[previous.length - 1]
-  if (
-    last &&
-    last.total === input.total &&
-    last.bytes === input.bytes &&
-    last.duplicateBytes === input.duplicateBytes &&
-    last.creators === input.creators
-  ) {
-    return false
-  }
-  // 同一毫秒内连续记录时，`Date.now()` 会重复，主键 `${gameRoot}|${takenAt}`
-  // 相同，`put()` 会覆盖上一行（指标明明变了却只剩一条）。按库根单调递增。
-  const takenAt = Math.max(Date.now(), (last?.takenAt ?? 0) + 1)
-  await db.librarySnapshotTable.put({
-    id: `${input.gameRoot}|${takenAt}`,
-    gameRoot: input.gameRoot,
-    takenAt,
-    total: input.total,
-    bytes: input.bytes,
-    duplicateBytes: input.duplicateBytes,
-    creators: input.creators
-  })
-
-  // 裁剪：只保留该库根最新的 LIBRARY_SNAPSHOT_LIMIT 条。
-  // 在写入后裁剪（而不是先裁再写），保证任何时刻表里都留着刚写的这条。
-  const overflow = previous.length + 1 - LIBRARY_SNAPSHOT_LIMIT
-  if (overflow > 0) {
-    const staleIds = previous.slice(0, overflow).map((row) => row.id)
-    await db.librarySnapshotTable.bulkDelete(staleIds)
-  }
-  return true
+export interface StatisticsSource {
+  packages: BasePackageRow[]
+  pathRows: PackagePathRow[]
+  addonLibraries: AddonLibraryRow[]
+  dependencies: PackageDependencyRow[]
+  presets: BasePresetRow[]
+  collections: CollectionView[]
+  ratings: VarAnnotationRow[]
+  tags: { id: string; name: string; color?: string }[]
 }
 
-/** 读某库根最近 `limit` 个快照，按时间升序（趋势图从左到右）。 */
-export async function loadLibrarySnapshots(
-  gameRoot: string,
-  limit = 30
-): Promise<LibrarySnapshotRow[]> {
-  const db = getStatisticsDatabase()
-  const rows = await db.librarySnapshotTable.where('gameRoot').equals(gameRoot).toArray()
-  return rows.sort((a, b) => a.takenAt - b.takenAt).slice(-limit)
+/**
+ * 一次性取统计页所需数据。
+ *
+ * 与 1.2.2 `useStatisticsData()` 同口径：`basePackageTable` / `packagePathTable` /
+ * `addonLibraryTable` / `packageDependencyTable` / `basePresetTable` /
+ * `collectionTable`+`collectionItemTable`（动态合集已展开）/ `varAnnotationTable` /
+ * `tagDefinitionTable`。计算在 `utils/statistics-model.ts` 的纯函数里做。
+ */
+export async function loadStatisticsSource(): Promise<StatisticsSource> {
+  const packagesDb = getPackageDatabase()
+  const presetDb = getPresetDatabase()
+  const collectionDb = getCollectionDatabase()
+  const [packages, pathRows, addonLibraries, dependencies, presets, collections, ratings, tags] =
+    await Promise.all([
+      packagesDb.basePackageTable.toArray(),
+      packagesDb.packagePathTable.toArray(),
+      packagesDb.addonLibraryTable.toArray(),
+      packagesDb.packageDependencyTable.toArray(),
+      presetDb.basePresetTable.toArray(),
+      loadCollections(),
+      collectionDb.varAnnotationTable.toArray(),
+      collectionDb.tagDefinitionTable.toArray()
+    ])
+  return {
+    packages,
+    pathRows,
+    addonLibraries,
+    dependencies,
+    presets,
+    collections: collections.collections,
+    ratings,
+    tags: tags.map((tag) => ({ id: tag.id, name: tag.name, color: tag.color }))
+  }
 }

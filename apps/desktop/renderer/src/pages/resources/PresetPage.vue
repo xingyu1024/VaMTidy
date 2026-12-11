@@ -4,10 +4,13 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
   NButton,
+  NButtonGroup,
   NCheckbox,
   NDataTable,
   NIcon,
   NInput,
+  NList,
+  NListItem,
   NModal,
   NPagination,
   NSelect,
@@ -25,7 +28,12 @@ import DepsMissingPopover from '../../components/preset/DepsMissingPopover.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import { mapConcurrent } from '../../utils/concurrency'
-import { queryPackages, queryPresets, replacePresets } from '../../db/repositories'
+import {
+  queryPackages,
+  queryPresets,
+  replacePresets,
+  syncGameDirectories
+} from '../../db/repositories'
 import {
   EXTRA_PRESET_DIRS,
   PRESET_CATEGORIES,
@@ -77,6 +85,11 @@ interface PresetRow {
   thumbnail?: string
 }
 
+const props = withDefaults(defineProps<{ mode?: 'page' | 'select' }>(), { mode: 'page' })
+const emit = defineEmits<{ cancel: []; confirm: [paths: string[]] }>()
+/** `select` 供 Var 页「从预设选择」弹窗复用，隐藏页面标题与扫描控件。 */
+const isSelect = computed(() => props.mode === 'select')
+
 const rows = ref<PresetRow[]>([])
 /** O-10：每行最多保留多少缺失包名（再多用户也不会逐个读，只显示总数）。 */
 const MAX_MISSING_ROWS = 200
@@ -92,6 +105,8 @@ const exportWithDependencies = ref(false)
 const scanned = ref(false)
 const view = ref<'card' | 'table'>('card')
 const sortDesc = ref(true)
+/** 左栏折叠（原版 `sidebar-toggle-btn`：展开 200 → 收起 52 图标栏）。 */
+const sidebarCollapsed = ref(false)
 
 /** O-10：完整缺失清单弹窗（浮层里放不下时点「查看全部」）。 */
 const missingDialogRow = ref<PresetRow | null>(null)
@@ -308,9 +323,8 @@ function applyThumbnail(row: PresetRow, value: string): void {
   if (current) current.thumbnail = value
 }
 
-async function loadPageThumbnails(): Promise<void> {
-  if (view.value !== 'card') return
-  const pending = paged.value.filter(
+async function loadThumbnailsFor(target: PresetRow[]): Promise<void> {
+  const pending = target.filter(
     (row) => row.thumbnail === undefined && !thumbnailLoading.has(thumbnailKey(row.id, row.mtime))
   )
   if (pending.length === 0) return
@@ -329,6 +343,11 @@ async function loadPageThumbnails(): Promise<void> {
       thumbnailLoading.delete(key)
     }
   })
+}
+
+async function loadPageThumbnails(): Promise<void> {
+  if (view.value !== 'card') return
+  await loadThumbnailsFor(paged.value)
 }
 
 watch([paged, view], () => void loadPageThumbnails(), { immediate: true })
@@ -500,26 +519,42 @@ async function hydrateFromIndex(): Promise<void> {
   const root = appStore.activeGameRoot
   if (!root || rows.value.length > 0) return
   try {
-    const indexed = await queryPresets(root)
+    const [indexed, installed] = await Promise.all([queryPresets(root), queryPackages(root)])
     if (indexed.length === 0 || rows.value.length > 0) return
-    rows.value = indexed.map((row) => ({
-      id: row.filepath,
-      name: row.filename,
-      category: row.type as PresetCategory,
-      mtime: row.modified_at,
-      size: 0,
-      missingDeps: 0,
-      depMode: undefined,
-      depError: row.dependencies_loaded ? undefined : t('pages.preset.depsError'),
-      thumbnail: cachedThumbnail(row.filepath, row.modified_at)
-    }))
+    const installedFiles = installed.map((row) => row.filePath)
+    rows.value = indexed.map((row) => {
+      const dependencies = row.dependencies ?? []
+      const missing = row.dependencies_loaded
+        ? findMissingDependencies(dependencies, installedFiles)
+        : []
+      return {
+        id: row.filepath,
+        name: row.filename,
+        category: row.type as PresetCategory,
+        mtime: row.modified_at,
+        size: 0,
+        missingDeps: missing.length,
+        missingList: missing.slice(0, MAX_MISSING_ROWS),
+        depMode: undefined,
+        depError: row.dependencies_loaded ? undefined : t('pages.preset.depsError'),
+        thumbnail: cachedThumbnail(row.filepath, row.modified_at)
+      }
+    })
   } catch {
     // 索引不可用就等重扫结果
   }
 }
 
 onMounted(() => {
+  void loadGameNames()
   if (!appStore.activeGameRoot) return
+  // 弹窗模式只读索引（打开即用）；索引为空时才做一次全量扫描。
+  if (isSelect.value) {
+    void hydrateFromIndex().then(() => {
+      if (rows.value.length === 0) void rescan()
+    })
+    return
+  }
   void hydrateFromIndex().then(() => rescan())
 })
 
@@ -532,6 +567,12 @@ watch(
     thumbnailCache.clear()
     if (next && next !== previous) void hydrateFromIndex().then(() => rescan())
   }
+)
+
+watch(
+  () => appStore.gameRoots,
+  () => void loadGameNames(),
+  { deep: true }
 )
 
 function onSelectionChange(keys: (string | number)[]): void {
@@ -555,6 +596,101 @@ function toggleAll(): void {
 function selectedPaths(): string[] {
   const selected = new Set(selectedIds.value)
   return rows.value.filter((row) => selected.has(row.id)).map((row) => row.id)
+}
+
+// ── 「查看已选」弹窗（原版预设管理工具条，10 条/页） ─────────────────
+const VIEW_SELECTED_PAGE_SIZE = 10
+const viewSelectedOpen = ref(false)
+const viewSelectedKeyword = ref('')
+const viewSelectedPage = ref(1)
+const viewSelectedDraft = ref<Set<string>>(new Set())
+
+const viewSelectedFiltered = computed(() => {
+  const q = viewSelectedKeyword.value.trim().toLowerCase()
+  return rows.value.filter((row) => {
+    if (!viewSelectedDraft.value.has(row.id)) return false
+    return !q || row.name.toLowerCase().includes(q) || row.id.toLowerCase().includes(q)
+  })
+})
+const viewSelectedPageCount = computed(() =>
+  Math.max(1, Math.ceil(viewSelectedFiltered.value.length / VIEW_SELECTED_PAGE_SIZE))
+)
+const viewSelectedPaged = computed(() =>
+  viewSelectedFiltered.value.slice(
+    (viewSelectedPage.value - 1) * VIEW_SELECTED_PAGE_SIZE,
+    viewSelectedPage.value * VIEW_SELECTED_PAGE_SIZE
+  )
+)
+
+function openViewSelected(): void {
+  viewSelectedDraft.value = new Set(selectedIds.value)
+  viewSelectedKeyword.value = ''
+  viewSelectedPage.value = 1
+  viewSelectedOpen.value = true
+}
+
+function toggleViewSelected(id: string): void {
+  const next = new Set(viewSelectedDraft.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  viewSelectedDraft.value = next
+}
+
+function selectAllViewSelected(): void {
+  const next = new Set(viewSelectedDraft.value)
+  for (const row of viewSelectedFiltered.value) next.add(row.id)
+  viewSelectedDraft.value = next
+}
+
+function invertViewSelected(): void {
+  const next = new Set(viewSelectedDraft.value)
+  for (const row of viewSelectedFiltered.value) {
+    if (next.has(row.id)) next.delete(row.id)
+    else next.add(row.id)
+  }
+  viewSelectedDraft.value = next
+}
+
+function clearViewSelected(): void {
+  viewSelectedDraft.value = new Set()
+}
+
+function saveViewSelected(): void {
+  selectedIds.value = [...viewSelectedDraft.value]
+  viewSelectedOpen.value = false
+}
+
+watch([viewSelectedOpen, viewSelectedPage], () => {
+  if (viewSelectedOpen.value) void loadThumbnailsFor(viewSelectedPaged.value)
+})
+
+watch(viewSelectedKeyword, () => {
+  viewSelectedPage.value = 1
+})
+
+watch(viewSelectedPageCount, (count) => {
+  if (viewSelectedPage.value > count) viewSelectedPage.value = count
+})
+
+/** 弹窗确认：把所选预设文件路径交给调用方（Var 页据此解析依赖）。 */
+function confirmSelect(): void {
+  emit('confirm', selectedPaths())
+}
+
+function cancelSelect(): void {
+  emit('cancel')
+}
+
+/** 弹窗空态「前往扫描预设」：关闭后回到预设页。 */
+function goPresetPage(): void {
+  emit('cancel')
+  void router.push('/resources/preset')
+}
+
+/** 库根「管理」：与预设页一致进入库目录页；弹窗模式先关闭，避免路由变化后悬挂。 */
+function openManage(): void {
+  if (isSelect.value) emit('cancel')
+  void router.push('/resources/libraryDir')
 }
 
 /**
@@ -680,17 +816,37 @@ function rootName(path: string): string {
   return parts[parts.length - 1] ?? path
 }
 
+const gameNames = ref<Map<string, string>>(new Map())
+
+async function loadGameNames(): Promise<void> {
+  if (appStore.gameRoots.length === 0) {
+    gameNames.value = new Map()
+    return
+  }
+  try {
+    const rows = await syncGameDirectories(appStore.gameRoots)
+    gameNames.value = new Map(rows.map((row) => [row.gamePath.toLowerCase(), row.name]))
+  } catch {
+    // 库目录索引不可用时退回文件夹名
+  }
+}
+
 const rootOptions = computed(() =>
-  appStore.gameRoots.map((path) => ({ label: rootName(path), value: path }))
+  appStore.gameRoots.map((path) => ({
+    label: gameNames.value.get(path.toLowerCase()) || rootName(path),
+    value: path
+  }))
 )
 </script>
 
 <template>
-  <div class="preset">
+  <div class="preset" :class="{ 'preset--select': isSelect }">
     <!-- 标题行（原版 header-section 实测）：标题 32px · 库根下拉 200×34 · 管理 56×34
-         · 黄色「需要更新 (数据库 N / 本地 M)」· 扫描预设 107×34 · 刷新 46×34 -->
+         · 黄色「需要更新 (数据库 N / 本地 M)」· 扫描预设 107×34 · 刷新 46×34
+         弹窗模式改为 18px「选择预设」+ 取消 / 保存选择（原版 SelectPresetModal）。 -->
     <header class="preset__top">
-      <PageTitle :title="t('pages.preset.title')" />
+      <PageTitle v-if="!isSelect" :title="t('pages.preset.title')" />
+      <span v-else class="preset__select-title">{{ t('pages.preset.selectTitle') }}</span>
       <div class="preset__rootbar">
         <NSelect
           v-model:value="appStore.activeGameRoot"
@@ -700,43 +856,52 @@ const rootOptions = computed(() =>
           :disabled="rootOptions.length === 0"
           @update:value="(value: string) => appStore.setActiveRoot(value)"
         />
-        <NButton size="small" @click="router.push('/resources/libraryDir')">
+        <NButton :size="isSelect ? 'medium' : 'small'" @click="openManage">
           {{ t('pages.start.manage') }}
         </NButton>
-        <span
-          v-if="pendingUpdate"
-          class="preset__pending"
-          :title="t('pages.preset.needUpdate', pendingUpdate)"
-        >
-          {{ t('pages.preset.needUpdate', pendingUpdate) }}
-        </span>
-        <div class="preset__top-spacer" />
-        <NButton
-          size="small"
-          type="primary"
-          class="preset__rescan"
-          :loading="scanning"
-          :disabled="!appStore.activeGameRoot"
-          @click="rescan"
-        >
-          <template #icon
-            ><NIcon :size="15"><AppIcon name="search" /></NIcon
-          ></template>
-          {{ t('pages.preset.scan') }}
-        </NButton>
-        <NButton
-          size="small"
-          secondary
-          class="preset__icon-btn"
-          :aria-label="t('common.refresh')"
-          :loading="scanning"
-          :disabled="!appStore.activeGameRoot"
-          @click="rescan"
-        >
-          <template #icon
-            ><NIcon :size="15"><AppIcon name="refresh" /></NIcon
-          ></template>
-        </NButton>
+        <template v-if="!isSelect">
+          <span
+            v-if="pendingUpdate"
+            class="preset__pending"
+            :title="t('pages.preset.needUpdate', pendingUpdate)"
+          >
+            {{ t('pages.preset.needUpdate', pendingUpdate) }}
+          </span>
+          <div class="preset__top-spacer" />
+          <NButton
+            size="small"
+            type="primary"
+            class="preset__rescan"
+            :loading="scanning"
+            :disabled="!appStore.activeGameRoot"
+            @click="rescan"
+          >
+            <template #icon
+              ><NIcon :size="15"><AppIcon name="search" /></NIcon
+            ></template>
+            {{ t('pages.preset.scan') }}
+          </NButton>
+          <NButton
+            size="small"
+            secondary
+            class="preset__icon-btn"
+            :aria-label="t('common.refresh')"
+            :loading="scanning"
+            :disabled="!appStore.activeGameRoot"
+            @click="rescan"
+          >
+            <template #icon
+              ><NIcon :size="15"><AppIcon name="refresh" /></NIcon
+            ></template>
+          </NButton>
+        </template>
+        <template v-else>
+          <div class="preset__top-spacer" />
+          <NButton @click="cancelSelect">{{ t('common.cancel') }}</NButton>
+          <NButton type="primary" @click="confirmSelect">
+            {{ t('pages.preset.saveSelection') }}
+          </NButton>
+        </template>
       </div>
     </header>
 
@@ -795,7 +960,12 @@ const rootOptions = computed(() =>
 
           <div class="preset__spacer" />
 
+          <!-- 原版有勾选时出现「查看已选 (N)」，在导出左侧 -->
+          <NButton v-if="selectedIds.length > 0" secondary @click="openViewSelected">
+            {{ t('pages.preset.viewSelected', { n: selectedIds.length }) }}
+          </NButton>
           <NCheckbox
+            v-if="!isSelect"
             v-model:checked="exportWithDependencies"
             class="preset__export-deps"
             :disabled="selectedIds.length === 0"
@@ -826,9 +996,27 @@ const rootOptions = computed(() =>
     </Panel>
 
     <div class="preset__workbench">
-      <!-- 类型侧栏：原版 200 宽、菜单项 42 高、图标 20 + 名称 + 计数 -->
-      <Panel class="preset__sidebar" :title="t('pages.preset.typeLabel')">
-        <div class="preset__type-list" role="menu">
+      <!-- 类型侧栏：原版 200 宽、菜单项 42 高、图标 20 + 名称 + 计数；
+           折叠后 52 宽图标栏（原版 sidebar-toggle-btn） -->
+      <Panel
+        class="preset__sidebar"
+        :class="{ 'preset__sidebar--collapsed': sidebarCollapsed }"
+        :title="sidebarCollapsed ? undefined : t('pages.preset.typeLabel')"
+      >
+        <template v-if="!sidebarCollapsed" #actions>
+          <NButton
+            quaternary
+            size="tiny"
+            class="preset__sidebar-toggle preset__sidebar-toggle--collapse"
+            :aria-label="t('pages.preset.collapseSidebar')"
+            @click="sidebarCollapsed = true"
+          >
+            <template #icon
+              ><NIcon :size="16"><AppIcon name="caret" /></NIcon
+            ></template>
+          </NButton>
+        </template>
+        <div v-if="!sidebarCollapsed" class="preset__type-list" role="menu">
           <button
             v-for="cat in categories"
             :key="cat.key"
@@ -842,6 +1030,32 @@ const rootOptions = computed(() =>
               <AppIcon :name="cat.icon" />
             </NIcon>
             <span class="preset__type-label">{{ cat.label }} ({{ cat.count }})</span>
+          </button>
+        </div>
+        <div v-else class="preset__rail" role="menu">
+          <NButton
+            quaternary
+            size="tiny"
+            class="preset__sidebar-toggle"
+            :aria-label="t('pages.preset.expandSidebar')"
+            @click="sidebarCollapsed = false"
+          >
+            <template #icon
+              ><NIcon :size="16"><AppIcon name="caret" /></NIcon
+            ></template>
+          </NButton>
+          <button
+            v-for="cat in categories"
+            :key="cat.key"
+            type="button"
+            role="menuitem"
+            class="preset__rail-item"
+            :class="{ 'preset__rail-item--active': dirFilter === cat.key }"
+            :aria-label="cat.label"
+            :title="cat.label"
+            @click="dirFilter = cat.key"
+          >
+            <NIcon :size="18"><AppIcon :name="cat.icon" /></NIcon>
           </button>
         </div>
       </Panel>
@@ -906,6 +1120,9 @@ const rootOptions = computed(() =>
             <span class="preset__selected">
               {{ t('pages.preset.selectedCount', { n: selectedIds.length }) }}
             </span>
+            <NButton v-if="selectedIds.length > 0" text size="small" @click="selectedIds = []">
+              {{ t('pages.preset.clearSelection') }}
+            </NButton>
           </div>
 
           <div class="preset__head-row">
@@ -936,7 +1153,7 @@ const rootOptions = computed(() =>
           </div>
         </Panel>
 
-        <Panel class="preset__body" padded>
+        <Panel class="preset__body" :padded="!isSelect" :flush="isSelect">
           <Skeleton v-if="scanning && rows.length === 0" variant="grid" :count="12" />
 
           <template v-else-if="filtered.length > 0">
@@ -1032,7 +1249,10 @@ const rootOptions = computed(() =>
             :hint="t('pages.preset.noPresetsHint')"
           >
             <template #action>
-              <NButton secondary :loading="scanning" @click="rescan">
+              <NButton v-if="isSelect" type="primary" @click="goPresetPage">
+                {{ t('pages.preset.goScanPresets') }}
+              </NButton>
+              <NButton v-else secondary :loading="scanning" @click="rescan">
                 {{ t('pages.preset.rescan') }}
               </NButton>
             </template>
@@ -1040,6 +1260,83 @@ const rootOptions = computed(() =>
         </Panel>
       </section>
     </div>
+
+    <!-- 查看已选（原版预设工具条：搜索 + 全选/反选 + 10 条/页，保存修改回写选择） -->
+    <NModal
+      v-model:show="viewSelectedOpen"
+      preset="card"
+      :title="t('pages.preset.viewSelectedTitle')"
+      style="width: 720px"
+    >
+      <div class="preset__selected-view">
+        <p class="preset__selected-summary">
+          {{ t('pages.preset.viewSelectedSummary', { n: viewSelectedDraft.size }) }}
+        </p>
+        <div class="preset__selected-toolbar">
+          <NInput
+            v-model:value="viewSelectedKeyword"
+            clearable
+            :placeholder="t('pages.preset.searchSelected')"
+          />
+          <NButtonGroup>
+            <NButton @click="selectAllViewSelected">
+              {{ t('pages.preset.selectAll') }}
+            </NButton>
+            <NButton @click="invertViewSelected">
+              {{ t('pages.preset.invertSelection') }}
+            </NButton>
+            <NButton
+              secondary
+              class="preset__icon-btn"
+              :disabled="viewSelectedDraft.size === 0"
+              :aria-label="t('common.close')"
+              @click="clearViewSelected"
+            >
+              <template #icon
+                ><NIcon :size="15"><AppIcon name="close" /></NIcon
+              ></template>
+            </NButton>
+          </NButtonGroup>
+        </div>
+
+        <NList v-if="viewSelectedPaged.length > 0" class="preset__selected-list" hoverable>
+          <NListItem v-for="row in viewSelectedPaged" :key="row.id">
+            <div class="preset__selected-row">
+              <NCheckbox
+                :checked="viewSelectedDraft.has(row.id)"
+                @update:checked="toggleViewSelected(row.id)"
+              />
+              <span class="preset__selected-thumb">
+                <img v-if="row.thumbnail" :src="row.thumbnail" :alt="row.name" draggable="false" />
+                <NIcon v-else :size="18"><AppIcon name="preset" /></NIcon>
+              </span>
+              <div class="preset__selected-meta">
+                <span class="preset__selected-name" :title="row.name">{{ row.name }}</span>
+                <span class="preset__selected-path" :title="row.id">{{ row.id }}</span>
+              </div>
+            </div>
+          </NListItem>
+        </NList>
+        <p v-else class="preset__selected-empty">{{ t('pages.preset.noPresets') }}</p>
+
+        <NPagination
+          v-if="viewSelectedPageCount > 1"
+          v-model:page="viewSelectedPage"
+          :page-count="viewSelectedPageCount"
+          :page-slot="7"
+          size="small"
+          class="preset__selected-pager"
+        />
+      </div>
+      <template #footer>
+        <div class="preset__missing-footer">
+          <NButton @click="viewSelectedOpen = false">{{ t('common.cancel') }}</NButton>
+          <NButton type="primary" @click="saveViewSelected">
+            {{ t('pages.preset.saveChanges') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
 
     <!-- O-10：完整缺失依赖清单（浮层放不下时从这里看全） -->
     <NModal
@@ -1120,6 +1417,17 @@ const rootOptions = computed(() =>
   gap: var(--vt-space-4);
   height: 100%;
   min-height: 0;
+}
+
+/* 弹窗模式：内容高度自适应（原版 SelectPresetModal） */
+.preset--select {
+  height: auto;
+}
+
+.preset__select-title {
+  flex: none;
+  font-size: 18px;
+  white-space: nowrap;
 }
 
 /* 标题行：原版 header-section，左标题右库根控件 */
@@ -1219,11 +1527,70 @@ const rootOptions = computed(() =>
   min-height: 0;
 }
 
+/* 弹窗模式：原版 `.container-GridView-preset` 65vh / 30vh，滚动留在工作台内 */
+.preset--select .preset__workbench {
+  flex: none;
+  max-height: 65vh;
+  min-height: 30vh;
+}
+
+.preset--select .preset__main {
+  min-height: 0;
+}
+
+.preset--select .preset__body {
+  flex: none;
+  max-height: calc(65vh - 112px);
+}
+
 /* 类型侧栏：原版 200px，独立卡片、内部滚动 */
 .preset__sidebar {
   flex: 0 0 200px;
   width: 200px;
   overflow: auto;
+}
+
+/* 折叠态：52px 图标栏（原版 `.preset-sidebar.is-collapsed`） */
+.preset__sidebar--collapsed {
+  flex: 0 0 52px;
+  width: 52px;
+}
+
+.preset__sidebar-toggle {
+  color: var(--vt-text-secondary);
+}
+
+.preset__sidebar-toggle--collapse {
+  transform: rotate(180deg);
+}
+
+.preset__rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: var(--vt-space-2) 0;
+}
+
+.preset__rail-item {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 42px;
+  color: var(--vt-text-secondary);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: var(--vt-radius-sm);
+}
+
+.preset__rail-item:hover {
+  background: var(--vt-bg-hover);
+}
+
+.preset__rail-item--active {
+  color: var(--vt-primary-text);
+  background: color-mix(in srgb, var(--vt-primary) 13%, transparent);
 }
 
 .preset__type-list {
@@ -1559,6 +1926,99 @@ const rootOptions = computed(() =>
   display: flex;
   gap: var(--vt-space-2);
   justify-content: flex-end;
+}
+
+/* 查看已选弹窗（原版 720 宽，列表 10 条/页） */
+.preset__selected-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+}
+
+.preset__selected-summary {
+  margin: 0;
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-secondary);
+}
+
+.preset__selected-toolbar {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+}
+
+.preset__selected-toolbar :deep(.n-input) {
+  flex: 1;
+  min-width: 0;
+}
+
+.preset__selected-list {
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--vt-divider);
+  border-radius: var(--vt-radius-sm);
+}
+
+.preset__selected-row {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.preset__selected-thumb {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  overflow: hidden;
+  color: var(--vt-text-tertiary);
+  background: var(--vt-bg-2);
+  border-radius: var(--vt-radius-sm);
+}
+
+.preset__selected-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.preset__selected-meta {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.preset__selected-name {
+  overflow: hidden;
+  font-size: var(--vt-font-size-base);
+  font-weight: 600;
+  color: var(--vt-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preset__selected-path {
+  overflow: hidden;
+  font-size: var(--vt-font-size-xs);
+  color: var(--vt-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preset__selected-empty {
+  margin: 0;
+  padding: var(--vt-space-4);
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+  text-align: center;
+}
+
+.preset__selected-pager {
+  justify-content: center;
 }
 
 /* 按目录筛选弹窗：每行 目录路径 + 命中条数 */

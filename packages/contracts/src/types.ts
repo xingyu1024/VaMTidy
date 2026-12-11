@@ -786,9 +786,18 @@ export interface CommonFolder {
 
 export type CommonFoldersByRoot = Record<string, CommonFolder[]>
 
+/**
+ * 某个库根的启动选择（与 1.2.2 的 `start-setting-radio` +
+ * `start-setting-custom-radiogroup-ios-<id>` 两个配置键同义）。
+ *
+ * 原版存的是**启动文件名**（radio 的 value），自定义项按库根追加到列表；
+ * 启动时把文件名拼回库根，取不到就退回 `DEFAULT_START_FILE`。
+ */
 export interface LaunchPreference {
-  mode: 'auto' | 'custom'
-  customPath: string
+  /** 选中的启动文件名；空串表示未选（按 `VaM.exe` 兜底） */
+  fileName: string
+  /** 用户手动添加的启动文件名（仅本库根有效） */
+  customFiles: string[]
 }
 
 export type LaunchPreferences = Record<string, LaunchPreference>

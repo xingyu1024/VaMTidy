@@ -6,8 +6,8 @@
  * 不进入本仓源码，见 docs/parity/deviations.md D-01。
  *
  * 规模基线（1.2.2 实测）：182 个已注册 handler + 17 个仅推送事件；
- * 本仓 handler 为 187 条（原版之上 +批量对比取消、服饰批量扫描、变形包列表、
- * 按需启动同步与清空，见 D-21 / D-49 / D-51），推送 17 条（删
+ * 本仓 handler 为 188 条（原版之上 +批量对比取消、服饰批量扫描、变形包列表、
+ * 按需启动同步与清空、导出/移动到目录，见 D-21 / D-49 / D-51 / D-66），推送 17 条（删
  * `push.session.expired` 后 16 条，D-27；再补 `push.clothing.scanProgress`
  * 回到 17，D-49），由 `CHANNEL_COUNT` / `PUSH_COUNT` 测试守护。
  * 这里按能力域平铺，`CHANNEL` 的值即 wire 名，改动必须同步 main/preload/renderer。
@@ -145,6 +145,7 @@ export const CHANNEL = {
   fsCopyFiles: 'fs.copyFiles',
   fsCopyFilesAbort: 'fs.copyFiles.abort',
   fsCopyFilesDialog: 'fs.copyFilesDialog',
+  fsMoveFilesDialog: 'fs.moveFilesDialog',
   fsCheckFolderAccess: 'fs.checkFolderAccess',
   fsMoveFiles: 'fs.moveFiles',
   fsMoveFilesAbort: 'fs.moveFiles.abort',

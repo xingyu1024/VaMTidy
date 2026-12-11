@@ -181,15 +181,17 @@ test('无库根时资源操作禁用，空态提供前往库目录的入口', as
   }
 })
 
-test('VAR 列表为默认视图，卡片数据可内部滚动并实际切换表格视图', async () => {
+test('VAR 默认为信息视图，卡片数据可内部滚动并实际切换表格视图', async () => {
   const { page, cleanup } = await launchApp(true, { varCount: 24 })
   try {
     await openRoute(page, 'resources/varfile')
-    // 与原版一致：进入 Var 页默认列表视图（表格），头卡「列表视图」为主色选中态
+    // 与 1.2.2 实测一致：进入 Var 页默认「信息视图」，头卡信息视图为主色选中态
     const cards = page.locator('.var-card')
     const listView = page.locator('.var-page__views button[aria-label="列表视图"]')
-    await expect(listView).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.locator('.n-data-table')).toBeVisible()
+    const infoView = page.locator('.var-page__views button[aria-label="信息视图"]')
+    await expect(infoView).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('.var-info-card').first()).toBeVisible()
+    await expect(page.locator('.n-data-table')).toHaveCount(0)
     await expect(cards).toHaveCount(0)
 
     // 切到图片视图：原版 20/页分页，首页 20 张，第二页 4 张
@@ -214,12 +216,15 @@ test('VAR 列表为默认视图，卡片数据可内部滚动并实际切换表�
 test('卡片与表格视图切换向辅助技术暴露当前状态', async () => {
   const { page, cleanup } = await launchApp()
   try {
-    // Var 文件页：视图按钮在头卡，默认「列表视图」为主色选中态并显示文字；未选中仅图标
+    // Var 文件页：视图按钮在头卡，默认「信息视图」为主色选中态并显示文字；未选中仅图标
     await openRoute(page, 'resources/varfile')
     const varList = page.locator('.var-page__views button[aria-label="列表视图"]')
     const varGrid = page.locator('.var-page__views button[aria-label="图片视图"]')
-    await expect(varList).toHaveAttribute('aria-pressed', 'true')
-    await expect(varList).toHaveText('列表视图')
+    const varInfo = page.locator('.var-page__views button[aria-label="信息视图"]')
+    await expect(varInfo).toHaveAttribute('aria-pressed', 'true')
+    await expect(varInfo).toHaveText('信息视图')
+    await expect(varList).toHaveAttribute('aria-pressed', 'false')
+    await expect(varList).toHaveText('')
     await expect(varGrid).toHaveAttribute('aria-pressed', 'false')
     await expect(varGrid).toHaveText('')
     await varGrid.click()

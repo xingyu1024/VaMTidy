@@ -37,6 +37,7 @@ interface StoreSchema {
   [STORE_KEY.downloadSpeedLimitKBps]: number
   [STORE_KEY.downloadDependencySavePath]: string
   [STORE_KEY.preciseDependenciesMode]: DependencyScanMode
+  [STORE_KEY.dependencyPathPriority]: string[]
   [STORE_KEY.llmConfig]: Record<string, unknown>
   [STORE_KEY.announcementReadMap]: Record<string, number>
   [STORE_KEY.announcementLastFetch]: number
@@ -76,6 +77,7 @@ export function getStore(): ElectronStore<StoreSchema> {
       [STORE_KEY.downloadSpeedLimitKBps]: 0,
       [STORE_KEY.downloadDependencySavePath]: '',
       [STORE_KEY.preciseDependenciesMode]: 'fallback',
+      [STORE_KEY.dependencyPathPriority]: [],
       [STORE_KEY.llmConfig]: {},
       [STORE_KEY.announcementReadMap]: {},
       [STORE_KEY.announcementLastFetch]: 0,
