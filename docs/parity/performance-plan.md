@@ -264,6 +264,22 @@ Vite 默认按路由动态 import 拆页面（`StartPage` 103 KB、`SweepPage` 9
 
 **验收**：`pnpm install` 后 `node_modules/.pnpm` 无 `echarts*`；构建体积不变。
 
+### P6 变更记录（2026-12-12：因趋势洞察对齐原版重新引入）
+
+用户要求统计页「趋势洞察 → 资源增长趋势」用真实 ECharts 对齐 1.2.2 的
+`GrowthTrend`（`assets__index-C7nX0lMw.pretty.js:105180-105369`），故重新安装
+`echarts@6.0.0` + `vue-echarts@8.0.1`（`@echarts-x/custom-word-cloud` 仍未引入）。
+
+- 按 tree-shaking 方式注册：`echarts/core` + `LineChart` + `GridComponent` +
+  `TooltipComponent` + `LegendComponent` + `DataZoomComponent` + `CanvasRenderer`
+  六个模块；未 `import * as echarts`。
+- P6 的「产物搜 `zrender|echarts` 无命中」验收**失效**：现在产物必然包含
+  tree-shaken 后的 ECharts 渲染代码。上文的「无命中」是 2026-11-30 的历史记录，
+  保留不改写。
+- 体积以 `pnpm build` 后 `out/renderer/assets/*.js` 的实际增量记录在本文件末尾的
+  验证段（2026-12-12 实测见 `AGENTS.md` 当前状态）。
+- 标签云仍未引入，字墙仍是自绘（不新增 D 编号：这是向原版对齐）。
+
 ---
 
 ## P7 `execFileSync` 阻塞主进程 —— 已修复（2026-11-30）

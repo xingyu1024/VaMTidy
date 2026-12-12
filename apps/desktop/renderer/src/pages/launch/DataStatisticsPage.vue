@@ -16,6 +16,7 @@ import {
 import PageTitle from '../../components/common/PageTitle.vue'
 import Panel from '../../components/common/Panel.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
+import GrowthTrendChart from '../../components/statistics/GrowthTrendChart.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import { loadStatisticsSource } from '../../db/repositories'
@@ -41,8 +42,9 @@ import { formatBytes as formatBytesExact } from '../../utils/format'
  *
  * 数据全部来自 5 个 Dexie 库（`loadStatisticsSource`），算法在
  * `utils/statistics-model.ts` 的纯函数里，与 1.2.2 `useStatisticsData()` 同口径。
- * 原版用 ECharts 画增长趋势与标签云；本仓按 P6 不引入图表库，增长趋势用
- * 内联 SVG 双序列折线，标签云退化为字号分级的标签墙（见 D-61）。
+ * 原版用 ECharts 画增长趋势与标签云。本仓按 1.2.2 对齐：增长趋势用
+ * ECharts（tree-shaken 只注册 line/grid/tooltip/legend/dataZoom + canvas），
+ * 标签云仍退化为字号分级的标签墙（见 D-61）。
  */
 
 const { t, te } = useI18n()
@@ -243,69 +245,6 @@ function tagFontSize(count: number): string {
 // ── 趋势洞察 ──────────────────────────────────────────────────────
 const growth = computed(() => trends.value.growthTrend)
 const timeline = computed(() => trends.value.recentTimeline)
-
-const chart = computed(() => {
-  const rows = growth.value
-  const width = 640
-  const height = 260
-  const left = 48
-  const right = 48
-  const top = 30
-  const bottom = 42
-  const innerW = width - left - right
-  const innerH = height - top - bottom
-  const maxNew = Math.max(1, ...rows.map((row) => row.newCount))
-  const maxCumulative = Math.max(1, ...rows.map((row) => row.cumulative))
-  const step = rows.length > 1 ? innerW / (rows.length - 1) : 0
-  const x = (index: number): number => (rows.length > 1 ? left + index * step : left + innerW / 2)
-  const yNew = (value: number): number => top + innerH - (value / maxNew) * innerH
-  const yCum = (value: number): number => top + innerH - (value / maxCumulative) * innerH
-
-  const newPoints = rows.map((row, index) => `${x(index)},${yNew(row.newCount)}`).join(' ')
-  const cumulativePoints = rows.map((row, index) => `${x(index)},${yCum(row.cumulative)}`).join(' ')
-  const areaPoints =
-    rows.length > 1
-      ? `${left},${top + innerH} ${cumulativePoints} ${left + innerW},${top + innerH}`
-      : ''
-
-  const formatTick = (value: number, max: number): string =>
-    max <= 4 ? String(Math.round(value * 10) / 10) : String(Math.round(value))
-  const yTicks = [0, 0.5, 1].map((ratio) => ({
-    y: top + innerH - ratio * innerH,
-    newLabel: formatTick(maxNew * ratio, maxNew),
-    cumulativeLabel: formatTick(maxCumulative * ratio, maxCumulative)
-  }))
-
-  const labelStep = Math.max(1, Math.ceil(rows.length / 12))
-  const xLabels = rows
-    .map((row, index) => ({ x: x(index), text: row.month, index }))
-    .filter((item) => item.index % labelStep === 0 || item.index === rows.length - 1)
-
-  const dots = rows.map((row, index) => ({
-    x: x(index),
-    newY: yNew(row.newCount),
-    cumulativeY: yCum(row.cumulative)
-  }))
-
-  return {
-    width,
-    height,
-    left,
-    right,
-    top,
-    bottom,
-    innerW,
-    innerH,
-    newPoints,
-    cumulativePoints,
-    areaPoints,
-    yTicks,
-    xLabels,
-    dots,
-    maxNew,
-    maxCumulative
-  }
-})
 
 const TIMELINE_ICONS: Record<TimelineType, string> = {
   package: 'cube',
@@ -982,89 +921,7 @@ onMounted(() => {
           <div class="stats__tab">
             <Panel :title="t('pages.dataStatistics.trends.growthTitle')" class="stats__card">
               <template v-if="growth.length > 0">
-                <div class="stats__chart-wrap">
-                  <svg
-                    class="stats__chart"
-                    :viewBox="`0 0 ${chart.width} ${chart.height}`"
-                    preserveAspectRatio="xMidYMid meet"
-                    role="img"
-                    :aria-label="t('pages.dataStatistics.trends.growthTitle')"
-                  >
-                    <g class="stats__chart-legend">
-                      <rect x="210" y="8" width="10" height="10" fill="#2080f0" rx="2" />
-                      <text x="226" y="17">{{ t('pages.dataStatistics.trends.newPerMonth') }}</text>
-                      <rect x="340" y="8" width="10" height="10" fill="#18a058" rx="2" />
-                      <text x="356" y="17">{{ t('pages.dataStatistics.trends.cumulative') }}</text>
-                    </g>
-                    <g class="stats__chart-grid">
-                      <line
-                        v-for="tick in chart.yTicks"
-                        :key="`grid-${tick.y}`"
-                        :x1="chart.left"
-                        :x2="chart.left + chart.innerW"
-                        :y1="tick.y"
-                        :y2="tick.y"
-                      />
-                      <text
-                        v-for="tick in chart.yTicks"
-                        :key="`left-${tick.y}`"
-                        :x="chart.left - 8"
-                        :y="tick.y + 4"
-                        text-anchor="end"
-                      >
-                        {{ tick.newLabel }}
-                      </text>
-                      <text
-                        v-for="tick in chart.yTicks"
-                        :key="`right-${tick.y}`"
-                        :x="chart.left + chart.innerW + 8"
-                        :y="tick.y + 4"
-                        text-anchor="start"
-                      >
-                        {{ tick.cumulativeLabel }}
-                      </text>
-                      <text
-                        v-for="label in chart.xLabels"
-                        :key="label.text"
-                        :x="label.x"
-                        :y="chart.height - 14"
-                        text-anchor="middle"
-                        class="stats__chart-month"
-                      >
-                        {{ label.text }}
-                      </text>
-                    </g>
-                    <polygon
-                      v-if="chart.areaPoints"
-                      class="stats__chart-area"
-                      :points="chart.areaPoints"
-                    />
-                    <polyline
-                      class="stats__chart-line stats__chart-line--cum"
-                      :points="chart.cumulativePoints"
-                    />
-                    <polyline
-                      class="stats__chart-line stats__chart-line--new"
-                      :points="chart.newPoints"
-                    />
-                    <circle
-                      v-for="(dot, index) in chart.dots"
-                      :key="`dot-new-${index}`"
-                      class="stats__chart-dot stats__chart-dot--new"
-                      :cx="dot.x"
-                      :cy="dot.newY"
-                      r="3"
-                    />
-                    <circle
-                      v-for="(dot, index) in chart.dots"
-                      :key="`dot-cum-${index}`"
-                      class="stats__chart-dot stats__chart-dot--cum"
-                      :cx="dot.x"
-                      :cy="dot.cumulativeY"
-                      r="3"
-                    />
-                  </svg>
-                </div>
+                <GrowthTrendChart :trend="growth" />
                 <p class="stats__hint">{{ t('pages.dataStatistics.trends.growthHint') }}</p>
               </template>
               <p v-else class="stats__empty">{{ t('pages.dataStatistics.trends.growthEmpty') }}</p>
@@ -1822,59 +1679,10 @@ onMounted(() => {
   line-height: 1.2;
 }
 
-/* ── 趋势图 ── */
-.stats__chart-wrap {
-  width: 100%;
-}
-
+/* ── 趋势图（ECharts canvas，class 名沿用 E2E 断言） ── */
 .stats__chart {
   width: 100%;
-  height: 360px;
-}
-
-.stats__chart-grid line {
-  stroke: var(--vt-divider);
-  stroke-width: 1;
-}
-
-.stats__chart-grid text {
-  font-size: 11px;
-  fill: var(--vt-text-tertiary);
-}
-
-.stats__chart-legend text {
-  font-size: 12px;
-  fill: var(--vt-text-secondary);
-}
-
-.stats__chart-month {
-  font-size: 11px;
-}
-
-.stats__chart-line {
-  fill: none;
-  stroke-width: 2;
-}
-
-.stats__chart-line--new {
-  stroke: #2080f0;
-}
-
-.stats__chart-line--cum {
-  stroke: #18a058;
-}
-
-.stats__chart-area {
-  fill: #18a058;
-  opacity: 0.15;
-}
-
-.stats__chart-dot--new {
-  fill: #2080f0;
-}
-
-.stats__chart-dot--cum {
-  fill: #18a058;
+  height: 320px;
 }
 
 .stats__timeline {

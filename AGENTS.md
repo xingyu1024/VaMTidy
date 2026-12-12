@@ -15,7 +15,7 @@
 | --- | --- |
 | 运行时 | **Electron 35.7.5**（Chromium 134） |
 | 渲染框架 | Vue 3.5.25 · **Naive UI** · Pinia 2.3.1 · vue-router 4.6.3 · vue-i18n 10.0.8 |
-| 图表 | **不引入**。原版 1.2.2 用 ECharts 6.0.0 + vue-echarts 8.0.1 + @echarts-x/custom-word-cloud 1.0.1，本仓统计页是 KPI 卡 + 环形进度 + 占比条自绘，源码里对这三者 **0 引用**（性能计划 P6，实测省 62.1 MB 安装体积）；要做原版那种图表时再装 |
+| 图表 | **ECharts 6.0.0 + vue-echarts 8.0.1**（对齐原版）。趋势洞察用真实 ECharts，tree-shaken 只注册 line/grid/tooltip/legend/dataZoom + canvas，`import * as echarts` 禁用；标签云 `@echarts-x/custom-word-cloud` 仍未引入，字号标签墙自绘（性能计划 P6 变更记录 2026-12-12） |
 | 数据 | **Dexie 4.2.1 + IndexedDB**（5 个库，结构与 1.2.2 同构，说明 4）· **electron-store 11.0.2**（主进程配置）· localStorage（剩余少量 UI 状态）· 主进程文件缓存（`var-manifests/`、`clothing-index.json`；**不能叫 `cache/`**，Windows 下与 Chromium `Cache` 同目录） |
 | 文件 / 网络 | chokidar 4.0.3 · node-stream-zip 1.15.0 · axios 1.13.2 · electron-log 5.4.3 |
 | 工具 | mitt 3.0.1 · nanoid 5.1.6 |
