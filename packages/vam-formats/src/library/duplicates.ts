@@ -49,6 +49,39 @@ export function buildDuplicateGroups(
   return groups.sort((a, b) => a.packageName.localeCompare(b.packageName))
 }
 
+/**
+ * 组类型（原版 `duplicateGroupType`）：
+ * 1. 所有文件都有哈希且全等 → identical；
+ * 2. 否则若所有文件大小都 >0 且极差 ≤ 容差字节数 → identical；
+ * 3. 其余 → conflict。
+ */
+export function duplicateGroupType(
+  files: readonly LibraryVarFile[],
+  toleranceBytes = 0
+): DuplicateGroup['type'] {
+  const hashes = files.map((file) => file.hash)
+  const known = hashes.filter((hash): hash is string => Boolean(hash))
+  if (known.length === hashes.length && known.length > 0) {
+    if (known.every((hash) => hash === known[0])) return 'identical'
+  }
+  const sizes = files.map((file) => file.size).filter((size) => size > 0)
+  if (sizes.length === files.length) {
+    if (Math.max(...sizes) - Math.min(...sizes) <= toleranceBytes) return 'identical'
+  }
+  return 'conflict'
+}
+
+/** 按体积容差重算所有组类型（哈希全等优先；否则按大小极差判定）。 */
+export function applyDuplicateTolerance(
+  groups: readonly DuplicateGroup[],
+  toleranceBytes: number
+): DuplicateGroup[] {
+  return groups.map((group) => ({
+    ...group,
+    type: duplicateGroupType(group.files, Math.max(0, toleranceBytes))
+  }))
+}
+
 export function setDuplicateKeeper(group: DuplicateGroup, keeperPath: string): DuplicateGroup {
   if (!group.files.some((file) => file.filePath === keeperPath)) {
     throw new Error('保留项必须属于当前重复组')

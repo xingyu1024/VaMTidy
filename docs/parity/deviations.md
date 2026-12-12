@@ -2208,3 +2208,26 @@ hover tooltip 显示操作名，删除走 `NDialog` 二次确认，只剩一条�
 
 **刻意差异**：本仓 bootstrap 不连授权服务端，`bootstrap.run` 恒返回本地策略；
 恢复页的「重试」只验证本地策略并进入应用，不做服务端授权重试。
+
+## D-71 重复页容差改 KB 口径 + 结构检查与撤销（2026-12-12）
+
+**原版取证**（`assets__index-BEDer3Kp.pretty.js`）：
+- `SizeToleranceModal`（`11690-12080`）：480px「修改容差」，第一张 embedded 卡
+  「体积容差」——`体积差别小于 [N] KB 时视为完全相同`、当前口径提示、`应用修改`；
+  第二张卡「把无结构差异组修改为完全相同」——说明 + `应用修改` + `撤销修改`。
+- `duplicateGroupType`（`12274-12296`）：哈希全等优先 identical；否则所有文件
+  大小 >0 且极差 ≤ 容差字节数 → identical；其余 conflict。
+- `markNoStructDiff`（`12592-12685`）：冲突组内「首文件 vs 其余每个文件」走
+  `varDiffEntriesBatch`；任一对 added/removed/modified >0 或有错误则不标记；
+  全部为 0 的组改为 identical 并记入撤销清单。
+- `undoMarkNoStructDiff`（`12685-12710`）：按当前容差重算被标记组的类型。
+
+**本仓落地**：
+1. `duplicateGroupType` / `applyDuplicateTolerance` 进 `packages/vam-formats`，
+   KB → 字节（`floor(kb * 1024)`），哈希全等优先；4 条单测覆盖默认 0、
+   容差内、哈希优先、超容差。
+2. 修改容差弹窗改 480px 双卡：体积容差（KB 输入 + 当前口径 + 应用修改）、
+   结构检查（应用修改 / 撤销修改）；删除旧的百分比 0–100 控件。
+3. 结构检查抽成 `utils/sweep-structural.ts` 纯函数（4 条单测覆盖全部通过、
+   有差异、读取失败、同组多对），页面只负责收集对比对与写回组类型。
+4. 撤销只重算本次被标记的组，不覆盖其它组当前类型。

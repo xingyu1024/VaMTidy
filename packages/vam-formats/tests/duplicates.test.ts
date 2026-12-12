@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { LibraryVarFile } from '@vamtidy/contracts'
 import {
+  applyDuplicateTolerance,
   assertDuplicateDeletionDependencies,
   buildDuplicateGroups,
   collectDuplicateDeletionPaths,
@@ -108,6 +109,38 @@ describe('重复包判定', () => {
 
     expect(() => collectDuplicateDeletionPaths(groups, [groups[0].id], files, true)).not.toThrow()
     expect(() => collectDuplicateDeletionPaths(groups, [groups[0].id], [files[1]], true)).toThrow()
+  })
+})
+
+describe('体积容差（KB 口径）', () => {
+  const closeSizes = [
+    varFile('C:/A/Acme.Package.1.var', 1024 * 1024),
+    varFile('C:/B/Acme.Package.1.var', 1024 * 1024 + 512)
+  ]
+
+  it('默认 0 容差：大小不同即 conflict', () => {
+    const groups = buildDuplicateGroups(closeSizes, false)
+    expect(groups[0].type).toBe('conflict')
+  })
+
+  it('极差 ≤ 容差字节数时视为 identical', () => {
+    const groups = applyDuplicateTolerance(buildDuplicateGroups(closeSizes, false), 1024)
+    expect(groups[0].type).toBe('identical')
+  })
+
+  it('哈希全等时优先 identical，不受容差影响', () => {
+    const same = [
+      varFile('C:/A/Acme.Package.1.var', 10, 'same'),
+      varFile('C:/B/Acme.Package.1.var', 10, 'same')
+    ]
+    const groups = applyDuplicateTolerance(buildDuplicateGroups(same, false), 0)
+    expect(groups[0].type).toBe('identical')
+  })
+
+  it('缺哈希且大小差超过容差时保持 conflict', () => {
+    const far = [varFile('C:/A/Acme.Package.1.var', 1024), varFile('C:/B/Acme.Package.1.var', 4096)]
+    const groups = applyDuplicateTolerance(buildDuplicateGroups(far, false), 1024)
+    expect(groups[0].type).toBe('conflict')
   })
 })
 
