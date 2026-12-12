@@ -28,6 +28,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   toggle: []
   raw: []
+  detail: []
 }>()
 
 const { t } = useI18n()
@@ -94,15 +95,25 @@ const usageText = computed(() => {
           <span class="clothing__info">
             <span class="clothing__name">{{ item.name }}</span>
           </span>
-          <button
-            v-if="item.vamPath"
-            type="button"
-            class="clothing__raw"
-            :title="t('pages.clothing.colRaw')"
-            @click.stop="emit('raw')"
-          >
-            {{ t('pages.clothing.colRaw') }}
-          </button>
+          <div class="clothing__actions">
+            <button
+              type="button"
+              class="clothing__action"
+              :title="t('pages.clothing.detailButton')"
+              @click.stop="emit('detail')"
+            >
+              {{ t('pages.clothing.detailButton') }}
+            </button>
+            <button
+              v-if="item.vamPath"
+              type="button"
+              class="clothing__action"
+              :title="t('pages.clothing.colRaw')"
+              @click.stop="emit('raw')"
+            >
+              {{ t('pages.clothing.colRaw') }}
+            </button>
+          </div>
         </div>
       </article>
     </template>
@@ -288,11 +299,16 @@ const usageText = computed(() => {
   white-space: nowrap;
 }
 
-.clothing__raw {
+.clothing__actions {
   position: absolute;
   right: 6px;
   bottom: 30px;
   z-index: 3;
+  display: flex;
+  gap: 4px;
+}
+
+.clothing__action {
   padding: 1px 6px;
   border: 1px solid var(--vt-border-1);
   border-radius: 4px;
@@ -302,7 +318,7 @@ const usageText = computed(() => {
   cursor: pointer;
 }
 
-.clothing__raw:hover {
+.clothing__action:hover {
   color: var(--vt-text-primary);
   border-color: var(--vt-border-2);
 }

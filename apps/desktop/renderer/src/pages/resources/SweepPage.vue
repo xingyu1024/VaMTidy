@@ -827,6 +827,77 @@ const unusedDrawerDeps = ref<string[]>([])
 const unusedDrawerDependents = ref<string[]>([])
 const unusedDrawerDepsLoading = ref(false)
 const unusedDrawerOwned = ref<Set<string>>(new Set())
+
+/** 重复组逐文件「详情」：复用 VAR 详情抽屉（原版 `VAR 文件详情` 480）。 */
+const dupDrawerOpen = ref(false)
+const dupDrawerRow = ref<DrawerVarRow | null>(null)
+const dupDrawerDeps = ref<string[]>([])
+const dupDrawerDependents = ref<string[]>([])
+const dupDrawerDepsLoading = ref(false)
+const dupDrawerOwned = ref<Set<string>>(new Set())
+const dupDrawerThumb = ref<string | undefined>(undefined)
+
+async function openDupDrawer(file: LibraryVarFile): Promise<void> {
+  const id = file.packageId
+  if (!id) return
+  dupDrawerRow.value = {
+    ...id,
+    filePath: file.filePath,
+    fileName: file.fileName,
+    size: file.size,
+    mtime: file.mtime,
+    contentTypes: [],
+    isSymlink: file.isSymlink,
+    isAddon: true,
+    category: 'other',
+    categoryList: [],
+    parsingStatus: 'ok'
+  }
+  dupDrawerThumb.value = undefined
+  dupDrawerDeps.value = []
+  dupDrawerDependents.value = []
+  dupDrawerOpen.value = true
+  dupDrawerDepsLoading.value = true
+  void api.var
+    .thumbnail(file.filePath)
+    .then((res) => {
+      if (res && dupDrawerRow.value?.filePath === file.filePath) {
+        dupDrawerThumb.value = `data:${res.mime};base64,${res.base64}`
+      }
+    })
+    .catch(() => undefined)
+  try {
+    const [deps, dependents, installed] = await Promise.all([
+      queryPackageDependencies([file.fileName]),
+      queryDependentsOf(file.fileName),
+      queryPackages()
+    ])
+    if (dupDrawerRow.value?.filePath !== file.filePath) return
+    dupDrawerDeps.value = deps.get(stemOf(file.fileName)) ?? []
+    dupDrawerDependents.value = dependents
+    dupDrawerOwned.value = new Set(installed.map((pkg) => stemOf(pkg.fileName).toLowerCase()))
+  } finally {
+    dupDrawerDepsLoading.value = false
+  }
+}
+
+async function deleteFromDupDrawer(row: DrawerVarRow): Promise<void> {
+  try {
+    const result = await api.fs.deleteFilesDetailed([row.filePath])
+    if (trashRemovedPaths(result).length === 0) {
+      message.error(t('pages.sweep.morphDeleteFailed'))
+      return
+    }
+    libraryStore.applyDeletion([row.filePath])
+    const next = new Set(duplicateSelected.value)
+    next.delete(row.filePath)
+    duplicateSelected.value = next
+    dupDrawerOpen.value = false
+    message.success(t('pages.sweep.deleteSuccess', { deleted: 1 }))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
 const unusedDrawerThumb = ref<string | undefined>(undefined)
 
 function toDrawerRow(row: UnusedPackageEntry): DrawerVarRow {
@@ -2190,6 +2261,9 @@ watch(
                 </span>
                 <span class="sweep__occ-meta">
                   <span class="sweep__occ-size vt-num">{{ fileSize(file) }}</span>
+                  <NButton size="tiny" secondary @click.stop="openDupDrawer(file)">
+                    {{ t('pages.varfile.detail') }}
+                  </NButton>
                 </span>
               </div>
             </div>
@@ -3554,6 +3628,22 @@ watch(
         </div>
       </template>
     </NModal>
+
+    <VarDetailDrawer
+      v-model:show="dupDrawerOpen"
+      :row="dupDrawerRow"
+      :collections="[]"
+      :category-list="dupDrawerRow?.categoryList ?? []"
+      :owned-packages="dupDrawerOwned"
+      :dependencies="dupDrawerDeps"
+      :deps-loading="dupDrawerDepsLoading"
+      :dependents="dupDrawerDependents"
+      :required-by-presets="dupDrawerRow?.requiredBy ?? 0"
+      :thumbnail="dupDrawerThumb"
+      @delete="deleteFromDupDrawer"
+      @rescan="startScan()"
+      @update:show="(value: boolean) => (dupDrawerOpen = value)"
+    />
 
     <VarDetailDrawer
       v-model:show="unusedDrawerOpen"

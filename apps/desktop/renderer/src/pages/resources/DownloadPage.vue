@@ -27,7 +27,7 @@ import DownloadListModal from '../../components/common/DownloadListModal.vue'
 import VarPickerModal from '../../components/download/VarPickerModal.vue'
 import PresetPickerModal from '../../components/download/PresetPickerModal.vue'
 import MissingDepsPanel from '../../components/download/MissingDepsPanel.vue'
-import { api, ApiError } from '../../api'
+import { api } from '../../api'
 import { queryPackages } from '../../db/repositories'
 import { dependencyPackageBaseName, matchDependencyFiles } from '../../utils/preset-dependencies'
 import { useAppStore } from '../../stores/app'
@@ -81,7 +81,6 @@ const processed = ref(0)
 const progressMessage = ref('')
 const lastFailure = ref('')
 const activeDownload = ref(false)
-const resolving = ref(false)
 
 /** 包依赖下载：来源 + 分析结果（原版「已选包（用于解析依赖）」）。 */
 const showVarPicker = ref(false)
@@ -136,6 +135,11 @@ const hubSearched = ref(false)
 const hubResults = ref<HubResult[]>([])
 const prepared = ref<HubResult[]>([])
 const showPreparedModal = ref(false)
+/** 包依赖分析结果也走下载清单弹窗（原版：方式/路径/I AGREE 都在弹窗里选）。 */
+const showAnalysisDownloadModal = ref(false)
+const analysisDownloadPackages = ref<
+  { filename: string; downloadUrl: string; fileSize?: number }[]
+>([])
 const HUB_RESULTS_KEY = 'vamtidy.download.hubResults'
 
 /**
@@ -200,13 +204,6 @@ const statusLabel = computed<Record<DownloadRow['status'], string>>(() => ({
   done: t('pages.download.finished'),
   failed: t('pages.download.failed')
 }))
-
-/** 下载目标：活动库根的 AddonPackages（路径守卫会再校验一次）。 */
-const targetDir = computed(() => {
-  const root = appStore.activeGameRoot
-  if (!root) return ''
-  return `${root.replace(/[\\/]+$/, '')}/AddonPackages`
-})
 
 const counterItems = computed(() => [
   {
@@ -281,13 +278,6 @@ function ensureRow(): DownloadRow {
   return row
 }
 
-function setBatchCounters(total: number): void {
-  counters.value = { total, failed: 0, skipped: 0 }
-  processed.value = 0
-  lastFailure.value = ''
-  progressMessage.value = ''
-}
-
 /** 队列完成后把新文件写进 PackageDatabase，并刷新状态条 Database: N。 */
 async function refreshLibraryAfterDownload(): Promise<void> {
   const root = appStore.activeGameRoot
@@ -299,107 +289,12 @@ async function refreshLibraryAfterDownload(): Promise<void> {
   }
 }
 
-function startVarDownload(urls: string[], label: string, filenames?: string[]): void {
-  if (urls.length === 0) return
-  if (!targetDir.value) {
-    message.warning(t('pages.start.noRoot'))
-    return
-  }
-  if (activeDownload.value) {
-    message.warning(t('pages.download.alreadyRunning'))
-    return
-  }
-  activeDownload.value = true
-  setBatchCounters(urls.length)
-  rows.value = [
-    {
-      id: `batch-${Date.now()}`,
-      fileName: label,
-      percent: 0,
-      speed: 0,
-      etaSeconds: null,
-      status: 'queued'
-    }
-  ]
-  void api.download
-    .varFiles(urls, targetDir.value, filenames)
-    .then((result) => {
-      processed.value = result.completed + result.failed
-      counters.value.failed = result.failed
-      counters.value.skipped = result.skipped
-      const row = rows.value[0]
-      if (row) {
-        row.percent = result.failed > 0 ? row.percent : 100
-        row.status = result.failed > 0 ? 'failed' : 'done'
-      }
-      if (result.failed === 0)
-        message.success(t('pages.download.downloadDone', { n: result.completed }))
-    })
-    .catch((error) => {
-      const row = rows.value[0]
-      if (row) row.status = 'failed'
-      if (error instanceof ApiError && error.code === 'aborted') {
-        message.info(t('pages.download.downloadCanceled'))
-        return
-      }
-      message.error(error instanceof Error ? error.message : String(error))
-    })
-    .finally(() => {
-      activeDownload.value = false
-    })
-}
-
 async function cancelDownload(): Promise<void> {
   try {
     const canceled = await api.download.cancel()
     if (!canceled) message.info(t('pages.download.nothingToCancel'))
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
-  }
-}
-
-/** Hub 查询 → 拿到下载地址与包文件名；查不到的包以 `"null"` 占位返回。 */
-async function resolveUrls(
-  names: string[]
-): Promise<{ urls: string[]; filenames: string[] } | null> {
-  const clean = [...new Set(names.map((name) => name.trim()).filter(Boolean))]
-  if (clean.length === 0) return { urls: [], filenames: [] }
-  if (!targetDir.value) {
-    message.warning(t('pages.start.noRoot'))
-    return null
-  }
-  resolving.value = true
-  try {
-    const infos = await api.download.info(clean)
-    if (!infos) {
-      message.error(t('pages.download.hubLookupFailed'))
-      return null
-    }
-    const urls: string[] = []
-    const filenames: string[] = []
-    for (const info of infos) {
-      if (!info.downloadUrl || info.downloadUrl === 'null' || info.filename === 'null') continue
-      urls.push(info.downloadUrl)
-      filenames.push(info.filename)
-    }
-    if (urls.length === 0) {
-      message.warning(t('pages.download.noResolvedUrls', { n: clean.length }))
-      return null
-    }
-    if (urls.length < clean.length) {
-      message.warning(
-        t('pages.download.partialResolved', {
-          found: urls.length,
-          missing: clean.length - urls.length
-        })
-      )
-    }
-    return { urls, filenames }
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
-    return null
-  } finally {
-    resolving.value = false
   }
 }
 
@@ -732,16 +627,23 @@ async function copyAnalysisMissing(): Promise<void> {
   }
 }
 
-async function downloadAnalysisSelected(): Promise<void> {
+function downloadAnalysisSelected(): void {
   const names = [...analysisSelected.value]
   if (names.length === 0) return
-  const resolved = await resolveUrls(names)
-  if (!resolved) return
-  startVarDownload(
-    resolved.urls,
-    t('pages.download.batchLabel', { n: resolved.urls.length }),
-    resolved.filenames
-  )
+  const packages = names
+    .map((name) => analysisHub.value.get(name))
+    .filter((info): info is HubResult => Boolean(info && info.downloadUrl))
+    .map((info) => ({
+      filename: info.filename,
+      downloadUrl: info.downloadUrl,
+      fileSize: Number(info.fileSize) || 0
+    }))
+  if (packages.length === 0) {
+    message.warning(t('pages.download.listNoDownloadable'))
+    return
+  }
+  analysisDownloadPackages.value = packages
+  showAnalysisDownloadModal.value = true
 }
 
 function reanalyzePackageSources(): void {
@@ -1217,7 +1119,7 @@ onUnmounted(() => {
                 <NButton
                   size="small"
                   type="primary"
-                  :loading="resolving"
+                  :loading="analysisLoading"
                   :disabled="analysisSelected.size === 0"
                   @click="downloadAnalysisSelected"
                 >
@@ -1462,6 +1364,10 @@ onUnmounted(() => {
       </Panel>
 
       <DownloadListModal v-model:show="showPreparedModal" :packages="prepared" />
+      <DownloadListModal
+        v-model:show="showAnalysisDownloadModal"
+        :packages="analysisDownloadPackages"
+      />
     </div>
 
     <!-- ── 从本地导入（原版三步编号卡）：

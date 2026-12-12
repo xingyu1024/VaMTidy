@@ -80,7 +80,7 @@ packages/contracts/           IPC 契约唯一事实源
 packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
   src/var-name.ts             VAR 文件名解析 / 格式化 / 版本比较
 
-docs/parity/deviations.md     与 1.2.2 的 68 条刻意差异及理由（D-01…D-68）
+docs/parity/deviations.md     与 1.2.2 的 69 条刻意差异及理由（D-01…D-69）
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
 docs/parity/capability-design.md   付费能力自研设计（P0–P8 已实现）
 docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单 O-1…O-10 全部落地）
@@ -306,6 +306,9 @@ pnpm dist:portable   # 便携版
   游戏本体页（D-64）按 1.2.2 实测重排，录入/编辑弹窗抽成开始页与本体页共用的
   `GameBodyEditor`；Var 文件页（D-66）补合集多选筛选、设置到…、依赖获取优先级、
   搜索历史与导出/批量删除弹窗，默认图片视图（D-68 修正 D-66）。
+  预设页补图片墙与 480 详情抽屉（依赖折叠/复制到/补全依赖/删除）、
+  服饰页补 560 详情抽屉、收藏页与清理重复组接入 VAR 详情抽屉；
+  包依赖下载统一走下载清单弹窗（方式/路径/I AGREE，D-69）。
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
@@ -338,7 +341,7 @@ pnpm dist:portable   # 便携版
 自动同步/依赖分目录两个开关，并生成 `VaM.exe -onDemand="…"` 文本；
 环境检查走 `system.checkAdmin` / `system.checkNtfs` 真实探测，D-51）、
 **收藏和隐藏引用管理**（`.fav/.hide/.prefs` 列举、类型筛选、分页、缩略图列、
-删除只动引用文件不动 VAR 本体）、
+删除只动引用文件不动 VAR 本体、按引用文件名反查 VAR 详情抽屉）、
 **合集成员管理**（Var 页批量加入、选择器内联新建合集/分组、合集详情移除，
 关系落 `collectionItemTable`）、
 **Var 富筛选**（合集 / 收藏 / 隐藏 / 异常 / 内容类型；从预设选择；带依赖导出）、

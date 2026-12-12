@@ -28,6 +28,7 @@ import Skeleton from '../../components/common/Skeleton.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
 import ClothingIndexModal from '../../components/clothing/ClothingIndexModal.vue'
 import ClothingCard from '../../components/clothing/ClothingCard.vue'
+import ClothingDetailDrawer from '../../components/clothing/ClothingDetailDrawer.vue'
 import ClothingInsightsPanel from '../../components/clothing/ClothingInsightsPanel.vue'
 import ClothingLooseModal from '../../components/clothing/ClothingLooseModal.vue'
 import ClothingSceneModal from '../../components/clothing/ClothingSceneModal.vue'
@@ -117,6 +118,15 @@ const rawText = ref('')
 const rawTruncated = ref(false)
 const rawByteLength = ref(0)
 const rawItem = ref<ClothingItem | null>(null)
+
+/** 服装详情抽屉（原版 55vw；点卡片上的「详情」打开，勾选行为不变）。 */
+const detailOpen = ref(false)
+const detailItem = ref<ClothingItem | null>(null)
+
+function openDetail(item: ClothingItem): void {
+  detailItem.value = item
+  detailOpen.value = true
+}
 
 async function openRaw(item: ClothingItem): Promise<void> {
   if (!item.vamPath) return
@@ -896,6 +906,7 @@ onUnmounted(() => {
                     :loose="item.source === 'custom'"
                     @toggle="toggleItem(item)"
                     @raw="void openRaw(item)"
+                    @detail="openDetail(item)"
                   />
                 </div>
               </section>
@@ -910,6 +921,7 @@ onUnmounted(() => {
                 :loose="item.source === 'custom'"
                 @toggle="toggleItem(item)"
                 @raw="void openRaw(item)"
+                @detail="openDetail(item)"
               />
             </div>
           </template>
@@ -1059,6 +1071,13 @@ onUnmounted(() => {
         </NSpin>
       </NDrawerContent>
     </NDrawer>
+
+    <ClothingDetailDrawer
+      v-model:show="detailOpen"
+      :item="detailItem"
+      :thumb="detailItem ? thumbOf(itemKey(detailItem)) : undefined"
+      @raw="void openRaw($event)"
+    />
 
     <!-- 原版「原文」：列出当前筛选结果的原始标签集合 -->
     <NModal

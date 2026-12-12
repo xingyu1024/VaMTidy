@@ -24,7 +24,9 @@ import Panel from '../../components/common/Panel.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import Skeleton from '../../components/common/Skeleton.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
+import DownloadListModal from '../../components/common/DownloadListModal.vue'
 import DepsMissingPopover from '../../components/preset/DepsMissingPopover.vue'
+import PresetDetailDrawer from '../../components/preset/PresetDetailDrawer.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import { mapConcurrent } from '../../utils/concurrency'
@@ -81,6 +83,8 @@ interface PresetRow {
   missingList?: string[]
   depMode?: DependencyScanMode
   depError?: string
+  /** 包内声明的依赖包名（抽屉「依赖列表」与补全依赖用）。 */
+  dependencies?: string[]
   /** 同名 `.jpg` 的 JPEG data URL；`undefined` 表示还没加载。 */
   thumbnail?: string
 }
@@ -103,7 +107,40 @@ const busy = ref<'export' | 'delete' | null>(null)
 /** 导出时把预设引用的库内 VAR 一并复制到 `presets-export/dependencies/` */
 const exportWithDependencies = ref(false)
 const scanned = ref(false)
-const view = ref<'card' | 'table'>('card')
+const view = ref<'card' | 'image' | 'table'>('card')
+/** 预设详情抽屉（原版每页都有详情入口）。 */
+const detailOpen = ref(false)
+const detailRow = ref<PresetRow | null>(null)
+/** 补全依赖：复用下载清单弹窗（方式/路径/I AGREE 在弹窗里选）。 */
+const fillDepsOpen = ref(false)
+const fillDepsRow = ref<PresetRow | null>(null)
+const fillDepsInstalled = ref<Set<string>>(new Set())
+
+function openDetail(row: PresetRow): void {
+  detailRow.value = row
+  detailOpen.value = true
+}
+
+function deleteFromDetail(id: string): void {
+  selectedIds.value = [id]
+  detailOpen.value = false
+  deleteSelected()
+}
+
+async function fillDepsFromDetail(id: string): Promise<void> {
+  const row = rows.value.find((item) => item.id === id)
+  const root = appStore.activeGameRoot
+  if (!row || !root) return
+  try {
+    fillDepsInstalled.value = new Set(
+      (await queryPackages(root)).map((record) => record.fileName.toLowerCase())
+    )
+    fillDepsRow.value = row
+    fillDepsOpen.value = true
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
 const sortDesc = ref(true)
 /** 左栏折叠（原版 `sidebar-toggle-btn`：展开 200 → 收起 52 图标栏）。 */
 const sidebarCollapsed = ref(false)
@@ -479,6 +516,7 @@ async function rescan(): Promise<void> {
         missingList: missing.slice(0, MAX_MISSING_ROWS),
         depMode: result?.mode,
         depError: errors.get(file),
+        dependencies: result?.dependencies ?? [],
         thumbnail: cachedThumbnail(file, mtime)
       }
     })
@@ -537,6 +575,7 @@ async function hydrateFromIndex(): Promise<void> {
         missingList: missing.slice(0, MAX_MISSING_ROWS),
         depMode: undefined,
         depError: row.dependencies_loaded ? undefined : t('pages.preset.depsError'),
+        dependencies,
         thumbnail: cachedThumbnail(row.filepath, row.modified_at)
       }
     })
@@ -904,6 +943,21 @@ const rootOptions = computed(() =>
       </div>
     </header>
 
+    <PresetDetailDrawer
+      v-model:show="detailOpen"
+      :row="detailRow"
+      :category-label="detailRow ? categoryLabel(detailRow.category) : ''"
+      :category-color="detailRow ? categoryColor(detailRow.category) : '#828282'"
+      :missing="detailRow?.missingList ?? []"
+      @delete="deleteFromDetail"
+      @fill-deps="fillDepsFromDetail"
+    />
+    <DownloadListModal
+      v-model:show="fillDepsOpen"
+      :dependencies="fillDepsRow?.missingList ?? []"
+      :installed="fillDepsInstalled"
+    />
+
     <!-- 操作条（原版一张卡两行）：行1 搜索(208+46 连体) / 按目录筛选 / 仅看缺失依赖；
          行2 全选 / 反选 / 清空 …… 导出 / 删除 -->
     <Panel class="preset__actions">
@@ -1079,10 +1133,10 @@ const rootOptions = computed(() =>
               <button
                 type="button"
                 class="preset__view-btn"
-                :class="{ 'preset__view-btn--active': view === 'card' }"
-                :aria-pressed="view === 'card'"
+                :class="{ 'preset__view-btn--active': view === 'image' }"
+                :aria-pressed="view === 'image'"
                 :aria-label="t('pages.preset.imageView')"
-                @click="view = 'card'"
+                @click="view = 'image'"
               >
                 <NIcon :size="15"><AppIcon name="grid" /></NIcon>
               </button>
@@ -1166,6 +1220,30 @@ const rootOptions = computed(() =>
               :bordered="false"
               @update:checked-row-keys="onSelectionChange"
             />
+            <!-- 图片墙（原版三段视图的第二段：只展示缩略图，点开详情） -->
+            <div v-else-if="view === 'image'" class="preset__image-grid">
+              <button
+                v-for="item in paged"
+                :key="item.id"
+                type="button"
+                class="preset__image-tile"
+                :title="item.name"
+                @click="openDetail(item)"
+              >
+                <img
+                  v-if="item.thumbnail"
+                  class="preset__image-img"
+                  :src="item.thumbnail"
+                  :alt="item.name"
+                  draggable="false"
+                />
+                <span v-else class="preset__image-empty">
+                  <NIcon size="22"><AppIcon name="preset" /></NIcon>
+                </span>
+                <span class="preset__image-name">{{ item.name }}</span>
+              </button>
+            </div>
+
             <!-- 预设卡片网格（原版 181×243：缩略图 179×179 + 底部 62） -->
             <div v-else class="preset__grid">
               <article
@@ -1174,6 +1252,8 @@ const rootOptions = computed(() =>
                 class="preset__card"
                 :class="{ 'preset__card--selected': selectedIds.includes(item.id) }"
                 tabindex="0"
+                @click="openDetail(item)"
+                @keydown.enter.prevent="openDetail(item)"
               >
                 <div class="preset__thumb">
                   <!-- 原版卡片左上角勾选框 -->
@@ -1763,6 +1843,56 @@ const rootOptions = computed(() =>
 .preset__body {
   flex: 1;
   overflow: auto;
+}
+
+/* 图片墙：原版 image 视图 3/4/5/6 列断点，只展示缩略图 */
+.preset__image-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.preset__image-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  background: var(--vt-bg-card);
+  border: 1px solid var(--vt-border);
+  border-radius: var(--vt-radius-md);
+}
+
+.preset__image-tile:hover {
+  border-color: var(--vt-primary);
+}
+
+.preset__image-tile:focus-visible {
+  outline: 2px solid var(--vt-primary);
+  outline-offset: 2px;
+}
+
+.preset__image-img,
+.preset__image-empty {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  color: var(--vt-text-tertiary);
+  background: var(--vt-bg-sunken);
+}
+
+.preset__image-name {
+  padding: 6px 8px;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 原版 preset-card-grid：右列 772 宽下 4 列 181px、gap 20/16 */

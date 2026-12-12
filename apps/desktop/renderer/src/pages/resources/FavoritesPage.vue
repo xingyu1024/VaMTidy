@@ -7,8 +7,18 @@ import Panel from '../../components/common/Panel.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import Skeleton from '../../components/common/Skeleton.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
+import VarDetailDrawer, {
+  type VarRow as DrawerVarRow
+} from '../../components/var/VarDetailDrawer.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
+import {
+  queryDependentsOf,
+  queryPackageDependencies,
+  queryPackages,
+  stemOf,
+  type PackageRecord
+} from '../../db/repositories'
 import { formatBytes } from '../../utils/format'
 import { LruCache } from '../../utils/lru-cache'
 import { joinRoot } from '../../utils/path'
@@ -78,6 +88,74 @@ const filtered = computed(() =>
     ? items.value
     : items.value.filter((item) => kinds.value.includes(kindOf(item)))
 )
+
+/** VAR 详情抽屉（原版收藏页也有 `VAR 文件详情` 480 抽屉）。 */
+const detailOpen = ref(false)
+const detailRow = ref<DrawerVarRow | null>(null)
+const detailDeps = ref<string[]>([])
+const detailDependents = ref<string[]>([])
+const detailDepsLoading = ref(false)
+const detailThumb = ref<string | undefined>(undefined)
+
+/** `.fav` / `.hide` 文件名 → 对应 VAR 文件名；`.prefs` 返回 null。 */
+function varFileNameOf(item: PrefFile): string | null {
+  const name = item.fileName
+  const lower = name.toLowerCase()
+  if (lower.endsWith('.fav')) return name.slice(0, -4)
+  if (lower.endsWith('.hide')) return name.slice(0, -5)
+  return null
+}
+
+function toDrawerRow(record: PackageRecord): DrawerVarRow {
+  return {
+    creator: record.creator,
+    packageName: record.packageName,
+    version: record.version,
+    isLatest: record.isLatest,
+    filePath: record.filePath,
+    fileName: record.fileName,
+    size: record.size,
+    mtime: record.mtime,
+    contentTypes: record.contentTypes,
+    isSymlink: false,
+    isAddon: true,
+    category: record.category,
+    categoryList: record.categoryList ?? (record.category ? [record.category] : []),
+    dependenciesCount: record.dependenciesCount,
+    requiredBy: record.requiredBy,
+    createTime: record.createTime,
+    parsingStatus: record.parsingStatus
+  }
+}
+
+async function openDetail(item: PrefFile): Promise<void> {
+  const fileName = varFileNameOf(item)
+  const root = appStore.activeGameRoot
+  if (!fileName || !root) return
+  try {
+    const records = await queryPackages(root)
+    const record = records.find((row) => row.fileName.toLowerCase() === fileName.toLowerCase())
+    if (!record) {
+      message.warning(t('pages.favorites.detailMissing'))
+      return
+    }
+    detailRow.value = toDrawerRow(record)
+    detailThumb.value = thumbOf(item)
+    detailDeps.value = []
+    detailDependents.value = []
+    detailOpen.value = true
+    detailDepsLoading.value = true
+    try {
+      const map = await queryPackageDependencies([record.fileName])
+      detailDeps.value = map.get(stemOf(record.fileName)) ?? []
+      detailDependents.value = await queryDependentsOf(record.fileName)
+    } finally {
+      detailDepsLoading.value = false
+    }
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
 
 const pageJump = ref<number | null>(1)
 const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)))
@@ -314,6 +392,14 @@ onMounted(load)
             <span class="fav-row__name" :title="item.filePath">{{ item.fileName }}</span>
             <span class="fav-row__kind">{{ kindLabel(kindOf(item)) }}</span>
             <span class="fav-row__size vt-num">{{ formatBytes(item.size) }}</span>
+            <NButton
+              v-if="varFileNameOf(item)"
+              size="tiny"
+              secondary
+              @click.stop="openDetail(item)"
+            >
+              {{ t('pages.favorites.detailButton') }}
+            </NButton>
           </div>
         </div>
 
@@ -332,6 +418,19 @@ onMounted(load)
     </Panel>
 
     <p v-if="managing" class="fav__hint">{{ t('pages.favorites.deleteHint') }}</p>
+
+    <VarDetailDrawer
+      v-model:show="detailOpen"
+      :row="detailRow"
+      :collections="[]"
+      :category-list="detailRow?.categoryList ?? []"
+      :dependencies="detailDeps"
+      :deps-loading="detailDepsLoading"
+      :dependents="detailDependents"
+      :required-by-presets="detailRow?.requiredBy ?? 0"
+      :thumbnail="detailThumb"
+      @update:show="(value: boolean) => (detailOpen = value)"
+    />
   </section>
 </template>
 
