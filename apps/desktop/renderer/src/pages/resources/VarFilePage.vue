@@ -1756,7 +1756,7 @@ watch(
               :scroll-x="1200"
               virtual-scroll
               :row-props="tableRowProps"
-              :row-key="(row: VarRow) => row.fileName"
+              :row-key="(row: VarRow) => row.filePath"
               :checked-row-keys="[...selected]"
               @update:checked-row-keys="
                 (keys: (string | number)[]) => (selected = new Set(keys.map(String)))
@@ -1769,7 +1769,7 @@ watch(
                 v-for="pkg in paged"
                 :key="pkg.fileName"
                 class="var-info-card"
-                :class="{ 'var-info-card--selected': selected.has(pkg.fileName) }"
+                :class="{ 'var-info-card--selected': selected.has(pkg.filePath) }"
                 tabindex="0"
                 :title="pkg.fileName"
                 @click="openDrawer(pkg)"
@@ -1796,7 +1796,7 @@ watch(
                 </div>
                 <div class="var-info-card__body">
                   <NCheckbox
-                    :checked="selected.has(pkg.fileName)"
+                    :checked="selected.has(pkg.filePath)"
                     :aria-label="pkg.fileName"
                     class="var-info-card__check"
                     @click.stop
@@ -1839,7 +1839,7 @@ watch(
               >
                 <span class="var-card__check">
                   <NCheckbox
-                    :checked="selected.has(pkg.fileName)"
+                    :checked="selected.has(pkg.filePath)"
                     :aria-label="pkg.fileName"
                     @click.stop
                     @update:checked="toggleSelect(pkg)"

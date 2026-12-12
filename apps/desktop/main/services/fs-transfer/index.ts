@@ -1,6 +1,6 @@
 import { createReadStream, createWriteStream } from 'node:fs'
 import { access, rename, rm, stat, unlink } from 'node:fs/promises'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, join, normalize } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { AppError, ERROR_CODE, TRASH_MISSING_ERROR } from '@vamtidy/contracts'
 
@@ -150,14 +150,19 @@ async function defaultPathExists(target: string): Promise<boolean> {
 
 /** 单个文件进回收站；不存在或失败返回 `false`，不抛错（原版语义）。 */
 export async function trashFileResult(target: string, deps: TrashDeps): Promise<TrashItemResult> {
+  // `shell.trashItem` 只认 Windows 反斜杠（Electron 35.7.5 实测：
+  // 正斜杠或混合分隔符直接抛 `Failed to parse path`）。渲染层可能拼出
+  // `C:\...\AddonPackages/_VaMTidy/categories.json`，这里统一 normalize，
+  // 返回值也必须是同一路径，渲染层按它过滤列表。
+  const path = normalize(target)
   const exists = deps.pathExists ?? defaultPathExists
   try {
-    if (!(await exists(target))) return { path: target, success: false, error: TRASH_MISSING_ERROR }
-    await deps.trashItem(target)
-    return { path: target, success: true }
+    if (!(await exists(path))) return { path, success: false, error: TRASH_MISSING_ERROR }
+    await deps.trashItem(path)
+    return { path, success: true }
   } catch (error) {
     return {
-      path: target,
+      path,
       success: false,
       error: error instanceof Error ? error.message : String(error)
     }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, normalize } from 'node:path'
 import {
   TRASH_MISSING_ERROR,
   companionImagePaths,
@@ -158,11 +158,13 @@ describe('删除语义', () => {
 
 /** 回收站假实现：`failures` 里的路径抛错，其余记录成功。 */
 function trashDeps(existing: string[], failures: string[] = []) {
+  const normalizedExisting = existing.map((target) => normalize(target))
+  const normalizedFailures = failures.map((target) => normalize(target))
   const trashed: string[] = []
   const deps: TrashDeps = {
-    pathExists: async (target) => existing.includes(target),
+    pathExists: async (target) => normalizedExisting.includes(target),
     trashItem: async (target) => {
-      if (failures.includes(target)) throw new Error('回收站空间不足')
+      if (normalizedFailures.includes(target)) throw new Error('回收站空间不足')
       trashed.push(target)
     }
   }
@@ -173,7 +175,15 @@ describe('回收站删除', () => {
   it('存在的文件进回收站并返回 true', async () => {
     const { deps, trashed } = trashDeps(['C:/lib/a.var'])
     await expect(trashFile('C:/lib/a.var', deps)).resolves.toBe(true)
-    expect(trashed).toEqual(['C:/lib/a.var'])
+    expect(trashed).toEqual([normalize('C:/lib/a.var')])
+  })
+
+  it('正斜杠/混合分隔符先 normalize 再交给 shell.trashItem', async () => {
+    const mixed = 'C:/lib/AddonPackages/_VaMTidy/categories.json'
+    const { deps, trashed } = trashDeps([mixed])
+    await expect(trashFile(mixed, deps)).resolves.toBe(true)
+    expect(trashed).toEqual([normalize(mixed)])
+    if (process.platform === 'win32') expect(trashed[0]).not.toContain('/')
   })
 
   it('不存在的文件返回 false，不调 trashItem', async () => {
@@ -200,14 +210,14 @@ describe('回收站删除', () => {
     expect(result.successCount).toBe(2)
     expect(result.failureCount).toBe(2)
     expect(result.results.map((item) => item.path)).toEqual([
-      'C:/lib/a.var',
-      'C:/lib/b.var',
-      'C:/lib/missing.var',
-      'C:/lib/c.var'
+      normalize('C:/lib/a.var'),
+      normalize('C:/lib/b.var'),
+      normalize('C:/lib/missing.var'),
+      normalize('C:/lib/c.var')
     ])
     expect(result.results[1]).toMatchObject({ success: false, error: '回收站空间不足' })
     expect(result.results[2]).toMatchObject({ success: false, error: TRASH_MISSING_ERROR })
-    expect(trashed).toEqual(['C:/lib/a.var', 'C:/lib/c.var'])
+    expect(trashed).toEqual([normalize('C:/lib/a.var'), normalize('C:/lib/c.var')])
   })
 
   it('批量：全部成功时 success 为 true', async () => {
