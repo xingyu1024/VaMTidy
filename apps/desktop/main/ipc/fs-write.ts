@@ -1,5 +1,10 @@
-import { CHANNEL, type TransferBatchResult } from '@vamtidy/contracts'
-import { dialog } from 'electron'
+import {
+  CHANNEL,
+  type TransferBatchResult,
+  type TrashBatchResult,
+  type TrashItemResult
+} from '@vamtidy/contracts'
+import { dialog, shell } from 'electron'
 import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { handle } from './router'
@@ -9,8 +14,10 @@ import {
   copyFileAbortable,
   ensureParentDir,
   moveFileAbortable,
-  removeFileIfExists,
-  shouldOverwrite
+  shouldOverwrite,
+  trashFileResult,
+  trashFiles,
+  type TrashDeps
 } from '../services/fs-transfer'
 import { createLogger } from '../log'
 
@@ -200,41 +207,76 @@ export function registerFsWriteHandlers(): void {
     return { aborted: true }
   })
 
+  /**
+   * 删除一律进系统回收站（对齐 1.2.2 `FsService.moveToTrash` / `moveFilesToTrash`）。
+   * `trashItem` 由主进程注入，`fs-transfer` 保持零 electron 依赖。
+   */
+  const trashDeps: TrashDeps = { trashItem: (target) => shell.trashItem(target) }
+
+  /** 回收站空间不足等失败在 1.2.2 里单独打 warn。 */
+  const warnTrashFailures = (results: TrashItemResult[]): void => {
+    for (const result of results) {
+      if (result.success) continue
+      const message = result.error ?? ''
+      const lowered = message.toLowerCase()
+      if (lowered.includes('space') || lowered.includes('disk') || lowered.includes('storage')) {
+        log.warn('回收站可能空间不足', { target: result.path, error: message })
+      } else {
+        log.warn('删除失败', { target: result.path, error: message })
+      }
+    }
+  }
+
   handle(CHANNEL.fsDeleteFile, async (_e, target: string) => {
     assertInsideAny(getGameRoots(), target, '删除目标')
-    return removeFileIfExists(target)
+    const result = await trashFileResult(target, trashDeps)
+    if (!result.success) warnTrashFailures([result])
+    return result.success
   })
 
+  /** 原版 `fs.deleteFiles` 只返回「是否全部成功」的布尔值。 */
   handle(CHANNEL.fsDeleteFiles, async (_e, targets: string[]) => {
-    let deleted = 0
-    let missing = 0
+    const guarded: string[] = []
+    const rejected: TrashItemResult[] = []
     for (const target of targets) {
       try {
         assertInsideAny(getGameRoots(), target, '删除目标')
-        if (await removeFileIfExists(target)) deleted += 1
-        else missing += 1
+        guarded.push(target)
       } catch (err) {
-        log.warn('删除失败', { target, error: (err as Error).message })
+        rejected.push({ path: target, success: false, error: (err as Error).message })
       }
     }
-    return { deleted, missing, total: targets.length }
+    const batch = await trashFiles(guarded, trashDeps)
+    warnTrashFailures([...rejected, ...batch.results])
+    return batch.failureCount === 0 && rejected.length === 0
   })
 
-  handle(CHANNEL.fsDeleteFilesDetailed, async (_e, targets: string[]) => {
-    const results: { path: string; ok: boolean; missing?: boolean; reason?: string }[] = []
-    for (const target of targets) {
-      try {
-        assertInsideAny(getGameRoots(), target, '删除目标')
-        const removed = await removeFileIfExists(target)
-        results.push(
-          removed ? { path: target, ok: true } : { path: target, ok: false, missing: true }
-        )
-      } catch (err) {
-        results.push({ path: target, ok: false, reason: (err as Error).message })
+  /** 原版 `fs.deleteFilesDetailed` 返回完整批次结果（逐项 `{path, success, error?}`）。 */
+  handle(
+    CHANNEL.fsDeleteFilesDetailed,
+    async (_e, targets: string[]): Promise<TrashBatchResult> => {
+      const guarded: string[] = []
+      const rejected: TrashItemResult[] = []
+      for (const target of targets) {
+        try {
+          assertInsideAny(getGameRoots(), target, '删除目标')
+          guarded.push(target)
+        } catch (err) {
+          rejected.push({ path: target, success: false, error: (err as Error).message })
+        }
+      }
+      const batch = await trashFiles(guarded, trashDeps)
+      const results = [...rejected, ...batch.results]
+      const failureCount = results.filter((result) => !result.success).length
+      warnTrashFailures(results)
+      return {
+        success: failureCount === 0,
+        results,
+        successCount: results.length - failureCount,
+        failureCount
       }
     }
-    return results
-  })
+  )
 
   log.info('fs 写通道已注册')
 }

@@ -1,11 +1,11 @@
-import { copyFile, mkdir, rm, stat } from 'node:fs/promises'
+import { copyFile, mkdir, stat } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
-import { nativeImage } from 'electron'
+import { nativeImage, shell } from 'electron'
 import { CHANNEL } from '@vamtidy/contracts'
 import { handle } from './router'
 import { assertInsideAny } from '../util/path-guard'
 import { getGameRoots } from '../store'
-import { copyFileAbortable } from '../services/fs-transfer'
+import { copyFileAbortable, trashPresetFiles, type TrashDeps } from '../services/fs-transfer'
 import { resolvePresetThumbnail } from '../services/preset/thumbnail'
 import {
   presetDependencyExportDir,
@@ -69,22 +69,24 @@ export function registerPresetHandlers(): void {
   /**
    * 删除预设（alignment-plan A2）。
    *
-   * 回归：早前恒 `false`，按钮点了没反应。这里真的删，但必须过库根守卫——
-   * 预设位于 `Custom/` 或 `Saves/` 下，绝不允许删库根之外的路径。
+   * 对齐 1.2.2 `PresetService.deletePreset`：主体与同名缩略图（`.jpg/.jpeg/.png`）
+   * 一起进回收站，可恢复；必须过库根守卫——预设位于 `Custom/` 或 `Saves/` 下。
+   * 原版返回布尔值：全部成功 `true`。
    */
+  const trashDeps: TrashDeps = { trashItem: (target) => shell.trashItem(target) }
   handle(CHANNEL.presetDelete, async (_e, filePaths: string | string[]) => {
     const targets = Array.isArray(filePaths) ? filePaths : [filePaths]
-    let removed = 0
+    let ok = targets.length > 0
     for (const target of targets) {
       try {
         assertInsideAny(getGameRoots(), target, '删除预设')
-        await rm(target, { force: true })
-        removed += 1
+        if (!(await trashPresetFiles(target, trashDeps))) ok = false
       } catch (error) {
+        ok = false
         log.warn('预设删除失败', { target, error: (error as Error).message })
       }
     }
-    return removed > 0 ? { deleted: removed, total: targets.length } : false
+    return ok
   })
 
   /**

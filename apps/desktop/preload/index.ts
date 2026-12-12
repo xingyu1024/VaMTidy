@@ -10,6 +10,7 @@ import {
   type ClassifyApplyResult,
   type TransferBatchResult,
   type TransferProgress,
+  type TrashBatchResult,
   type FileWatcherEvent,
   type DependencySession,
   type DepParseResult,
@@ -113,8 +114,8 @@ const api = {
     fileHash: (path: string, algorithm?: string) => invoke(CHANNEL.fsGetFileHash, path, algorithm),
     folderSize: (dir: string) => invoke(CHANNEL.fsGetFolderSize, dir),
     mtime: (path: string) => invoke(CHANNEL.fsGetFileMtime, path),
-    deleteFile: (path: string) => invoke(CHANNEL.fsDeleteFile, path),
-    deleteFiles: (paths: string[]) => invoke(CHANNEL.fsDeleteFiles, paths),
+    deleteFile: (path: string) => invoke<boolean>(CHANNEL.fsDeleteFile, path),
+    deleteFiles: (paths: string[]) => invoke<boolean>(CHANNEL.fsDeleteFiles, paths),
     copyFiles: (items: { from: string; to: string }[]) => invoke(CHANNEL.fsCopyFiles, items),
     /** 导出：主进程弹目录选择器，目标允许在库根外；源仍受库根守卫。 */
     exportFiles: (items: { from: string; name: string }[], overwrite = true, folder?: string) =>
@@ -141,7 +142,8 @@ const api = {
     /** 库根 `.var` 变更（1 秒节流成批）；返回取消订阅函数。 */
     onWatcherEvents: (cb: (events: FileWatcherEvent[]) => void) =>
       subscribe<FileWatcherEvent[]>(PUSH.fileWatcherEvents, cb),
-    deleteFilesDetailed: (paths: string[]) => invoke(CHANNEL.fsDeleteFilesDetailed, paths),
+    deleteFilesDetailed: (paths: string[]) =>
+      invoke<TrashBatchResult>(CHANNEL.fsDeleteFilesDetailed, paths),
     createSymlink: (link: string, target: string) => invoke(CHANNEL.fsCreateSymlink, link, target),
     createFolderSymlink: (link: string, target: string) =>
       invoke(CHANNEL.fsCreateFolderSymlink, link, target)
@@ -197,9 +199,8 @@ const api = {
     thumbnail: (p: string) => invoke(CHANNEL.presetGetThumbnail, p),
     /** 同名 `.jpg` 转 JPEG data URL；没有缩略图返回 null。 */
     thumbnailBase64: (p: string) => invoke<string | null>(CHANNEL.presetGetThumbnailBase64, p),
-    /** 删除预设文件（过库根守卫）；返回 `false` 表示一个都没删掉。 */
-    delete: (filePaths: string | string[]) =>
-      invoke<{ deleted: number; total: number } | false>(CHANNEL.presetDelete, filePaths),
+    /** 删除预设与同名缩略图到回收站（过库根守卫）；全部成功才 `true`。 */
+    delete: (filePaths: string | string[]) => invoke<boolean>(CHANNEL.presetDelete, filePaths),
     /** 复制预设到目录，连同同名缩略图。 */
     copy: (filePaths: string | string[], targetDir: string) =>
       invoke<{ copied: number; failed: number }>(CHANNEL.presetCopy, filePaths, targetDir),

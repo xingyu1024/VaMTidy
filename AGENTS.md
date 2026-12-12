@@ -80,7 +80,7 @@ packages/contracts/           IPC 契约唯一事实源
 packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
   src/var-name.ts             VAR 文件名解析 / 格式化 / 版本比较
 
-docs/parity/deviations.md     与 1.2.2 的 66 条刻意差异及理由（D-01…D-66）
+docs/parity/deviations.md     与 1.2.2 的 67 条刻意差异及理由（D-01…D-67）
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
 docs/parity/capability-design.md   付费能力自研设计（P0–P8 已实现）
 docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单 O-1…O-10 全部落地）
@@ -309,7 +309,7 @@ pnpm dist:portable   # 便携版
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **72 个文件 / 570 条单测/契约测试绿、80 条 E2E 绿**、三段构建成功（2026-12-11）。
+  **72 个文件 / 580 条单测/契约测试绿、80 条 E2E 绿**、三段构建成功（2026-12-12）。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、
@@ -318,6 +318,8 @@ pnpm dist:portable   # 便携版
 更新检查（GitHub API）、主题/语言切换、配置读写、
 文件监听（库根 `.var` 变更 → 1 秒节流推送 → 自动重扫索引，见 A-2 接线）、
 **可中断的文件复制/移动**（跨卷 EXDEV 回退，D-17）、
+**删除统一进系统回收站**（`fs.deleteFile` / `fs.deleteFiles` / `fs.deleteFilesDetailed` /
+`preset.delete` 含同名缩略图，D-67）、
 软链创建（含分类失败建议）、路径守卫、**递归 VAR 重复扫描与安全清理**
 （最新版本默认保留、手动切换、哈希分类、进度/取消、包名保留复核、逐项删除）、
 **基础统计聚合**（VAR 数/字节/作者/重复占用/多版本包/大小分布，复用扫描结果；

@@ -185,6 +185,24 @@ export interface TransferBatchResult {
   failed: { path: string; reason: string }[]
 }
 
+/** 目标不存在时 `fs.deleteFiles*` 逐项错误文案（1.2.2 `moveFilesToTrash` 原文）。 */
+export const TRASH_MISSING_ERROR = '文件不存在'
+
+/** `fs.deleteFilesDetailed` 单条结果（1.2.2 `moveFilesToTrash` 同形）。 */
+export interface TrashItemResult {
+  path: string
+  success: boolean
+  error?: string
+}
+
+/** `fs.deleteFilesDetailed` 结果：全部成功才 `success`。 */
+export interface TrashBatchResult {
+  success: boolean
+  results: TrashItemResult[]
+  successCount: number
+  failureCount: number
+}
+
 export type ClassifyApplyFailureReason = 'missing' | 'conflict' | 'error'
 
 export interface ClassifyApplyFailure {

@@ -74,6 +74,7 @@ import {
   type ClassifyScanProgress
 } from '../../utils/classify-plan'
 import { formatBytes } from '../../utils/format'
+import { trashFailedPaths, trashRemovedPaths } from '../../utils/trash'
 import { LruCache } from '../../utils/lru-cache'
 import {
   addonRootOf,
@@ -390,14 +391,9 @@ function confirmDeleteOld(): void {
 async function performDeleteOld(): Promise<void> {
   deleting.value = true
   try {
-    const result = (await api.fs.deleteFilesDetailed([...oldSelected.value])) as {
-      path: string
-      ok: boolean
-      missing?: boolean
-      reason?: string
-    }[]
-    const removedPaths = result.filter((row) => row.ok || row.missing).map((row) => row.path)
-    const failed = result.filter((row) => !row.ok && !row.missing)
+    const result = await api.fs.deleteFilesDetailed([...oldSelected.value])
+    const removedPaths = trashRemovedPaths(result)
+    const failed = trashFailedPaths(result)
     await forgetPackagesByPath(removedPaths)
     if (failed.length > 0) {
       message.error(
@@ -762,14 +758,9 @@ async function confirmUnusedDelete(): Promise<void> {
   if (unusedSelected.value.length === 0) return
   unusedDeleting.value = true
   try {
-    const result = (await api.fs.deleteFilesDetailed([...unusedSelected.value])) as {
-      path: string
-      ok: boolean
-      missing?: boolean
-      reason?: string
-    }[]
-    const removed = result.filter((row) => row.ok || row.missing).map((row) => row.path)
-    const failed = result.filter((row) => !row.ok && !row.missing)
+    const result = await api.fs.deleteFilesDetailed([...unusedSelected.value])
+    const removed = trashRemovedPaths(result)
+    const failed = trashFailedPaths(result)
     await forgetPackagesByPath(removed)
     showUnusedDelete.value = false
     unusedSelected.value = []
@@ -892,11 +883,8 @@ async function openUnusedDrawer(row: UnusedPackageEntry): Promise<void> {
 
 async function deleteFromUnusedDrawer(row: DrawerVarRow): Promise<void> {
   try {
-    const result = (await api.fs.deleteFilesDetailed([row.filePath])) as {
-      ok: boolean
-      missing?: boolean
-    }[]
-    if (result.some((entry) => entry.ok || entry.missing)) {
+    const result = await api.fs.deleteFilesDetailed([row.filePath])
+    if (trashRemovedPaths(result).length > 0) {
       await forgetPackagesByPath([row.filePath])
       unusedDrawerOpen.value = false
       await loadUnused()
@@ -2021,14 +2009,9 @@ function confirmDelete(): void {
     onPositiveClick: async () => {
       deleting.value = true
       try {
-        const results = (await api.fs.deleteFilesDetailed(paths)) as {
-          path: string
-          ok: boolean
-          missing?: boolean
-          reason?: string
-        }[]
-        const removed = results.filter((item) => item.ok || item.missing).map((item) => item.path)
-        const failed = results.filter((item) => !item.ok && !item.missing)
+        const results = await api.fs.deleteFilesDetailed(paths)
+        const removed = trashRemovedPaths(results)
+        const failed = trashFailedPaths(results)
         libraryStore.applyDeletion(removed)
         selectedIds.value = []
         expandedIds.value = []

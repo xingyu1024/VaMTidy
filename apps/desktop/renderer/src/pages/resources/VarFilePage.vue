@@ -36,6 +36,7 @@ import { api } from '../../api'
 import { LruCache } from '../../utils/lru-cache'
 import { mapConcurrent } from '../../utils/concurrency'
 import { joinRoot } from '../../utils/path'
+import { trashFailedPaths, trashRemovedPaths } from '../../utils/trash'
 import { STORE_KEY, type VarPackageInfo } from '@vamtidy/contracts'
 import {
   VAR_CATEGORY_COLORS,
@@ -752,14 +753,9 @@ async function runDelete(): Promise<void> {
     message.info(t('pages.varfile.toolbar.deleteNothing'))
     return
   }
-  const results = (await api.fs.deleteFilesDetailed(paths)) as {
-    path: string
-    ok: boolean
-    missing?: boolean
-    reason?: string
-  }[]
-  const removed = new Set(results.filter((row) => row.ok || row.missing).map((row) => row.path))
-  const failed = results.filter((row) => !row.ok && !row.missing).length
+  const results = await api.fs.deleteFilesDetailed(paths)
+  const removed = new Set(trashRemovedPaths(results))
+  const failed = trashFailedPaths(results).length
   packages.value = packages.value.filter((pkg) => !removed.has(pkg.filePath))
   selected.value = new Set()
   showDelete.value = false
@@ -1182,11 +1178,8 @@ async function loadDrawerDeps(): Promise<void> {
 
 async function deleteFromDrawer(row: VarRow): Promise<void> {
   try {
-    const result = (await api.fs.deleteFilesDetailed([row.filePath])) as {
-      ok: boolean
-      missing?: boolean
-    }[]
-    const done = result.some((entry) => entry.ok || entry.missing)
+    const result = await api.fs.deleteFilesDetailed([row.filePath])
+    const done = trashRemovedPaths(result).length > 0
     if (done) {
       packages.value = packages.value.filter((pkg) => pkg.filePath !== row.filePath)
       drawerOpen.value = false

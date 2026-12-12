@@ -2083,3 +2083,30 @@ hover tooltip 显示操作名，删除走 `NDialog` 二次确认，只剩一条�
 （高级筛选三类偏好、清除全部筛选、导出目标路径 + 开始复制）；
 `frontend-layout.spec.ts` 2 条按默认信息视图更新；实测弹窗尺寸与实测表一致
 （高级筛选 520×327、导出 480×393、设置到 450、批量删除 500×263、优先级 600×243）。
+
+## D-67 所有删除改走系统回收站，预设连带同名缩略图（2026-12-12）
+
+**原版取证**（`main.pretty.js`）：
+- `FsService.moveToTrash`（`4106-4122`）：`existsSync` 为假返回 `false`，否则 `shell.trashItem`，
+  失败 `catch` 后返回 `false`；
+- `FsService.moveFilesToTrash`（`4123-4185`）：逐项 `{path, success, error}`，
+  不存在记 `error: '文件不存在'`，失败文案含 `space/disk/storage` 时 warn `回收站可能空间不足`，
+  返回 `{success: failureCount === 0, results, successCount, failureCount}`；
+- `fs.deleteFile`（`12647-12651`）返回布尔；`fs.deleteFiles`（`12653-12675`）返回
+  「是否全部成功」布尔；`fs.deleteFilesDetailed`（`12676-12680`）返回完整批次对象；
+- `PresetService.deletePreset`（`7763-7777`）+ `getCompanionImagePaths`（`7753-7762`）：
+  `.vap` 主体与同名 `.jpg/.jpeg/.png` 全部 `moveToTrash`，任一缩略图失败整体 `false`。
+
+**本仓落地**：
+1. `services/fs-transfer` 新增 `trashFile` / `trashFileResult` / `trashFiles` /
+   `companionImagePaths` / `trashPresetFiles`，`trashItem` 由主进程注入（模块仍零 electron 依赖）。
+2. `fs.deleteFile` → 布尔；`fs.deleteFiles` → 布尔（全部成功）；
+   `fs.deleteFilesDetailed` → `{success, results[{path, success, error?}], successCount, failureCount}`。
+   `TRASH_MISSING_ERROR = '文件不存在'` 进 `packages/contracts`，渲染层据此区分「已消失」与「失败」。
+3. `preset.delete` 改布尔（全部成功），主体 + 同名缩略图一起进回收站；渲染层逐文件调用并计数。
+4. 所有删除确认文案由「此操作不可撤销」改为「移至回收站，可恢复」；失败文案补
+   「回收站空间不足 / 文件被占用」。`fs-transfer` 单测新增 10 条覆盖成功 / 不存在 /
+   `trashItem` 抛错 / 批量部分成功 / 空批次 / 缩略图命中与失败。
+
+**刻意差异**：`fs.deleteFiles` 的返回结构按原版主进程实测取布尔（审计文档写作对象，
+以反混淆源码为准）；库根守卫仍在回收站调用之前，越界路径直接记失败、不触碰磁盘。

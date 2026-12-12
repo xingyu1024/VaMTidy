@@ -3,10 +3,16 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  TRASH_MISSING_ERROR,
+  companionImagePaths,
   copyFileAbortable,
   moveFileAbortable,
   removeFileIfExists,
-  type TransferDeps
+  trashFile,
+  trashFiles,
+  trashPresetFiles,
+  type TransferDeps,
+  type TrashDeps
 } from '../../main/services/fs-transfer'
 
 const tempDirs: string[] = []
@@ -147,5 +153,106 @@ describe('删除语义', () => {
   it('不存在返回 false，而不是谎报已删', async () => {
     const dir = tempDir()
     await expect(removeFileIfExists(join(dir, 'nope.var'))).resolves.toBe(false)
+  })
+})
+
+/** 回收站假实现：`failures` 里的路径抛错，其余记录成功。 */
+function trashDeps(existing: string[], failures: string[] = []) {
+  const trashed: string[] = []
+  const deps: TrashDeps = {
+    pathExists: async (target) => existing.includes(target),
+    trashItem: async (target) => {
+      if (failures.includes(target)) throw new Error('回收站空间不足')
+      trashed.push(target)
+    }
+  }
+  return { deps, trashed }
+}
+
+describe('回收站删除', () => {
+  it('存在的文件进回收站并返回 true', async () => {
+    const { deps, trashed } = trashDeps(['C:/lib/a.var'])
+    await expect(trashFile('C:/lib/a.var', deps)).resolves.toBe(true)
+    expect(trashed).toEqual(['C:/lib/a.var'])
+  })
+
+  it('不存在的文件返回 false，不调 trashItem', async () => {
+    const { deps, trashed } = trashDeps([])
+    await expect(trashFile('C:/lib/gone.var', deps)).resolves.toBe(false)
+    expect(trashed).toEqual([])
+  })
+
+  it('trashItem 抛错时不向上抛，只返回 false', async () => {
+    const { deps } = trashDeps(['C:/lib/locked.var'], ['C:/lib/locked.var'])
+    await expect(trashFile('C:/lib/locked.var', deps)).resolves.toBe(false)
+  })
+
+  it('批量：部分成功时 success 为 false，逐项计数与错误齐全', async () => {
+    const { deps, trashed } = trashDeps(
+      ['C:/lib/a.var', 'C:/lib/b.var', 'C:/lib/c.var'],
+      ['C:/lib/b.var']
+    )
+    const result = await trashFiles(
+      ['C:/lib/a.var', 'C:/lib/b.var', 'C:/lib/missing.var', 'C:/lib/c.var'],
+      deps
+    )
+    expect(result.success).toBe(false)
+    expect(result.successCount).toBe(2)
+    expect(result.failureCount).toBe(2)
+    expect(result.results.map((item) => item.path)).toEqual([
+      'C:/lib/a.var',
+      'C:/lib/b.var',
+      'C:/lib/missing.var',
+      'C:/lib/c.var'
+    ])
+    expect(result.results[1]).toMatchObject({ success: false, error: '回收站空间不足' })
+    expect(result.results[2]).toMatchObject({ success: false, error: TRASH_MISSING_ERROR })
+    expect(trashed).toEqual(['C:/lib/a.var', 'C:/lib/c.var'])
+  })
+
+  it('批量：全部成功时 success 为 true', async () => {
+    const { deps } = trashDeps(['C:/lib/a.var', 'C:/lib/b.var'])
+    const result = await trashFiles(['C:/lib/a.var', 'C:/lib/b.var'], deps)
+    expect(result).toMatchObject({ success: true, successCount: 2, failureCount: 0 })
+  })
+
+  it('空批次视为成功（原版 failureCount === 0）', async () => {
+    const { deps } = trashDeps([])
+    const result = await trashFiles([], deps)
+    expect(result).toMatchObject({ success: true, successCount: 0, failureCount: 0, results: [] })
+  })
+})
+
+describe('预设回收站删除（含同名缩略图）', () => {
+  const dir = join('C:', 'Saves')
+  const preset = join(dir, 'a.vap')
+  const jpg = join(dir, 'a.jpg')
+  const png = join(dir, 'a.png')
+
+  it('只收集实际存在的 .jpg/.jpeg/.png', async () => {
+    const existing = [jpg, png, join(dir, 'a.webp')]
+    const found = await companionImagePaths(preset, async (target) => existing.includes(target))
+    expect(found).toEqual([jpg, png])
+  })
+
+  it('主体与缩略图一起进回收站', async () => {
+    const existing = [preset, jpg, png]
+    const { deps, trashed } = trashDeps(existing)
+    await expect(trashPresetFiles(preset, deps)).resolves.toBe(true)
+    expect(trashed).toEqual(existing)
+  })
+
+  it('缩略图失败时整体 false，但主体已经进回收站', async () => {
+    const existing = [preset, jpg]
+    const { deps, trashed } = trashDeps(existing, [jpg])
+    await expect(trashPresetFiles(preset, deps)).resolves.toBe(false)
+    expect(trashed).toEqual([preset])
+  })
+
+  it('主体已不存在不算失败，缩略图仍会被清理', async () => {
+    const existing = [jpg]
+    const { deps, trashed } = trashDeps(existing)
+    await expect(trashPresetFiles(preset, deps)).resolves.toBe(true)
+    expect(trashed).toEqual([jpg])
   })
 })

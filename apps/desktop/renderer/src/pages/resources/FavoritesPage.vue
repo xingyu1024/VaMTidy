@@ -181,8 +181,12 @@ async function deleteSelected(): Promise<void> {
   if (selected.value.size === 0) return
   const paths = [...selected.value]
   try {
-    await api.fs.deleteFiles(paths)
-    message.success(t('pages.favorites.deleted', { n: paths.length }))
+    const ok = await api.fs.deleteFiles(paths)
+    if (!ok) {
+      message.warning(t('pages.favorites.deletePartial'))
+    } else {
+      message.success(t('pages.favorites.deleted', { n: paths.length }))
+    }
     selected.value = new Set()
     managing.value = false
     await load()

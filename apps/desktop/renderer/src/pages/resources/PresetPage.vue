@@ -780,20 +780,19 @@ function deleteSelected(): void {
     onPositiveClick: async () => {
       busy.value = 'delete'
       try {
-        const result = await api.preset.delete(paths)
-        if (!result) {
-          message.error(t('pages.preset.deleteFailed'))
-          return false
+        // 原版逐个删除并计数：主体 + 同名缩略图一起进回收站。
+        const removed = new Set<string>()
+        let failed = 0
+        for (const path of paths) {
+          if (await api.preset.delete(path)) removed.add(path)
+          else failed += 1
         }
-        const removed = new Set(paths)
         rows.value = rows.value.filter((row) => !removed.has(row.id))
         selectedIds.value = []
-        if (result.deleted < result.total) {
-          message.warning(
-            t('pages.preset.deletePartial', { deleted: result.deleted, total: result.total })
-          )
+        if (failed > 0) {
+          message.warning(t('pages.preset.deletePartial', { deleted: removed.size, failed }))
         } else {
-          message.success(t('pages.preset.deleteDone', { n: result.deleted }))
+          message.success(t('pages.preset.deleteDone', { n: removed.size }))
         }
         return true
       } catch (error) {

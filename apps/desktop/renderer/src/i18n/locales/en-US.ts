@@ -545,7 +545,7 @@ export default {
       drawerCopyToDone: 'Copied {name}',
       drawerCopyToSame: 'Target folder is the same as the source; skipped',
       drawerDeleted: 'VAR deleted',
-      drawerDeleteConfirm: 'Delete {name}? This cannot be undone.',
+      drawerDeleteConfirm: 'Move {name} to the Recycle Bin? It can be restored from there.',
       openLocation: 'Open location',
       selectAll: 'Select all',
       clearSelection: 'Clear selection',
@@ -684,9 +684,10 @@ export default {
         batchDelete: 'Delete selected',
         deleteDialogTitle: 'Confirm batch delete',
         deleteTitle: 'Delete VARs',
-        deleteConfirm: '{n} VAR files ({size}) will be deleted. This cannot be undone.',
-        deleteDone: 'Deleted {n} VARs',
-        deletePartial: 'Deleted {deleted}; {failed} failed',
+        deleteConfirm:
+          '{n} VAR files ({size}) will be moved to the Recycle Bin and can be restored.',
+        deleteDone: 'Moved {n} VARs to the Recycle Bin',
+        deletePartial: 'Moved {deleted} to the Recycle Bin; {failed} failed',
         deleteEmpty: 'Select VARs to delete first',
         noThumb: 'No thumbnail',
         requiredByCount: '{n} presets',
@@ -1648,10 +1649,11 @@ export default {
       scanPartial: 'Scan finished, but {n} folders or files could not be read',
       skippedSymlinks:
         'Skipped {n} symlinked folders; symlinked files count toward statistics but are excluded from deletion',
-      deleteSuccess: 'Deleted {deleted} files',
-      deletePartial: 'Deleted {deleted} files; {failed} failed',
+      deleteSuccess: 'Moved {deleted} files to the Recycle Bin',
+      deletePartial: 'Moved {deleted} files to the Recycle Bin; {failed} failed',
       confirmDeleteTitle: 'Confirm deletion',
-      confirmDeleteBody: '{files} files ({size}) will be deleted. This cannot be undone.',
+      confirmDeleteBody:
+        '{files} files ({size}) will be moved to the Recycle Bin and can be restored.',
       batch: {
         run: 'Compare all',
         cancel: 'Cancel',
@@ -1707,10 +1709,12 @@ export default {
       exportDepsPartial: 'Some dependency packages failed to copy',
       exportDepsFailed: 'Dependency copy failed: {reason}',
       exportNoDeps: 'No installed dependency packages for the selected presets',
-      deleteFailed: 'Delete failed: file is locked or outside the library root',
-      deleteConfirm: 'Delete {n} preset files? This cannot be undone.',
-      deleteDone: 'Deleted {n} presets',
-      deletePartial: 'Deleted {deleted} of {total}',
+      deleteFailed:
+        'Delete failed: file is locked, the Recycle Bin is full, or the path is outside the library root',
+      deleteConfirm:
+        '{n} preset files (with companion thumbnails) will be moved to the Recycle Bin and can be restored.',
+      deleteDone: 'Moved {n} presets to the Recycle Bin',
+      deletePartial: 'Moved {deleted} to the Recycle Bin; {failed} failed',
 
       copyPreset: 'Copy preset',
       myPresets: 'My presets',
@@ -1805,6 +1809,8 @@ export default {
       jumpTo: 'Go to',
       deleteHint: 'Deleting .fav / .hide reference files does not delete the VAR itself.',
       deleted: 'Deleted {n} reference files',
+      deletePartial:
+        'Some reference files could not be deleted (locked or the Recycle Bin is full)',
       emptyHint:
         'After you favorite or hide packages inside VaM, the matching .fav / .hide files appear here.'
     },

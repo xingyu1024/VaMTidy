@@ -1,8 +1,8 @@
 import { createReadStream, createWriteStream } from 'node:fs'
-import { rename, rm, stat, unlink } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { access, rename, rm, stat, unlink } from 'node:fs/promises'
+import { basename, dirname, extname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { AppError, ERROR_CODE } from '@vamtidy/contracts'
+import { AppError, ERROR_CODE, TRASH_MISSING_ERROR } from '@vamtidy/contracts'
 
 /**
  * 文件复制 / 移动 —— 无 electron 依赖，可单测。
@@ -107,4 +107,110 @@ export async function shouldOverwrite(target: string, sourceMtime: number): Prom
   } catch {
     return true
   }
+}
+
+/* ------------------------------------------------------------------ *
+ * 回收站
+ *
+ * 对齐 1.2.2 `FsService.moveToTrash` / `moveFilesToTrash`：删除一律进
+ * 系统回收站，可恢复。`trashItem` 由主进程注入（本模块零 electron 依赖），
+ * 单测直接给假实现。
+ * ------------------------------------------------------------------ */
+
+export { TRASH_MISSING_ERROR }
+
+export interface TrashDeps {
+  /** `shell.trashItem`。 */
+  trashItem: (target: string) => Promise<void>
+  /** 存在性判断；默认 `access`。 */
+  pathExists?: (target: string) => Promise<boolean>
+}
+
+export interface TrashItemResult {
+  path: string
+  success: boolean
+  error?: string
+}
+
+export interface TrashBatchResult {
+  success: boolean
+  results: TrashItemResult[]
+  successCount: number
+  failureCount: number
+}
+
+async function defaultPathExists(target: string): Promise<boolean> {
+  try {
+    await access(target)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 单个文件进回收站；不存在或失败返回 `false`，不抛错（原版语义）。 */
+export async function trashFileResult(target: string, deps: TrashDeps): Promise<TrashItemResult> {
+  const exists = deps.pathExists ?? defaultPathExists
+  try {
+    if (!(await exists(target))) return { path: target, success: false, error: TRASH_MISSING_ERROR }
+    await deps.trashItem(target)
+    return { path: target, success: true }
+  } catch (error) {
+    return {
+      path: target,
+      success: false,
+      error: error instanceof Error ? error.message : String(error)
+    }
+  }
+}
+
+/** 单个文件进回收站；成功 `true`。 */
+export async function trashFile(target: string, deps: TrashDeps): Promise<boolean> {
+  return (await trashFileResult(target, deps)).success
+}
+
+/**
+ * 批量进回收站（顺序执行，保持原版逐项结果）。
+ * `success` 表示**全部**成功，与 `moveFilesToTrash` 一致。
+ */
+export async function trashFiles(targets: string[], deps: TrashDeps): Promise<TrashBatchResult> {
+  const results: TrashItemResult[] = []
+  let successCount = 0
+  let failureCount = 0
+  for (const target of targets) {
+    const result = await trashFileResult(target, deps)
+    results.push(result)
+    if (result.success) successCount += 1
+    else failureCount += 1
+  }
+  return { success: failureCount === 0, results, successCount, failureCount }
+}
+
+/** 预设同名缩略图（`.jpg` / `.jpeg` / `.png`），只返回实际存在的。 */
+export async function companionImagePaths(
+  target: string,
+  pathExists: (target: string) => Promise<boolean> = defaultPathExists
+): Promise<string[]> {
+  const stem = basename(target, extname(target))
+  const dir = dirname(target)
+  const found: string[] = []
+  for (const ext of ['.jpg', '.jpeg', '.png']) {
+    const candidate = join(dir, `${stem}${ext}`)
+    if (await pathExists(candidate)) found.push(candidate)
+  }
+  return found
+}
+
+/**
+ * 预设删除：主体 + 同名缩略图全部进回收站（1.2.2 `PresetService.deletePreset`）。
+ * 主体不存在不算失败；任一缩略图失败则整体 `false`。
+ */
+export async function trashPresetFiles(target: string, deps: TrashDeps): Promise<boolean> {
+  const exists = deps.pathExists ?? defaultPathExists
+  let ok = true
+  if (await exists(target)) ok = await trashFile(target, deps)
+  for (const companion of await companionImagePaths(target, exists)) {
+    if (!(await trashFile(companion, deps))) ok = false
+  }
+  return ok
 }
