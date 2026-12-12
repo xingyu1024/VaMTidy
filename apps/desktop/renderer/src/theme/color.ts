@@ -128,14 +128,14 @@ export const DEFAULT_PRIMARY = '#FF7692'
 
 /** 主题页预设色板（原版 1.2.2 实测 10 色，顺序与色值照搬）。 */
 export const PRESET_PRIMARY_COLORS: readonly { key: string; color: string }[] = [
-  { key: 'rose', color: '#FF7692' },
-  { key: 'orange', color: '#FF8F1F' },
-  { key: 'blue', color: '#18A0FB' },
-  { key: 'teal', color: '#00D4AA' },
+  { key: 'sakura', color: '#FF7692' },
+  { key: 'vigor', color: '#FF8F1F' },
+  { key: 'sky', color: '#18A0FB' },
+  { key: 'mint', color: '#00D4AA' },
   { key: 'violet', color: '#8B5CF6' },
-  { key: 'red', color: '#EF4444' },
-  { key: 'blue2', color: '#3B82F6' },
-  { key: 'green', color: '#10B981' },
-  { key: 'amber', color: '#F59E0B' },
+  { key: 'sunset', color: '#EF4444' },
+  { key: 'tech', color: '#3B82F6' },
+  { key: 'forest', color: '#10B981' },
+  { key: 'gold', color: '#F59E0B' },
   { key: 'cyan', color: '#06B6D4' }
 ]

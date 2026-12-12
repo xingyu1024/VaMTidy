@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onMounted, ref, watch } from 'vue'
+import { computed, h, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -31,7 +31,7 @@ import AppIcon from '../../components/common/AppIcon.vue'
 import CollectionPickerModal from '../../components/collection/CollectionPickerModal.vue'
 import PresetSelectModal from '../../components/preset/PresetSelectModal.vue'
 import VarDetailDrawer from '../../components/var/VarDetailDrawer.vue'
-import { useAppStore } from '../../stores/app'
+import { PACKAGE_SYNC_TASK_ID, useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import { LruCache } from '../../utils/lru-cache'
 import { mapConcurrent } from '../../utils/concurrency'
@@ -221,6 +221,13 @@ const filtered = computed(() => {
 
 // 左侧资源库目录树（原版 varfile 左栏）：按 AddonPackages 下相对目录聚合。
 const dirFilter = ref('')
+/** 点目录树：清空选中、关闭详情抽屉、页码归 1（原版同口径）。 */
+function selectDir(path: string): void {
+  dirFilter.value = path
+  selected.value = new Set()
+  drawerOpen.value = false
+  page.value = 1
+}
 const addonDir = computed(() =>
   appStore.activeGameRoot
     ? `${appStore.activeGameRoot.replace(/[\\/]+$/, '').replace(/\\/g, '/')}/AddonPackages`
@@ -1301,6 +1308,41 @@ async function scan(force = false): Promise<void> {
 }
 
 /** 进页面就加载：原版是列表页，不该要求用户先点「刷新」。 */
+/** 包同步期间每 2 秒刷新一次索引（原版 `AUTO_REFRESH_INTERVAL = 2e3`）。 */
+const AUTO_REFRESH_INTERVAL = 2000
+let autoRefreshTimer: ReturnType<typeof setInterval> | null = null
+
+function stopAutoRefresh(): void {
+  if (autoRefreshTimer) clearInterval(autoRefreshTimer)
+  autoRefreshTimer = null
+}
+
+function startAutoRefresh(): void {
+  if (autoRefreshTimer) return
+  autoRefreshTimer = setInterval(() => {
+    const root = appStore.activeGameRoot
+    if (!root) return
+    void queryPackages(root)
+      .then((records) => {
+        packages.value = records.map(toPackageInfo)
+      })
+      .catch(() => undefined)
+  }, AUTO_REFRESH_INTERVAL)
+}
+
+watch(
+  () =>
+    appStore.backgroundTasks.some(
+      (task) => task.id === PACKAGE_SYNC_TASK_ID && task.status === 'running'
+    ),
+  (running) => {
+    if (running) startAutoRefresh()
+    else stopAutoRefresh()
+  }
+)
+
+onUnmounted(stopAutoRefresh)
+
 onMounted(() => {
   // 统计页「查看全部异常包 →」：`/resources/varfile?filterAbnormal=true`
   const abnormalQuery = route.query.filterAbnormal
@@ -1345,7 +1387,7 @@ watch(
             type="button"
             class="var-page__tree-item var-page__tree-item--root"
             :class="{ 'var-page__tree-item--active': dirFilter === '' }"
-            @click="dirFilter = ''"
+            @click="selectDir('')"
           >
             <span class="var-page__tree-label">{{ t('pages.varfile.allDirs') }}</span>
           </button>
@@ -1355,7 +1397,7 @@ watch(
             type="button"
             class="var-page__tree-item"
             :class="{ 'var-page__tree-item--active': dirFilter === '__addon__' }"
-            @click="dirFilter = ''"
+            @click="selectDir('')"
           >
             <span
               class="var-page__tree-caret"
@@ -1379,7 +1421,7 @@ watch(
               :class="{ 'var-page__tree-item--active': dirFilter === node.path }"
               :style="{ paddingLeft: `${24 + node.depth * 24}px` }"
               :title="node.path"
-              @click="dirFilter = node.path"
+              @click="selectDir(node.path)"
             >
               <!-- 原版目录树：有子目录的节点左侧一个可点的三角，折叠后隐藏子孙 -->
               <span

@@ -1658,6 +1658,8 @@ export default {
       hashing: '正在比对重复包哈希',
       typeIdentical: '内容相同',
       typeConflict: '内容冲突',
+      duplicateSummary:
+        '共 {groups} 组重复，涉及 {files} 个文件（完全相同 {identical} · 部分差异 {conflict}）',
       scanPartial: '扫描完成，但有 {n} 个目录或文件无法读取',
       skippedSymlinks: '已跳过 {n} 个软链接目录；软链接文件仅计入统计，不参与删除',
       deleteSuccess: '已将 {deleted} 个文件移至回收站',
@@ -1750,6 +1752,10 @@ export default {
       typeGeneral: '通用预设',
       onlyMissing: '仅看缺失依赖',
       sortCreated: '创建时间',
+      sortDependencies: '依赖数量',
+      clearFilters: '清除筛选',
+      menuDetail: '查看详情',
+      menuDelete: '删除',
       gameDir: '游戏目录',
       rescan: '重新扫描',
       rescanAll: '完全重新扫描',
@@ -1905,7 +1911,19 @@ export default {
       primaryColor: '主色',
       primaryColorHint: '主色用于按钮、选中态与强调元素；悬停与按下色自动派生。',
       presetColors: '预设配色',
-      preview: '预览'
+      preview: '预览',
+      presets: {
+        sakura: { name: '樱花', description: '柔和粉色，适合日常使用' },
+        vigor: { name: '活力', description: '温暖橙色，醒目有能量' },
+        sky: { name: '天空', description: '清爽蓝色，开阔安静' },
+        mint: { name: '薄荷', description: '清新青色，轻盈透气' },
+        violet: { name: '紫罗兰', description: '优雅紫色，个性鲜明' },
+        sunset: { name: '晚霞', description: '炽烈红色，强调对比' },
+        tech: { name: '科技', description: '冷调蓝色，理性克制' },
+        forest: { name: '森林', description: '沉静绿色，舒缓自然' },
+        gold: { name: '流金', description: '温暖金色，精致质感' },
+        cyan: { name: '青碧', description: '明亮青色，清爽醒目' }
+      }
     },
     about: {
       title: '关于',

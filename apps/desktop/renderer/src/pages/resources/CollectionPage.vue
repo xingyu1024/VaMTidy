@@ -181,14 +181,19 @@ function toggleSelect(id: string): void {
   selected.value = next
 }
 
-/** 原版「全选」按当前可见（搜索过滤后）合集勾选。 */
+/** 原版「全选」按当前可见（搜索过滤后）合集勾选；系统内置合集不可选。 */
 function selectAll(): void {
-  selected.value = new Set(collections.value.map((item) => item.id))
+  selected.value = new Set(
+    collections.value.filter((item) => !isSystem(item)).map((item) => item.id)
+  )
 }
 
 function invertSelection(): void {
   const next = new Set<string>()
-  for (const item of collections.value) if (!selected.value.has(item.id)) next.add(item.id)
+  for (const item of collections.value) {
+    if (isSystem(item)) continue
+    if (!selected.value.has(item.id)) next.add(item.id)
+  }
   selected.value = next
 }
 
@@ -253,6 +258,7 @@ async function saveEdit(): Promise<void> {
 }
 
 async function deleteCollection(collection: CollectionView): Promise<void> {
+  if (isSystem(collection)) return
   collections.value = collections.value.filter((item) => item.id !== collection.id)
   selected.value.delete(collection.id)
   await persist()
@@ -289,7 +295,7 @@ function openBatchMove(): void {
 
 async function applyBatchMove(): Promise<void> {
   for (const item of collections.value) {
-    if (!selected.value.has(item.id)) continue
+    if (!selected.value.has(item.id) || isSystem(item)) continue
     item.groupId = batchTarget.value
     item.updatedAt = Date.now()
   }
@@ -301,7 +307,10 @@ async function applyBatchMove(): Promise<void> {
 
 async function batchDelete(): Promise<void> {
   if (selected.value.size === 0) return
-  collections.value = collections.value.filter((item) => !selected.value.has(item.id))
+  // 系统内置合集永不被批量删除：即便选择集里混入了旧状态也在此兜底
+  collections.value = collections.value.filter(
+    (item) => !selected.value.has(item.id) || isSystem(item)
+  )
   selected.value = new Set()
   await persist()
   message.success(t('pages.collection.deleted'))

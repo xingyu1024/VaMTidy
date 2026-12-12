@@ -120,7 +120,10 @@ function resetDefault(): void {
                     >
                   </button>
                 </template>
-                {{ item.key }} · {{ item.color }}
+                <strong>{{ t(`pages.theme.presets.${item.key}.name`) }}</strong>
+                · {{ item.color }}
+                <br />
+                {{ t(`pages.theme.presets.${item.key}.description`) }}
               </NTooltip>
             </div>
           </div>

@@ -1687,6 +1687,8 @@ export default {
       hashing: 'Comparing duplicate package hashes',
       typeIdentical: 'Identical',
       typeConflict: 'Conflict',
+      duplicateSummary:
+        '{groups} duplicate groups, {files} files (identical {identical} · partial differences {conflict})',
       scanPartial: 'Scan finished, but {n} folders or files could not be read',
       skippedSymlinks:
         'Skipped {n} symlinked folders; symlinked files count toward statistics but are excluded from deletion',
@@ -1784,6 +1786,10 @@ export default {
       typeGeneral: 'General',
       onlyMissing: 'Missing dependencies only',
       sortCreated: 'Created',
+      sortDependencies: 'Dependency count',
+      clearFilters: 'Clear filters',
+      menuDetail: 'View details',
+      menuDelete: 'Delete',
       gameDir: 'Game folder',
       rescan: 'Rescan',
       rescanAll: 'Full rescan',
@@ -1944,7 +1950,19 @@ export default {
       primaryColorHint:
         'Accent color drives buttons, selection and emphasis. Hover and pressed shades are derived automatically.',
       presetColors: 'Preset colors',
-      preview: 'Preview'
+      preview: 'Preview',
+      presets: {
+        sakura: { name: 'Sakura', description: 'Soft pink for everyday use' },
+        vigor: { name: 'Vigor', description: 'Warm orange, bold and energetic' },
+        sky: { name: 'Sky', description: 'Crisp blue, open and calm' },
+        mint: { name: 'Mint', description: 'Fresh teal, light and airy' },
+        violet: { name: 'Violet', description: 'Elegant purple with character' },
+        sunset: { name: 'Sunset', description: 'Intense red for strong contrast' },
+        tech: { name: 'Tech', description: 'Cool blue, rational and restrained' },
+        forest: { name: 'Forest', description: 'Quiet green, calm and natural' },
+        gold: { name: 'Gold', description: 'Warm gold with a refined feel' },
+        cyan: { name: 'Cyan', description: 'Bright cyan, fresh and striking' }
+      }
     },
     about: {
       title: 'About',
