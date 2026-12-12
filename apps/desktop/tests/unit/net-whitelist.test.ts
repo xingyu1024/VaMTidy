@@ -13,6 +13,7 @@ describe('网络白名单', () => {
   it('允许 VaM Hub、GitHub API 与 Hub 下载 CDN', () => {
     expect(isHostAllowed('https://hub.virtamate.com/citizenx/api.php')).toBe(true)
     expect(isHostAllowed('https://api.github.com/repos/x/y/releases/latest')).toBe(true)
+    expect(isHostAllowed('https://github.com/owner/repo/releases/latest')).toBe(true)
     expect(
       isHostAllowed('https://1424104733.rsc.cdn77.org/internal_data/attachments/26/x.data')
     ).toBe(true)
@@ -62,8 +63,8 @@ describe('网络白名单', () => {
     expect(() => assertHostAllowed('https://api.github.com/x', 'DELETE')).toThrow(AppError)
   })
 
-  it('白名单只有三个主机，防止无意扩大', () => {
-    expect(ALLOWED_HOSTS).toHaveLength(3)
+  it('白名单只有四个主机，防止无意扩大', () => {
+    expect(ALLOWED_HOSTS).toHaveLength(4)
   })
 })
 
@@ -113,6 +114,6 @@ describe('运行时白名单（LLM 自建端点）', () => {
 
   it('内置主机清单不因运行时登记而增长', () => {
     registerRuntimeHost('https://anything.example')
-    expect(ALLOWED_HOSTS).toHaveLength(3)
+    expect(ALLOWED_HOSTS).toHaveLength(4)
   })
 })

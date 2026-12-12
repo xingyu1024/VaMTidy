@@ -2177,3 +2177,34 @@ hover tooltip 显示操作名，删除走 `NDialog` 二次确认，只剩一条�
    原版点卡直接开抽屉。其余抽屉交互与原版一致。
 2. 预设「补全依赖」只带 `missingList`（扫描时最多保留 200 个缺失包名）；
    超出部分仍按缺失计数显示，补全按前 200 个发起。
+
+## D-70 启动链：菜单守卫、Hello 两态与 bootstrap 三页动作（2026-12-12）
+
+**原版取证**：
+- `index-DEu1EM7a.pretty.js`：AppTopMenu / AppSider 首行
+  `if (menuDisabled.value) { $message.warning('请先等待当前任务完成后再进行其他操作'); return }`
+  （`176671`、`177681`）；`menuDisabled` 在方案自动更新期间置真（`index-yQD16VLr:13375/15942`）。
+- `index-4fm4w9uq.pretty.js`：Hello 无路径态（400 卡 + 插图 +「欢迎！请设置游戏路径」
+  +「选择路径」+「我还没有 VaM」）与已选态（NResult 成功 +「设置完成」+ 路径 +
+  非法时 NAlert「你选择的似乎并不是 VaM.exe，请确认游戏路径无误」+「重新选择」+
+  「完成向导」）；完成后 `checkNtfsAll` → `quickCreate` → `startInitialPackageSync`
+  → `router.push(loading)`。
+- `Recovery-rjGwXdGt`：520 卡「无法连接服务器」+「请切换线路后重试。」+
+  `选择线路` + `重试` + `退出`；`UpdateRequired-CXJrFhli`：「当前客户端不可用」+
+  `关闭程序` / `去下载`；`SecurityError-uNB78pg9`：「安全校验失败」+ `关闭程序`。
+
+**本仓落地**：
+1. `ShellLayout` 增加 `menuDisabled`：`backgroundTasks` 有 `running` 任务时，
+   顶栏/侧栏切页先弹「请先等待当前任务完成后再进行其他操作」并中止跳转。
+2. Hello 改两态：选目录后校验 `<root>/VaM.exe`，非法显示 NAlert 且「完成向导」禁用；
+   合法时「完成向导」写库根 → `quickCreateCommonFolders` → `startLibrarySync()`
+   （不 await）→ 进 `/loading`。「我还没有 VaM」打开 Hub 文档（白名单内）。
+3. 恢复页补线路选择（`netline.list`）、重试（`bootstrap.run`，带尝试次数）、退出
+   （`app.quit`）；更新页改「关闭程序 / 去下载」（拉 release 后打开页面）；
+   安全页只保留「关闭程序」。preload 暴露 `access.runBootstrap` / `netLines` /
+   `setNetLine`（通道早已存在，此前渲染层不可达）。
+4. 出站白名单新增 `github.com`（release 页面，仅用于「去下载」外链），
+   `ALLOWED_HOSTS` 3 → 4，`net-whitelist.test.ts` 同步更新。
+
+**刻意差异**：本仓 bootstrap 不连授权服务端，`bootstrap.run` 恒返回本地策略；
+恢复页的「重试」只验证本地策略并进入应用，不做服务端授权重试。

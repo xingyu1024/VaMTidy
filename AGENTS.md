@@ -47,7 +47,7 @@ apps/desktop/main/            主进程
   services/                   业务实现（门控替身、服饰、依赖、文件搬运…），可独立测试
     fs-transfer/              可中断复制 / 跨卷移动回退（零 electron 依赖，D-17）
     diff/                     VAR 差异对比（清单缓存取数 + 批量并发，D-21/D-22）
-  net/whitelist.ts            出站白名单（hub.virtamate.com / api.github.com / rsc.cdn77.org 下载 CDN）
+  net/whitelist.ts            出站白名单（hub.virtamate.com / api.github.com / github.com / rsc.cdn77.org 下载 CDN）
   store/                      electron-store 实例与键白名单
   util/path-guard.ts          写操作路径守卫（normalize + relative，禁前缀比较）
   log/                        按模块分域 logger
@@ -80,7 +80,7 @@ packages/contracts/           IPC 契约唯一事实源
 packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
   src/var-name.ts             VAR 文件名解析 / 格式化 / 版本比较
 
-docs/parity/deviations.md     与 1.2.2 的 69 条刻意差异及理由（D-01…D-69）
+docs/parity/deviations.md     与 1.2.2 的 70 条刻意差异及理由（D-01…D-70）
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
 docs/parity/capability-design.md   付费能力自研设计（P0–P8 已实现）
 docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单 O-1…O-10 全部落地）
@@ -309,6 +309,9 @@ pnpm dist:portable   # 便携版
   预设页补图片墙与 480 详情抽屉（依赖折叠/复制到/补全依赖/删除）、
   服饰页补 560 详情抽屉、收藏页与清理重复组接入 VAR 详情抽屉；
   包依赖下载统一走下载清单弹窗（方式/路径/I AGREE，D-69）。
+  启动链对齐（D-70）：顶栏/侧栏在后台任务运行期间禁止切页；Hello 两态
+  （校验 VaM.exe / 完成向导建常用文件夹并触发首次同步）；恢复页线路选择 + 重试/退出、
+  更新页关闭/去下载、安全页关闭。
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、

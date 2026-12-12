@@ -72,7 +72,11 @@ const api = {
     membershipStatus: () => invoke(CHANNEL.membershipGetStatus),
     sessionState: () => invoke(CHANNEL.sessionGetState),
     bootstrapPolicy: () => invoke(CHANNEL.bootstrapGetPolicy),
+    runBootstrap: (lineId?: string) => invoke(CHANNEL.bootstrapRun, lineId),
     authorizedRoutes: () => invoke(CHANNEL.bootstrapGetAuthorizedRouteIds),
+    netLines: () =>
+      invoke<{ id: string; label: string; url: string; available: boolean }[]>(CHANNEL.netlineList),
+    setNetLine: (lineId: string) => invoke(CHANNEL.netlineSet, lineId),
     presetGate: () => invoke(CHANNEL.gatePresetGet),
     statisticsGate: () => invoke(CHANNEL.gateStatisticsGet),
     clothingGate: () => invoke(CHANNEL.gateClothingGet)

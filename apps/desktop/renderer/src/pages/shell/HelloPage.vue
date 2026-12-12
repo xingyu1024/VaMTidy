@@ -1,35 +1,73 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NIcon, useMessage } from 'naive-ui'
+import { NAlert, NButton, NIcon, NResult, useMessage } from 'naive-ui'
 import { useRouter } from 'vue-router'
+import { SHELL_ROUTE } from '@vamtidy/contracts'
 import { useAppStore } from '../../stores/app'
+import { useStartStore } from '../../stores/start'
 import AppIcon from '../../components/common/AppIcon.vue'
 import { api } from '../../api'
+import { joinRoot } from '../../utils/path'
 
 /**
- * 首次启动引导（原版 hello）。
+ * 首次启动引导（原版 hello，两态）。
  *
- * 视觉照 1.2.2 实拍：柔和的主色光斑背景（两大圆 blur 400px）、
- * 居中白色/深色卡片、品牌标、欢迎标题、一行说明、主次两个按钮。
- * 原版此处还有插画与「我还没有 VaM」入口；插画是原版美术资源，
- * 本仓不复制，改用自绘图标占位（合规边界）。
+ * 1. 未选路径：400 卡 + 品牌标 + 插图 +「欢迎！请设置游戏路径」+
+ *    「选择路径」+「我还没有 VaM」（打开 VaM 文档）。
+ * 2. 已选路径：`NResult` 成功态 +「设置完成」+ 路径；不是 VaM.exe 时
+ *    `NAlert` 提示并只允许重新选择；「完成向导」写入库根、建常用文件夹、
+ *    触发首次索引同步后进入 loading。
  */
 
 const { t } = useI18n()
 const router = useRouter()
 const appStore = useAppStore()
+const startStore = useStartStore()
 const message = useMessage()
+
+const selectedRoot = ref('')
+const vamExists = ref(false)
+const checking = ref(false)
+const finishing = ref(false)
+
+const canFinish = computed(() => Boolean(selectedRoot.value) && vamExists.value)
 
 async function pickRoot(): Promise<void> {
   const picked = await api.path.selectFolder()
   if (typeof picked !== 'string' || !picked) return
-  await appStore.addGameRoot(picked)
-  message.success(t('bootstrap.helloAdded', { path: picked }))
-  await router.replace(appStore.defaultPathFor('launch'))
+  selectedRoot.value = picked
+  checking.value = true
+  try {
+    vamExists.value = Boolean(await api.fs.exists(joinRoot(picked, 'VaM.exe')))
+  } catch {
+    vamExists.value = false
+  } finally {
+    checking.value = false
+  }
+  if (!vamExists.value) message.warning(t('bootstrap.helloInvalid'))
 }
 
-async function skip(): Promise<void> {
-  await router.replace(appStore.defaultPathFor('launch'))
+async function openVamDocs(): Promise<void> {
+  await api.system.openUrl('https://hub.virtamate.com/').catch(() => undefined)
+}
+
+async function finish(): Promise<void> {
+  if (!canFinish.value || finishing.value) return
+  finishing.value = true
+  try {
+    await appStore.addGameRoot(selectedRoot.value)
+    await appStore.setActiveRoot(selectedRoot.value)
+    await startStore.quickCreateCommonFolders(selectedRoot.value).catch(() => undefined)
+    message.success(t('bootstrap.helloDone'))
+    // 原版 `startInitialPackageSync()`：不 await，loading 页随后进业务页。
+    void appStore.startLibrarySync()
+    await router.replace(`/${SHELL_ROUTE.loading}`)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    finishing.value = false
+  }
 }
 </script>
 
@@ -45,22 +83,46 @@ async function skip(): Promise<void> {
         <span class="hello__brand-text">VaMTidy</span>
       </div>
 
-      <div class="hello__art" aria-hidden="true">
-        <NIcon size="56"><AppIcon name="rocket" /></NIcon>
-      </div>
+      <template v-if="!selectedRoot">
+        <div class="hello__art" aria-hidden="true">
+          <NIcon size="56"><AppIcon name="rocket" /></NIcon>
+        </div>
 
-      <h1 class="hello__title">{{ t('bootstrap.helloTitle') }}</h1>
-      <p class="hello__hint">{{ t('bootstrap.helloHint') }}</p>
+        <h1 class="hello__title">{{ t('bootstrap.helloNoPathTitle') }}</h1>
+        <p class="hello__hint">{{ t('bootstrap.helloNoPathHint') }}</p>
 
-      <div class="hello__actions">
-        <NButton type="primary" @click="pickRoot">
-          <template #icon>
-            <NIcon><AppIcon name="folder" /></NIcon>
-          </template>
-          {{ t('bootstrap.selectRoot') }}
-        </NButton>
-        <NButton secondary @click="skip">{{ t('bootstrap.continueAnyway') }}</NButton>
-      </div>
+        <div class="hello__actions">
+          <NButton type="primary" @click="pickRoot">
+            <template #icon>
+              <NIcon><AppIcon name="folder" /></NIcon>
+            </template>
+            {{ t('bootstrap.helloSelectPath') }}
+          </NButton>
+          <NButton secondary :title="t('bootstrap.helloNoVamTooltip')" @click="openVamDocs">
+            {{ t('bootstrap.helloNoVam') }}
+          </NButton>
+        </div>
+      </template>
+
+      <template v-else>
+        <NResult
+          status="success"
+          :title="t('bootstrap.helloSelectedTitle')"
+          :description="selectedRoot"
+          class="hello__result"
+        />
+
+        <NAlert v-if="!checking && !vamExists" type="error" :bordered="false" class="hello__alert">
+          {{ t('bootstrap.helloInvalid') }}
+        </NAlert>
+
+        <div class="hello__actions">
+          <NButton secondary @click="pickRoot">{{ t('bootstrap.helloReselect') }}</NButton>
+          <NButton type="primary" :disabled="!canFinish" :loading="finishing" @click="finish">
+            {{ t('bootstrap.helloFinish') }}
+          </NButton>
+        </div>
+      </template>
     </div>
   </div>
 </template>
@@ -105,7 +167,7 @@ async function skip(): Promise<void> {
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: min(420px, 92vw);
+  width: min(400px, 92vw);
   padding: 40px 32px 32px;
   text-align: center;
   background: var(--vt-bg-card);
@@ -161,7 +223,7 @@ async function skip(): Promise<void> {
   margin: 0 0 var(--vt-space-5);
   font-size: var(--vt-font-size-lg);
   line-height: 1.6;
-  color: var(--vt-text-tertiary);
+  color: var(--vt-text-secondary);
 }
 
 .hello__actions {
@@ -169,5 +231,17 @@ async function skip(): Promise<void> {
   flex-wrap: wrap;
   gap: var(--vt-space-2);
   justify-content: center;
+}
+
+.hello__result {
+  width: 100%;
+  padding: 0;
+  text-align: left;
+}
+
+.hello__alert {
+  width: 100%;
+  margin-bottom: var(--vt-space-3);
+  text-align: left;
 }
 </style>
