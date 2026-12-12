@@ -341,3 +341,31 @@ test('减少动画偏好停用外壳过渡', async () => {
     await cleanup()
   }
 })
+
+test('关于页卡片不被纵向压缩，矮窗口下内容通过主体滚动可达', async () => {
+  const { page, cleanup } = await launchApp(true, { size: MIN_WINDOW })
+  try {
+    await openRoute(page, 'more/about')
+    const metrics = await page.locator('.about-page__body').evaluate((body) => {
+      const featureCard = body.querySelector('.about-features')?.closest('.settings-card')
+      return {
+        scrollHeight: body.scrollHeight,
+        clientHeight: body.clientHeight,
+        overflowY: getComputedStyle(body).overflowY,
+        clipped:
+          featureCard instanceof HTMLElement
+            ? featureCard.offsetHeight < featureCard.scrollHeight
+            : true
+      }
+    })
+    expect(metrics.overflowY).toBe('auto')
+    expect(metrics.clipped).toBe(false)
+    expect(metrics.scrollHeight).toBeGreaterThan(metrics.clientHeight)
+
+    const copyright = page.locator('.about-compliance--muted')
+    await copyright.scrollIntoViewIfNeeded()
+    await expect(copyright).toBeInViewport()
+  } finally {
+    await cleanup()
+  }
+})

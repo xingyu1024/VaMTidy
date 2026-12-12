@@ -112,6 +112,16 @@ onMounted(async () => {
   overflow: auto;
 }
 
+/*
+ * 关键：纵向 flex 的滚动容器里，子项默认 `flex-shrink: 1`。
+ * 窗口变矮时会压缩卡片，而卡片自身 `overflow: hidden` 把内容裁掉
+ * （实测 1100×600：功能亮点卡 204px、网格内容 260px，底部直接看不见）。
+ * 卡片保持内容高度，滚动交给容器。
+ */
+.about-page__body > :deep(.settings-card) {
+  flex: none;
+}
+
 /* 软件信息：左应用、右作者，各 32-48px 标识 + 两行文字 */
 .about-soft {
   display: flex;
@@ -196,7 +206,7 @@ onMounted(async () => {
 /* 功能亮点六宫格：3 列磁贴 */
 .about-features {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: var(--vt-space-3);
 }
 

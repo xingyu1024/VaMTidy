@@ -324,7 +324,8 @@ pnpm dist:portable   # 便携版
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **74 个文件 / 597 条单测/契约测试绿、81 条 E2E 绿**、三段构建成功（2026-12-12）。
+  **74 个文件 / 597 条单测/契约测试绿、82 条 E2E 绿**、三段构建成功（2026-12-12）。
+  关于页卡片改为不参与纵向收缩（`flex: none`），1100×600 下主体滚动可达、内容不再被裁切；功能亮点列随页宽 `auto-fit`。
   **图表产物体积**：`DataStatisticsPage` chunk 1,413.06 kB（gzip 300,112 B），基线 98,039 B（gzip 16,676 B），ECharts 净增 1,315,020 B（gzip 283,436 B）。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
