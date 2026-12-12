@@ -324,7 +324,11 @@ test('服饰索引：一份 .vam 一条 + 原文抽屉 + 显示名回退（A7）
     await expect(cards.filter({ hasText: 'Shoe_Sole' })).toHaveCount(1)
 
     // 原文抽屉展示包内 .vam 文本
-    await cards.filter({ hasText: '鞋跟' }).locator('.clothing__raw').click()
+    await cards
+      .filter({ hasText: '鞋跟' })
+      .locator('.clothing__action')
+      .filter({ hasText: '原文' })
+      .click()
     const drawer = page.locator('.n-drawer')
     await expect(drawer).toBeVisible()
     await expect(drawer.locator('.clothing__raw-pre')).toContainText('Acme:Shoe Heel')
@@ -332,7 +336,11 @@ test('服饰索引：一份 .vam 一条 + 原文抽屉 + 显示名回退（A7）
     // 变体（C-2）：Shoe_Sole 有一条 `Shoe_Sole_Red.vap`，归属到 Shoe_Sole 而不是鞋跟
     await page.keyboard.press('Escape')
     await expect(drawer).toBeHidden()
-    await cards.filter({ hasText: 'Shoe_Sole' }).locator('.clothing__raw').click()
+    await cards
+      .filter({ hasText: 'Shoe_Sole' })
+      .locator('.clothing__action')
+      .filter({ hasText: '原文' })
+      .click()
     await expect(drawer.locator('.clothing__raw-variants')).toBeVisible()
     await expect(drawer.locator('.clothing__raw-variants')).toContainText('1 个变体')
     await expect(drawer.locator('.clothing__raw-variants')).toContainText('Red')
@@ -519,8 +527,10 @@ test('O-6：服饰卡片悬停 240ms 后浮层显示名称/创建者/标签/变�
     const card = page.locator('.clothing__card').filter({ hasText: 'HoverDress' })
     await expect(card).toHaveCount(1)
 
-    // 悬停后浮层出现：名称、创建者、标签、变体数都在
-    await card.hover()
+    // 悬停后浮层出现：名称、创建者、标签、变体数都在。
+    // 卡片有 hover 上浮过渡，指针落点会在动画期间反复触发 enter/leave，
+    // 直接派发 mouseenter 让 NPopover 的 hover 计时器稳定走完。
+    await card.dispatchEvent('mouseenter')
     const popover = page.locator('.n-popover').filter({ hasText: 'HoverDress' })
     await expect(popover).toBeVisible({ timeout: 5000 })
     await expect(popover.locator('.clothing-card__hover-meta')).toContainText('HoverCreator')
@@ -528,7 +538,7 @@ test('O-6：服饰卡片悬停 240ms 后浮层显示名称/创建者/标签/变�
     await expect(popover.locator('.clothing-card__hover-extra')).toContainText('1 个变体')
 
     // 移开后浮层消失，卡片本身仍在（浮层不吞点击）
-    await page.mouse.move(0, 0)
+    await card.dispatchEvent('mouseleave')
     await expect(popover).toBeHidden()
     await expect(card).toBeVisible()
   } finally {

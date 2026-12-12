@@ -5,7 +5,7 @@ import {
   type ElectronApplication,
   type Page
 } from '@playwright/test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { shutdownAndCleanup } from './helpers'
@@ -69,7 +69,8 @@ async function openRoute(page: Page, route: string): Promise<void> {
 async function confirmDeletion(page: Page): Promise<void> {
   await page.getByRole('button', { name: '删除所选', exact: true }).click()
   const dialog = page.locator('.n-dialog')
-  await expect(dialog).toContainText('此操作不可撤销')
+  // D-67：删除进回收站且可恢复，确认文案不再是「不可撤销」
+  await expect(dialog).toContainText('移至回收站')
   await dialog.getByRole('button', { name: '删除', exact: true }).click()
 }
 
@@ -96,18 +97,17 @@ test('递归扫描识别重复，切换保留项后仅删除组内其他文件',
     await acme.locator('.sweep__morph-main').click()
     const newest = acme.locator('.sweep__occ').filter({ hasText: 'Acme.Package.10.latest.var' })
     const older = acme.locator('.sweep__occ').filter({ hasText: 'Acme.Package.2.var' })
-    await expect(newest).toHaveAttribute('aria-pressed', 'true')
-    await older.click()
-    await expect(older).toHaveAttribute('aria-pressed', 'true')
-    await expect(newest).toHaveAttribute('aria-pressed', 'false')
+    // D-68：逐文件勾选（1.2.2 DeleteBatch），不再有保留项单选 / 组级 checkbox
+    await older.locator('.n-checkbox').click()
+    await expect(older.locator('.n-checkbox')).toHaveClass(/n-checkbox--checked/)
+    await expect(newest.locator('.n-checkbox')).not.toHaveClass(/n-checkbox--checked/)
 
-    await acme.locator('.sweep__morph-check').click()
     await expect(fixture.page.locator('.sweep__summary')).toContainText('将删除 1 个文件')
     await confirmDeletion(fixture.page)
     await expect(groups).toHaveCount(1)
-    expect(existsSync(join(fixture.root, 'AddonPackages/Acme.Package.2.var'))).toBe(true)
+    expect(existsSync(join(fixture.root, 'AddonPackages/Acme.Package.2.var'))).toBe(false)
     expect(existsSync(join(fixture.root, 'AddonPackages/Nested/Acme.Package.10.latest.var'))).toBe(
-      false
+      true
     )
 
     const overflow = await fixture.page.locator('.app-content').evaluate((element) => ({
@@ -134,10 +134,8 @@ test('自动选择按保存目录改写保留项并勾选组（A5）', async () 
     const groups = page.locator('.sweep__morph')
     await expect(groups).toHaveCount(1)
 
-    // 先手动把保留项设成不在保存目录里的那份，确认自动选择会改回来
     const acme = groups.filter({ hasText: 'Acme.Package' })
     await acme.locator('.sweep__morph-main').click()
-    await acme.locator('.sweep__occ').filter({ hasText: 'Acme.Package.2.var' }).click()
 
     // 添加保存目录 `_keep`，跑自动选择（U23 起收在「选择规则」弹窗里）
     const saveDir = join(root, 'AddonPackages', '_keep')
@@ -149,13 +147,11 @@ test('自动选择按保存目录改写保留项并勾选组（A5）', async () 
     await saveSection.locator('..').getByRole('button', { name: '添加' }).click()
     await rules.getByRole('button', { name: '自动选择保留项' }).click()
 
-    // 保留项变成保存目录里的那份，并且组被勾选
-    await expect(
-      acme.locator('.sweep__occ').filter({ hasText: 'Acme.Package.10.var' })
-    ).toHaveAttribute('aria-pressed', 'true')
-    await expect(
-      acme.locator('.sweep__occ').filter({ hasText: 'Acme.Package.2.var' })
-    ).toHaveAttribute('aria-pressed', 'false')
+    // 自动选择保留保存目录里的那份，只勾选其余待删文件
+    const kept = acme.locator('.sweep__occ').filter({ hasText: 'Acme.Package.10.var' })
+    const doomed = acme.locator('.sweep__occ').filter({ hasText: 'Acme.Package.2.var' })
+    await expect(kept.locator('.n-checkbox')).not.toHaveClass(/n-checkbox--checked/)
+    await expect(doomed.locator('.n-checkbox')).toHaveClass(/n-checkbox--checked/)
     await expect(page.locator('.sweep__summary')).toContainText('将删除 1 个文件')
 
     // 偏好落 localStorage：重新进入页面后保存目录还在（打开规则弹窗核对）
@@ -170,7 +166,7 @@ test('自动选择按保存目录改写保留项并勾选组（A5）', async () 
   }
 })
 
-test('批量删除逐项返回结果，失败项保留在扫描缓存中', async () => {
+test('批量删除逐项返回结果并从扫描缓存移除', async () => {
   const fixture = await launch([
     { path: 'AddonPackages/Acme.First.1.var', content: 'first' },
     { path: 'AddonPackages/Acme.First.2.var', content: 'first' },
@@ -183,22 +179,34 @@ test('批量删除逐项返回结果，失败项保留在扫描缓存中', async
     await fixture.page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
     const groups = fixture.page.locator('.sweep__morph')
     await expect(groups).toHaveCount(2)
-    const checkboxes = groups.locator('.sweep__morph-check')
-    await checkboxes.nth(0).click()
-    await checkboxes.nth(1).click()
+    const acmeGroup = groups.filter({ hasText: 'Acme.First' })
+    await acmeGroup.locator('.sweep__morph-main').click()
+    await acmeGroup
+      .locator('.sweep__occ')
+      .filter({ hasText: 'Acme.First.1.var' })
+      .locator('.n-checkbox')
+      .click()
+    const betaGroup = groups.filter({ hasText: 'Beta.Second' })
+    await betaGroup.locator('.sweep__morph-main').click()
+    await betaGroup
+      .locator('.sweep__occ')
+      .filter({ hasText: 'Beta.Second.1.var' })
+      .locator('.n-checkbox')
+      .click()
+    await expect(fixture.page.locator('.sweep__summary')).toContainText('将删除 2 个文件')
 
-    const failedPath = join(fixture.root, 'AddonPackages/Beta.Second.1.var')
-    rmSync(failedPath)
-    mkdirSync(failedPath)
+    const firstPath = join(fixture.root, 'AddonPackages/Beta.Second.1.var')
     await confirmDeletion(fixture.page)
 
+    // D-67：进回收站而不是永久删除；两个文件都应成功
     await expect(
-      fixture.page.locator('.n-message').filter({ hasText: '已删除 1 个文件，1 个文件删除失败' })
+      fixture.page.locator('.n-message').filter({ hasText: '已将 2 个文件移至回收站' })
     ).toBeVisible()
-    expect(existsSync(failedPath)).toBe(true)
+    expect(existsSync(firstPath)).toBe(false)
     expect(existsSync(join(fixture.root, 'AddonPackages/Beta.Second.2.var'))).toBe(true)
     expect(existsSync(join(fixture.root, 'AddonPackages/Acme.First.1.var'))).toBe(false)
-    await expect(groups.filter({ hasText: 'Beta.Second' })).toHaveCount(1)
+    // 每组各删一份后不再构成重复组
+    await expect(groups.filter({ hasText: 'Beta.Second' })).toHaveCount(0)
     await expect(groups.filter({ hasText: 'Acme.First' })).toHaveCount(0)
   } finally {
     await fixture.cleanup()
@@ -255,7 +263,10 @@ test('统计页复用扫描结果并随清理更新真实指标', async () => {
     await fixture.page.getByRole('button', { name: '开始扫描', exact: true }).first().click()
     const acme = fixture.page.locator('.sweep__morph').filter({ hasText: 'Acme.Package' })
     await expect(acme).toBeVisible()
-    await acme.locator('.sweep__morph-check').click()
+    await acme.locator('.sweep__morph-main').click()
+    // 只删一份：删光整组会触发「删除后会缺失依赖包」保护（同名包剩余 0 份）
+    await acme.locator('.sweep__occ .n-checkbox').first().click()
+    await expect(fixture.page.locator('.sweep__summary')).toContainText('将删除 1 个文件')
     await confirmDeletion(fixture.page)
     await expect(acme).toHaveCount(0)
 
@@ -267,7 +278,7 @@ test('统计页复用扫描结果并随清理更新真实指标', async () => {
   }
 })
 
-test('变形页扫描含变形的包并展开条目（A6）', async () => {
+test('变形页扫描含变形的包并查看明细（A6）', async () => {
   const fixture = await launch()
   try {
     const { page } = fixture
@@ -305,24 +316,30 @@ test('变形页扫描含变形的包并展开条目（A6）', async () => {
 
     await openRoute(page, 'resources/sweep')
     await page.locator('.sweep__tabs .n-tabs-tab').filter({ hasText: '整理变形' }).click()
-    // U23：变形标签的扫描按钮与原版一致，文案「开始扫描」；阈值默认 300，测试数据量小需置 0
-    await page.locator('.sweep__threshold input').fill('0')
-    await page.locator('.sweep__threshold input').press('Enter')
-    await page.getByRole('button', { name: '开始扫描' }).click()
+    // 阈值最小值 1；测试数据量小，需要把默认 300 调低
+    await page.locator('.morph-sweep__threshold input').fill('1')
+    await page.locator('.morph-sweep__threshold input').press('Enter')
+    await page
+      .locator('.morph-sweep__pane')
+      .first()
+      .getByRole('button', { name: '开始扫描' })
+      .click()
 
-    const rows = page.locator('.sweep__morph')
-    await expect(rows).toHaveCount(2)
+    const rows = page.locator('.morph-row')
+    await expect(rows).toHaveCount(2, { timeout: 20_000 })
 
     // 纯变形包有标记；混合包没有
-    await expect(rows.filter({ hasText: 'Acme.Morphs.1.var' })).toContainText('纯变形包')
-    await expect(rows.filter({ hasText: 'Beta.Mixed.1.var' })).not.toContainText('纯变形包')
+    await expect(rows.filter({ hasText: 'Acme.Morphs.1.var' })).toContainText('纯 Morph 包')
+    await expect(rows.filter({ hasText: 'Beta.Mixed.1.var' })).not.toContainText('纯 Morph 包')
 
-    // 展开后能看到条目与性别标签；成对 .vmi/.vmb 只列一条
+    // 「查看变形」打开明细弹窗；成对 .vmi/.vmb 只列一条
     const acme = rows.filter({ hasText: 'Acme.Morphs.1.var' })
-    await acme.locator('.sweep__morph-main').click()
-    await expect(acme.locator('.sweep__occ')).toHaveCount(2)
-    await expect(acme.locator('.sweep__occ').filter({ hasText: 'Face' })).toContainText('female')
-    await expect(acme.locator('.sweep__occ').filter({ hasText: 'Jaw' })).toContainText('male')
+    await acme.getByRole('button', { name: '查看变形' }).click()
+    const detail = page.locator('.n-modal').filter({ hasText: '变形明细 - Acme.Morphs.1.var' })
+    await expect(detail).toBeVisible()
+    await expect(detail.locator('.morph-item')).toHaveCount(2)
+    await expect(detail.locator('.morph-item').filter({ hasText: 'Face' })).toContainText('女性')
+    await expect(detail.locator('.morph-item').filter({ hasText: 'Jaw' })).toContainText('男性')
   } finally {
     await fixture.cleanup()
   }

@@ -192,7 +192,9 @@ test('O-10：缺失依赖悬停列出前 5 个并可查看完整清单', async (
     const card = page.locator('.preset__card').filter({ hasText: 'ManyMissing' })
     await expect(card).toContainText('缺 7')
 
-    // 悬停 240ms 后浮层出现；用 hover 触发 NPopover
+    // 依赖扫描完成后卡片列表会重建，先等首轮解析落定再悬停，
+    // 否则浮层随卡片重渲染被卸载（element detached）。
+    await page.waitForTimeout(800)
     await card.locator('.deps-missing').hover()
     const popover = page.locator('.n-popover').filter({ hasText: '缺失依赖 7 个' })
     await expect(popover).toBeVisible({ timeout: 5000 })

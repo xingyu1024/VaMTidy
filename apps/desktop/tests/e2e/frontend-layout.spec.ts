@@ -31,7 +31,7 @@ const PRIORITY_ROUTES = [
 async function launchApp(
   withRoot = true,
   options: {
-    theme?: 'dark' | 'light'
+    theme?: 'dark' | 'light' | 'auto'
     size?: { width: number; height: number }
     varCount?: number
   } = {}
@@ -181,22 +181,20 @@ test('无库根时资源操作禁用，空态提供前往库目录的入口', as
   }
 })
 
-test('VAR 默认为信息视图，卡片数据可内部滚动并实际切换表格视图', async () => {
+test('VAR 默认为图片视图，卡片数据可内部滚动并实际切换表格视图', async () => {
   const { page, cleanup } = await launchApp(true, { varCount: 24 })
   try {
     await openRoute(page, 'resources/varfile')
-    // 与 1.2.2 实测一致：进入 Var 页默认「信息视图」，头卡信息视图为主色选中态
+    // 1.2.2 `VarFilesExplorer:13326` 默认 `grid`：图片视图为主色选中态
     const cards = page.locator('.var-card')
     const listView = page.locator('.var-page__views button[aria-label="列表视图"]')
-    const infoView = page.locator('.var-page__views button[aria-label="信息视图"]')
-    await expect(infoView).toHaveAttribute('aria-pressed', 'true')
-    await expect(page.locator('.var-info-card').first()).toBeVisible()
-    await expect(page.locator('.n-data-table')).toHaveCount(0)
-    await expect(cards).toHaveCount(0)
-
-    // 切到图片视图：原版 20/页分页，首页 20 张，第二页 4 张
-    await page.locator('.var-page__views button[aria-label="图片视图"]').click()
+    const gridView = page.locator('.var-page__views button[aria-label="图片视图"]')
+    await expect(gridView).toHaveAttribute('aria-pressed', 'true')
     await expect(cards).toHaveCount(20)
+    await expect(page.locator('.n-data-table')).toHaveCount(0)
+    await expect(page.locator('.var-info-card')).toHaveCount(0)
+
+    // 卡片在 24 张时内部滚动，首尾都可见（20/页分页由下一页用例覆盖）
     await cards.last().scrollIntoViewIfNeeded()
     await expect(cards.last()).toBeInViewport()
 
@@ -216,20 +214,22 @@ test('VAR 默认为信息视图，卡片数据可内部滚动并实际切换表�
 test('卡片与表格视图切换向辅助技术暴露当前状态', async () => {
   const { page, cleanup } = await launchApp()
   try {
-    // Var 文件页：视图按钮在头卡，默认「信息视图」为主色选中态并显示文字；未选中仅图标
+    // Var 文件页：视图按钮在头卡，默认「图片视图」为主色选中态并显示文字；未选中仅图标
     await openRoute(page, 'resources/varfile')
     const varList = page.locator('.var-page__views button[aria-label="列表视图"]')
     const varGrid = page.locator('.var-page__views button[aria-label="图片视图"]')
     const varInfo = page.locator('.var-page__views button[aria-label="信息视图"]')
-    await expect(varInfo).toHaveAttribute('aria-pressed', 'true')
-    await expect(varInfo).toHaveText('信息视图')
-    await expect(varList).toHaveAttribute('aria-pressed', 'false')
-    await expect(varList).toHaveText('')
-    await expect(varGrid).toHaveAttribute('aria-pressed', 'false')
-    await expect(varGrid).toHaveText('')
-    await varGrid.click()
     await expect(varGrid).toHaveAttribute('aria-pressed', 'true')
     await expect(varGrid).toHaveText('图片视图')
+    await expect(varList).toHaveAttribute('aria-pressed', 'false')
+    await expect(varList).toHaveText('')
+    await expect(varInfo).toHaveAttribute('aria-pressed', 'false')
+    await expect(varInfo).toHaveText('')
+    await varInfo.click()
+    await expect(varInfo).toHaveAttribute('aria-pressed', 'true')
+    await expect(varInfo).toHaveText('信息视图')
+    await varGrid.click()
+    await expect(varGrid).toHaveAttribute('aria-pressed', 'true')
 
     // 预设页：视图分段在头卡，列表按钮未选中时仅图标（aria-label 保留名称）
     await openRoute(page, 'resources/preset')
@@ -283,16 +283,35 @@ test('浅色主题的主色文字与填充前景满足 AA 对比度', async () =
   }
 })
 
-test('跟随系统主题切换时 Naive UI 与 CSS 令牌同步', async () => {
+test('顶栏明暗切换为 dark ↔ light 两态', async () => {
   const { page, cleanup } = await launchApp()
   try {
-    await page.emulateMedia({ colorScheme: 'dark' })
     await openRoute(page, 'more/theme')
-    // 顶栏切换循环：dark → light → auto
     const modeToggle = page.getByRole('button', { name: '切换深浅色' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+
+    // 单次点击即切到浅色（D-73；原版 ToggleTheme 不循环 auto）
     await modeToggle.click()
-    await modeToggle.click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     await openRoute(page, 'more/setting')
+    await expect(page.locator('.n-base-selection-label').first()).toHaveCSS(
+      'background-color',
+      'rgb(255, 255, 255)'
+    )
+
+    await modeToggle.click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('跟随系统主题（ui.theme=auto）随系统偏好同步', async () => {
+  const { page, cleanup } = await launchApp(false, { theme: 'auto' })
+  try {
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await openRoute(page, 'more/setting')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
     await expect(page.locator('.n-base-selection-label').first()).toHaveCSS(
       'background-color',
       'rgb(24, 24, 28)'
