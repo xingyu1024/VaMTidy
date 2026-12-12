@@ -7,6 +7,7 @@ import {
   NButtonGroup,
   NCheckbox,
   NDataTable,
+  NDropdown,
   NIcon,
   NInput,
   NList,
@@ -24,6 +25,7 @@ import Panel from '../../components/common/Panel.vue'
 import EmptyState from '../../components/common/EmptyState.vue'
 import Skeleton from '../../components/common/Skeleton.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
+import GameManageModal from '../../components/game/GameManageModal.vue'
 import DownloadListModal from '../../components/common/DownloadListModal.vue'
 import DepsMissingPopover from '../../components/preset/DepsMissingPopover.vue'
 import PresetDetailDrawer from '../../components/preset/PresetDetailDrawer.vue'
@@ -85,6 +87,8 @@ interface PresetRow {
   depError?: string
   /** 包内声明的依赖包名（抽屉「依赖列表」与补全依赖用）。 */
   dependencies?: string[]
+  /** 依赖数量（原版排序字段之一）。 */
+  depsCount?: number
   /** 同名 `.jpg` 的 JPEG data URL；`undefined` 表示还没加载。 */
   thumbnail?: string
 }
@@ -232,12 +236,34 @@ const categories = computed(() => [
   }))
 ])
 
-/** 排序：原版头卡下拉（创建时间 / 名称）。 */
-const sortKey = ref<'mtime' | 'name'>('mtime')
+/** 排序：原版头卡下拉（创建时间 / 依赖数量 / 名称）。 */
+const sortKey = ref<'mtime' | 'deps' | 'name'>('mtime')
 const sortOptions = computed(() => [
   { label: t('pages.preset.sortCreated'), value: 'mtime' },
+  { label: t('pages.preset.sortDependencies'), value: 'deps' },
   { label: t('pages.preset.sortName'), value: 'name' }
 ])
+/** 卡片 `···` 菜单（原版：查看详情 / 删除）。 */
+const cardMenuOptions = computed(() => [
+  { label: t('pages.preset.menuDetail'), key: 'detail' },
+  { label: t('pages.preset.menuDelete'), key: 'delete' }
+])
+
+function onCardMenu(key: string, row: PresetRow): void {
+  if (key === 'detail') openDetail(row)
+  else if (key === 'delete') {
+    selectedIds.value = [row.id]
+    deleteSelected()
+  }
+}
+
+/** 清除筛选（原版 `清除筛选`）：搜索 / 类型 / 扫描目录 / 仅看缺失。 */
+function clearFilters(): void {
+  keyword.value = ''
+  dirFilter.value = 'all'
+  dirPaths.value = new Set()
+  onlyMissing.value = false
+}
 
 /** 原版黄色提示：数据库里的条数与磁盘实际条数不一致时提醒需要更新。 */
 const pendingUpdate = computed(() => {
@@ -256,11 +282,11 @@ const filtered = computed(() => {
     return true
   })
   const dir = sortDesc.value ? -1 : 1
-  return [...list].sort((a, b) =>
-    sortKey.value === 'name'
-      ? a.name.localeCompare(b.name, 'zh-CN') * dir
-      : (a.mtime - b.mtime) * dir
-  )
+  return [...list].sort((a, b) => {
+    if (sortKey.value === 'name') return a.name.localeCompare(b.name, 'zh-CN') * dir
+    if (sortKey.value === 'deps') return ((a.depsCount ?? 0) - (b.depsCount ?? 0)) * dir
+    return (a.mtime - b.mtime) * dir
+  })
 })
 
 // ── 「按目录筛选」（D-39 遗留：原版按物理扫描目录多选） ──────────────
@@ -309,7 +335,7 @@ function clearDirPaths(): void {
   page.value = 1
 }
 
-// 原版底部分页：60/页（另有 20/50/100 可选）
+// 原版底部分页：60/页（另有 120/240 可选）
 const page = ref(1)
 const pageSize = ref(60)
 
@@ -517,6 +543,7 @@ async function rescan(): Promise<void> {
         depMode: result?.mode,
         depError: errors.get(file),
         dependencies: result?.dependencies ?? [],
+        depsCount: result?.dependencies.length ?? 0,
         thumbnail: cachedThumbnail(file, mtime)
       }
     })
@@ -576,6 +603,7 @@ async function hydrateFromIndex(): Promise<void> {
         depMode: undefined,
         depError: row.dependencies_loaded ? undefined : t('pages.preset.depsError'),
         dependencies,
+        depsCount: dependencies.length,
         thumbnail: cachedThumbnail(row.filepath, row.modified_at)
       }
     })
@@ -726,10 +754,11 @@ function goPresetPage(): void {
   void router.push('/resources/preset')
 }
 
-/** 库根「管理」：与预设页一致进入库目录页；弹窗模式先关闭，避免路由变化后悬挂。 */
+/** 库根「管理」：就地打开「管理游戏本体」弹窗（原版 GameManage，不跳页）。 */
+const showGameManage = ref(false)
+
 function openManage(): void {
-  if (isSelect.value) emit('cancel')
-  void router.push('/resources/libraryDir')
+  showGameManage.value = true
 }
 
 /**
@@ -894,7 +923,7 @@ const rootOptions = computed(() =>
           :disabled="rootOptions.length === 0"
           @update:value="(value: string) => appStore.setActiveRoot(value)"
         />
-        <NButton :size="isSelect ? 'medium' : 'small'" @click="openManage">
+        <NButton @click="openManage">
           {{ t('pages.start.manage') }}
         </NButton>
         <template v-if="!isSelect">
@@ -943,6 +972,8 @@ const rootOptions = computed(() =>
       </div>
     </header>
 
+    <GameManageModal v-model:show="showGameManage" @changed="loadGameNames" />
+
     <PresetDetailDrawer
       v-model:show="detailOpen"
       :row="detailRow"
@@ -990,6 +1021,9 @@ const rootOptions = computed(() =>
           <NCheckbox v-model:checked="onlyMissing" class="preset__only-missing">
             {{ t('pages.preset.onlyMissing') }}
           </NCheckbox>
+          <NButton size="small" secondary @click="clearFilters">
+            {{ t('pages.preset.clearFilters') }}
+          </NButton>
         </div>
 
         <div class="preset__actions-row">
@@ -1188,8 +1222,8 @@ const rootOptions = computed(() =>
               v-model:page-size="pageSize"
               class="preset__pager"
               :item-count="filtered.length"
-              :page-sizes="[20, 50, 60, 100]"
-              :page-slot="7"
+              :page-sizes="[60, 120, 240]"
+              :page-slot="5"
               show-size-picker
               size="small"
             />
@@ -1279,6 +1313,19 @@ const rootOptions = computed(() =>
                     :style="{ background: categoryColor(item.category) }"
                   >
                     {{ categoryLabel(item.category) }}
+                  </span>
+                  <span class="preset__card-menu" @click.stop>
+                    <NDropdown
+                      trigger="click"
+                      :options="cardMenuOptions"
+                      @select="(key: string) => onCardMenu(key, item)"
+                    >
+                      <NButton size="tiny" quaternary>
+                        <template #icon
+                          ><NIcon :size="15"><AppIcon name="more" /></NIcon
+                        ></template>
+                      </NButton>
+                    </NDropdown>
                   </span>
                 </div>
                 <div class="preset__card-meta">
@@ -1961,6 +2008,13 @@ const rootOptions = computed(() =>
 }
 
 /* 类型标签（原版实测）：右上 6px、高 22、12px/600 白字、实心分类色、圆角 2 */
+.preset__card-menu {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  z-index: 4;
+}
+
 .preset__thumb-type {
   position: absolute;
   top: 6px;

@@ -314,16 +314,17 @@ E2E 在 VAR 页点星标 → 收藏页出现该包。
 - `main/services/morph/scan.ts` + `var.scanMorphFingerprints`：
   列出含变形的包（只读中央目录条目名，限并发 8）。
 - `capsule.morph.begin/analyze/list/end` 由占位改为真实现。
-- 清理页「整理变形」标签：按包汇总（条数 / 性别构成 / 纯变形包标记），
-  展开看条目明细。
+- 清理页「整理变形」标签：结果卡按包列出（缩略图 / 分类 / 纯变形包标记 / 变形数），
+  「查看变形」弹窗看条目明细。
 - E2E：纯变形包有标记、混合包没有、成对 `.vmi`/`.vmb` 只列一条、
   无变形的包不出现。
 
 **已做（2026-12-09）**：`.vmb` 哈希 `var.hashMorphVmb` 已实现——按需读单条目算
-SHA-1，条目缺失/坏包返回 `null`；清理页重复变形改为「CRC32+size 初筛候选组 →
-候选组哈希确认」，与原版 `MorphDuplicateService` 同口径。只有候选组才解压 `.vmb`
-（并发 4），单次出现的包仍只读中央目录。新增 `morph-duplicates.test.ts` 4 条：
-指纹筛选、跨包同内容哈希一致、异内容不同、坏包不抛错。
+SHA-1，条目缺失/坏包返回 `null`；清理页重复变形只读 CRC32+size 指纹分组，
+「完全相同」组可在详情弹窗按需「深度校验」，与原版 `MorphDuplicateService`
+同口径。扫描不解压 `.vmb`，单次出现的包仍只读中央目录。新增
+`morph-duplicates.test.ts` 4 条：指纹筛选、跨包同内容哈希一致、异内容不同、
+坏包不抛错。
 
 ---
 

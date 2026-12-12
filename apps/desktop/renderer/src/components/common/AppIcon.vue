@@ -262,6 +262,12 @@ defineProps<{ name: string; size?: number }>()
     <template v-else-if="name === 'caret'">
       <path d="m9 6 6 6-6 6" />
     </template>
+    <template v-else-if="name === 'check'">
+      <path d="m5 12.5 4.5 4.5L19 7" />
+    </template>
+    <template v-else-if="name === 'stop'">
+      <rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" stroke="none" />
+    </template>
     <template v-else>
       <circle cx="12" cy="12" r="3" />
     </template>

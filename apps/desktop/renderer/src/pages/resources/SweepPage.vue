@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import {
   NAlert,
   NButton,
+  NCard,
   NCheckbox,
   NInput,
   NInputNumber,
@@ -25,8 +26,6 @@ import type {
   ClassifyLedger,
   DuplicateGroup,
   LibraryVarFile,
-  MorphItem,
-  MorphSummary,
   TransferProgress
 } from '@vamtidy/contracts'
 import type {
@@ -36,8 +35,10 @@ import type {
   ClassifyPlan
 } from '@vamtidy/vam-formats'
 import {
+  applyDuplicateTolerance,
   assertDuplicateDeletionDependencies,
   duplicateDeletionPathsFromKeepers,
+  duplicateGroupType,
   VAR_CATEGORY_COLORS,
   VAR_CATEGORY_ORDER,
   type VarCategory
@@ -50,6 +51,7 @@ import EmptyState from '../../components/common/EmptyState.vue'
 import TaskProgress from '../../components/common/TaskProgress.vue'
 import VarDiffModal from '../../components/sweep/VarDiffModal.vue'
 import BatchDiffPanel from '../../components/sweep/BatchDiffPanel.vue'
+import MorphSweepPanel from '../../components/sweep/MorphSweepPanel.vue'
 import VarDetailDrawer, {
   type VarRow as DrawerVarRow
 } from '../../components/var/VarDetailDrawer.vue'
@@ -74,6 +76,7 @@ import {
   type ClassifyScanProgress
 } from '../../utils/classify-plan'
 import { formatBytes } from '../../utils/format'
+import { groupsWithoutStructuralDiff } from '../../utils/sweep-structural'
 import { trashFailedPaths, trashRemovedPaths } from '../../utils/trash'
 import { LruCache } from '../../utils/lru-cache'
 import {
@@ -975,399 +978,6 @@ function onUnusedAddToCollection(): void {
   message.info(t('pages.sweep.unusedCollectionHint'))
 }
 
-// ── 变形分析（A6） ────────────────────────────────────────────────
-//
-// 只读中央目录条目名，不解包。扫描先找出「含 Custom/Atom/Person/Morphs/」的包，
-// 再逐包建会话分析。因为主进程按会话限制路径，这里复用同一个会话做完一批。
-
-interface MorphRow {
-  varPath: string
-  fileName: string
-  summary: MorphSummary
-  items: MorphItem[]
-}
-
-/** 原版变形标签是双视图（变形数量 / 重复变形）+ 数量阈值 + 白名单。 */
-const MORPH_THRESHOLD_KEY = 'vamtidy.sweep.morphThreshold'
-const MORPH_WHITELIST_KEY = 'vamtidy.sweep.morphWhitelist'
-
-function loadMorphThreshold(): number {
-  const parsed = Number(localStorage.getItem(MORPH_THRESHOLD_KEY))
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 300
-}
-
-function loadMorphWhitelist(): string[] {
-  try {
-    const parsed = JSON.parse(localStorage.getItem(MORPH_WHITELIST_KEY) ?? '[]') as unknown
-    return Array.isArray(parsed)
-      ? parsed.filter((value): value is string => typeof value === 'string' && value.trim() !== '')
-      : []
-  } catch {
-    return []
-  }
-}
-
-const morphView = ref<'count' | 'duplicate'>('count')
-const morphThreshold = ref(loadMorphThreshold())
-const morphWhitelist = ref<string[]>(loadMorphWhitelist())
-const showWhitelist = ref(false)
-const whitelistInput = ref('')
-
-watch(morphThreshold, (value) => {
-  try {
-    localStorage.setItem(MORPH_THRESHOLD_KEY, String(value ?? 0))
-  } catch {
-    // 配额满/隐私模式：阈值丢失不影响扫描
-  }
-})
-
-function persistMorphWhitelist(): void {
-  try {
-    localStorage.setItem(MORPH_WHITELIST_KEY, JSON.stringify(morphWhitelist.value))
-  } catch {
-    // 同上
-  }
-}
-
-function addWhitelistEntry(): void {
-  const value = whitelistInput.value.trim().toLowerCase()
-  if (!value) return
-  if (!morphWhitelist.value.includes(value)) {
-    morphWhitelist.value = [...morphWhitelist.value, value]
-    persistMorphWhitelist()
-  }
-  whitelistInput.value = ''
-}
-
-function removeWhitelistEntry(value: string): void {
-  morphWhitelist.value = morphWhitelist.value.filter((entry) => entry !== value)
-  persistMorphWhitelist()
-}
-
-function isWhitelistedMorph(key: string): boolean {
-  const lower = key.toLowerCase()
-  const name = lower.split('/').pop() ?? lower
-  return morphWhitelist.value.some(
-    (entry) => entry === lower || entry === name || lower.endsWith(`/${entry}`)
-  )
-}
-
-const filteredMorphRows = computed(() =>
-  morphRows.value.filter((row) => row.summary.morphCount >= morphThreshold.value)
-)
-
-const morphRows = ref<MorphRow[]>([])
-const morphRunning = ref(false)
-const expandedMorph = ref<string[]>([])
-/** O-4：变形扫描进度（逐包串行，done/total + 当前包名）。 */
-const morphProgress = ref<{ done: number; total: number; current: string } | null>(null)
-
-const morphPercent = computed(() => {
-  const progress = morphProgress.value
-  if (!progress || progress.total === 0) return null
-  return Math.round((progress.done / progress.total) * 100)
-})
-
-function toggleMorph(varPath: string): void {
-  expandedMorph.value = expandedMorph.value.includes(varPath)
-    ? expandedMorph.value.filter((path) => path !== varPath)
-    : [...expandedMorph.value, varPath]
-}
-
-async function listMorphCandidates(): Promise<{ varPath: string; fileName: string }[]> {
-  const roots = effectiveScanRoots.value
-  if (roots.length === 0) return []
-  const lists = await Promise.all(
-    roots.map((root) =>
-      api.var.listMorphPackages(root).catch(() => {
-        message.error(t('pages.sweep.morphRootFailed', { root: rootName(root) }))
-        return [] as { varPath: string; fileName: string }[]
-      })
-    )
-  )
-  const byPath = new Map<string, { varPath: string; fileName: string }>()
-  for (const list of lists)
-    for (const row of list) if (!byPath.has(row.varPath)) byPath.set(row.varPath, row)
-  return [...byPath.values()].sort((a, b) => a.fileName.localeCompare(b.fileName))
-}
-
-async function runMorphScan(): Promise<void> {
-  if (effectiveScanRoots.value.length === 0) {
-    message.warning(t('pages.sweep.needRoot'))
-    return
-  }
-  morphRunning.value = true
-  try {
-    // 复用清单缓存列出候选包（与服饰索引同一条 walk）
-    const candidates = await listMorphCandidates()
-    if (candidates.length === 0) {
-      morphRows.value = []
-      return
-    }
-    const { sessionId } = (await api.capsule.morphBegin(candidates.map((row) => row.varPath))) as {
-      sessionId: string
-    }
-    const rows: MorphRow[] = []
-    morphProgress.value = {
-      done: 0,
-      total: candidates.length,
-      current: candidates[0]?.fileName ?? ''
-    }
-    for (const candidate of candidates) {
-      try {
-        const summary = (await api.capsule.morphAnalyze(
-          sessionId,
-          candidate.varPath
-        )) as MorphSummary
-        if (summary.morphCount === 0) continue
-        const items = (await api.capsule.morphList(sessionId, candidate.varPath)) as MorphItem[]
-        rows.push({
-          varPath: candidate.varPath,
-          fileName: candidate.fileName,
-          summary,
-          items
-        })
-      } catch {
-        // 单个包失败不中断整批（坏包/权限不足都可能）
-      } finally {
-        morphProgress.value = {
-          done: (morphProgress.value?.done ?? 0) + 1,
-          total: candidates.length,
-          current: candidate.fileName
-        }
-      }
-    }
-    await api.capsule.morphEnd(sessionId)
-    morphRows.value = rows.sort((a, b) => b.summary.morphCount - a.summary.morphCount)
-    expandedMorph.value = []
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
-  } finally {
-    morphRunning.value = false
-    morphProgress.value = null
-  }
-}
-
-// ── 重复变形（原版 useMorphDupScan + hashMorphVmb 语义） ─────────────
-
-type MorphDupType = 'identical' | 'conflict'
-type MorphDupGender = 'female' | 'male' | 'other'
-
-interface MorphDupOccurrence {
-  varPath: string
-  fileName: string
-  key: string
-  crc: number
-  size: number
-  gender: MorphDupGender
-  /** `.vmb` 内容的 SHA-1；读取失败为 null（回退 CRC32+size 指纹） */
-  hash: string | null
-}
-
-interface MorphDupGroup {
-  key: string
-  /** 同一相对路径出现多次：内容相同 / 同名冲突 */
-  type: MorphDupType
-  gender: MorphDupGender
-  occurrences: MorphDupOccurrence[]
-  totalSize: number
-}
-
-const morphDupGroups = ref<MorphDupGroup[]>([])
-const morphDupRunning = ref(false)
-const morphDupProgress = ref<{ done: number; total: number; current: string } | null>(null)
-const morphDupType = ref<'all' | MorphDupType>('all')
-const morphDupGender = ref<'all' | MorphDupGender>('all')
-const morphDupSearch = ref('')
-const morphDupQuery = ref('')
-const expandedDupGroups = ref<string[]>([])
-let morphDupSearchTimer: ReturnType<typeof setTimeout> | null = null
-
-watch(morphDupSearch, (value) => {
-  if (morphDupSearchTimer) clearTimeout(morphDupSearchTimer)
-  morphDupSearchTimer = setTimeout(() => {
-    morphDupQuery.value = value.trim().toLowerCase()
-  }, 300)
-})
-
-const morphDupPercent = computed(() => {
-  const progress = morphDupProgress.value
-  if (!progress || progress.total === 0) return null
-  return Math.round((progress.done / progress.total) * 100)
-})
-
-const filteredMorphDupGroups = computed(() => {
-  const query = morphDupQuery.value
-  return morphDupGroups.value.filter((group) => {
-    if (morphDupType.value !== 'all' && group.type !== morphDupType.value) return false
-    if (morphDupGender.value !== 'all' && group.gender !== morphDupGender.value) return false
-    if (!query) return true
-    return (
-      group.key.toLowerCase().includes(query) ||
-      group.occurrences.some((occurrence) => occurrence.fileName.toLowerCase().includes(query))
-    )
-  })
-})
-
-const morphDupTypeOptions = computed(() => [
-  {
-    label: `${t('pages.sweep.morphDupAllTypes')} (${morphDupGroups.value.length})`,
-    value: 'all'
-  },
-  {
-    label: `${t('pages.sweep.morphDupIdentical')} (${morphDupGroups.value.filter((group) => group.type === 'identical').length})`,
-    value: 'identical'
-  },
-  {
-    label: `${t('pages.sweep.morphDupConflict')} (${morphDupGroups.value.filter((group) => group.type === 'conflict').length})`,
-    value: 'conflict'
-  }
-])
-
-const morphDupGenderOptions = computed(() => [
-  { label: t('pages.sweep.morphDupAllGenders'), value: 'all' },
-  { label: t('pages.sweep.morphDupFemale'), value: 'female' },
-  { label: t('pages.sweep.morphDupMale'), value: 'male' },
-  { label: t('pages.sweep.morphDupOther'), value: 'other' }
-])
-
-function morphGenderOf(key: string): MorphDupGender {
-  const lower = key.toLowerCase()
-  if (lower.startsWith('female')) return 'female'
-  if (lower.startsWith('male')) return 'male'
-  return 'other'
-}
-
-function toggleDupGroup(key: string): void {
-  expandedDupGroups.value = expandedDupGroups.value.includes(key)
-    ? expandedDupGroups.value.filter((entry) => entry !== key)
-    : [...expandedDupGroups.value, key]
-}
-
-/**
- * 重复变形扫描：逐个包读 `.vmb` 的中央目录 CRC32/size，按相对 key 分组。
- *
- * 与原版 `MorphDuplicateService` 一致分两步：
- * 1. 指纹初筛——CRC32/size 只用于挑出「同 key 出现 ≥2 次」的候选组；
- * 2. 哈希确认——候选组才读单条目算 SHA-1，内容全等判 `identical`，
- *    任一不等判 `conflict`。CRC32 有理论碰撞可能，哈希消除误判。
- *
- * 只有候选组才解压 `.vmb`，单次出现的包仍只读中央目录；哈希并发 4。
- * 任一条目读取失败时该组退回 CRC32+size 指纹，不让一个坏包把整组判成冲突。
- */
-async function runMorphDupScan(): Promise<void> {
-  if (effectiveScanRoots.value.length === 0) {
-    message.warning(t('pages.sweep.needRoot'))
-    return
-  }
-  morphDupRunning.value = true
-  morphDupGroups.value = []
-  expandedDupGroups.value = []
-  try {
-    const candidates = await listMorphCandidates()
-    if (candidates.length === 0) return
-    morphDupProgress.value = {
-      done: 0,
-      total: candidates.length,
-      current: candidates[0]?.fileName ?? ''
-    }
-    const byKey = new Map<string, MorphDupOccurrence[]>()
-    let done = 0
-    await mapConcurrent(candidates, 6, async (candidate) => {
-      try {
-        const scan = await api.var.scanMorphFingerprints(candidate.varPath)
-        if (scan.ok) {
-          for (const morph of scan.morphs) {
-            if (isWhitelistedMorph(morph.key)) continue
-            const bucket = byKey.get(morph.key) ?? []
-            bucket.push({
-              varPath: candidate.varPath,
-              fileName: candidate.fileName,
-              key: morph.key,
-              crc: morph.crc,
-              size: morph.size,
-              gender: morphGenderOf(morph.key),
-              hash: null
-            })
-            byKey.set(morph.key, bucket)
-          }
-        }
-      } catch {
-        // 单个坏包跳过
-      } finally {
-        done += 1
-        morphDupProgress.value = {
-          done,
-          total: candidates.length,
-          current: candidate.fileName
-        }
-      }
-    })
-
-    const candidateGroups = [...byKey.entries()].filter(
-      ([, occurrences]) => occurrences.length >= 2
-    )
-    const hashTasks = candidateGroups.flatMap(([key, occurrences]) =>
-      occurrences.map((occurrence) => ({ key, occurrence }))
-    )
-    if (hashTasks.length > 0) {
-      let hashed = 0
-      morphDupProgress.value = {
-        done: 0,
-        total: hashTasks.length,
-        current: hashTasks[0]?.occurrence.fileName ?? ''
-      }
-      await mapConcurrent(hashTasks, 4, async (task) => {
-        try {
-          task.occurrence.hash = await api.var.hashMorphVmb(
-            task.occurrence.varPath,
-            task.occurrence.key
-          )
-        } catch {
-          task.occurrence.hash = null
-        } finally {
-          hashed += 1
-          morphDupProgress.value = {
-            done: hashed,
-            total: hashTasks.length,
-            current: task.occurrence.fileName
-          }
-        }
-      })
-    }
-
-    const groups: MorphDupGroup[] = []
-    for (const [key, occurrences] of candidateGroups) {
-      const hashes = occurrences.map((row) => row.hash)
-      const known = hashes.filter((hash): hash is string => hash !== null)
-      let type: MorphDupType
-      if (known.length === hashes.length) {
-        type = new Set(known).size > 1 ? 'conflict' : 'identical'
-      } else {
-        // 有 `.vmb` 读取失败：整组退回 CRC32+size 指纹，坏包不污染内容判定
-        const fingerprints = new Set(occurrences.map((row) => `${row.crc}:${row.size}`))
-        type = fingerprints.size > 1 ? 'conflict' : 'identical'
-      }
-      groups.push({
-        key,
-        type,
-        gender: morphGenderOf(key),
-        occurrences: [...occurrences].sort((a, b) => a.fileName.localeCompare(b.fileName)),
-        totalSize: occurrences.reduce((sum, row) => sum + row.size, 0)
-      })
-    }
-    morphDupGroups.value = groups.sort((a, b) => {
-      if (a.type !== b.type) return a.type === 'conflict' ? -1 : 1
-      return a.key.localeCompare(b.key)
-    })
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
-  } finally {
-    morphDupRunning.value = false
-    morphDupProgress.value = null
-  }
-}
-
 // ── K-3/K-4：按类型整理（只出方案，不移动；执行留给 K-5） ────────────
 //
 // 信号来自 `var.getContent` 的条目路径（主进程清单缓存），纯函数在
@@ -1665,8 +1275,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   classifyController?.abort()
-  if (morphDupSearchTimer) clearTimeout(morphDupSearchTimer)
-  morphDupSearchTimer = null
   stopTransferProgress?.()
   stopTransferProgress = null
 })
@@ -1778,12 +1386,102 @@ const groups = computed<DuplicateGroup[]>(() =>
 const diffFilter = ref<'all' | 'identical' | 'conflict'>('all')
 const showTolerance = ref(false)
 const showRules = ref(false)
-const tolerancePercent = ref(10)
+/** 体积容差（KB，原版 `size-tolerance-kb`）：0 = 有任何大小差都算不同。 */
+const sizeToleranceKb = ref(0)
+const sizeToleranceDraft = ref(0)
+/** 结构检查：正在跑 / 本次被标记为「完全相同」的组（用于撤销）。 */
+const structuralLoading = ref(false)
+const structuralMarked = ref<string[]>([])
+
+watch(showTolerance, (show) => {
+  if (show) sizeToleranceDraft.value = sizeToleranceKb.value
+})
+
+function toleranceBytes(): number {
+  const value = Number(sizeToleranceKb.value)
+  return Number.isFinite(value) && value > 0 ? Math.floor(value * 1024) : 0
+}
+
+function applyTolerance(): void {
+  const next = Number(sizeToleranceDraft.value)
+  sizeToleranceKb.value = Number.isFinite(next) && next > 0 ? next : 0
+  libraryStore.setGroups(applyDuplicateTolerance(groups.value, toleranceBytes()))
+  message.success(t('pages.sweep.toleranceApplied'))
+}
+
+/**
+ * 批量结构检查（原版 `markNoStructDiff`）：冲突组内「首文件 vs 其余每个文件」
+ * 走 `varDiffEntriesBatch`；全部对都没有 added/removed/modified 的组标记为
+ * 「完全相同」。任一对读取失败则该组不标记，避免误判。
+ */
+async function markNoStructDiff(): Promise<void> {
+  if (structuralLoading.value) return
+  const conflicts = groups.value.filter((group) => group.type === 'conflict')
+  if (conflicts.length === 0) {
+    message.info(t('pages.sweep.structuralNone'))
+    return
+  }
+  structuralLoading.value = true
+  structuralMarked.value = []
+  try {
+    const tasks: { groupId: string }[] = []
+    const pairs: [string, string][] = []
+    for (const group of conflicts) {
+      if (group.files.length < 2) continue
+      const first = group.files[0].filePath
+      for (let index = 1; index < group.files.length; index += 1) {
+        tasks.push({ groupId: group.id })
+        pairs.push([first, group.files[index].filePath])
+      }
+    }
+    if (pairs.length === 0) {
+      message.info(t('pages.sweep.structuralNone'))
+      return
+    }
+    const batch = await api.capsule.varDiffEntriesBatch(pairs)
+    const marked = groupsWithoutStructuralDiff(
+      tasks.map((task) => task.groupId),
+      batch
+    )
+    const next = groups.value.map((group) =>
+      marked.has(group.id) ? { ...group, type: 'identical' as const } : group
+    )
+    libraryStore.setGroups(next)
+    structuralMarked.value = [...marked]
+    message.success(t('pages.sweep.structuralDone', { n: marked.size }))
+  } catch (error) {
+    message.error(
+      `${t('pages.sweep.structuralFailed')}: ${error instanceof Error ? error.message : String(error)}`
+    )
+  } finally {
+    structuralLoading.value = false
+  }
+}
+
+function undoStructuralMark(): void {
+  const marked = new Set(structuralMarked.value)
+  if (marked.size === 0) return
+  const bytes = toleranceBytes()
+  libraryStore.setGroups(
+    groups.value.map((group) =>
+      marked.has(group.id) ? { ...group, type: duplicateGroupType(group.files, bytes) } : group
+    )
+  )
+  structuralMarked.value = []
+  message.success(t('pages.sweep.structuralUndone'))
+}
 
 const filteredGroups = computed(() => {
   if (diffFilter.value === 'all') return groups.value
   return groups.value.filter((group) => group.type === diffFilter.value)
 })
+/** 结果卡头部计数（原版：共 N 组，涉及 M 个文件，完全相同 X · 部分差异 Y）。 */
+const duplicateSummary = computed(() => ({
+  groups: groups.value.length,
+  files: groups.value.reduce((sum, group) => sum + group.files.length, 0),
+  identical: groups.value.filter((group) => group.type === 'identical').length,
+  conflict: groups.value.filter((group) => group.type === 'conflict').length
+}))
 
 /**
  * 重复组分页（每页 20 组）。
@@ -2212,6 +1910,16 @@ watch(
 
         <!-- 结果列表：morph-item 行（原版实测） -->
         <div v-else-if="filteredGroups.length > 0" class="sweep__list">
+          <p class="sweep__dup-summary">
+            {{
+              t('pages.sweep.duplicateSummary', {
+                groups: duplicateSummary.groups,
+                files: duplicateSummary.files,
+                identical: duplicateSummary.identical,
+                conflict: duplicateSummary.conflict
+              })
+            }}
+          </p>
           <div v-for="group in pagedGroups" :key="group.id" class="sweep__morph">
             <div class="sweep__morph-row">
               <button type="button" class="sweep__morph-main" @click="toggleExpanded(group.id)">
@@ -2313,32 +2021,65 @@ watch(
         </div>
       </Panel>
 
-      <!-- 修改容差弹窗（原版：按体积差百分比放宽「完全相同」判定） -->
+      <!-- 修改容差弹窗（原版 480：KB 体积容差 + 无结构差异批量标记/撤销） -->
       <NModal
         v-model:show="showTolerance"
         preset="card"
         :title="t('pages.sweep.modifyTolerance')"
-        style="width: 420px"
+        :auto-focus="false"
+        style="width: 480px"
       >
         <div class="sweep__tolerance">
-          <span class="sweep__tolerance-label">{{ t('pages.sweep.toleranceLabel') }}</span>
-          <NInputNumber
-            v-model:value="tolerancePercent"
-            :min="0"
-            :max="100"
-            :step="1"
-            size="small"
-            class="sweep__tolerance-input"
-          />
-          <span class="sweep__tolerance-unit">%</span>
+          <NCard embedded size="small" :title="t('pages.sweep.toleranceVolumeTitle')">
+            <div class="sweep__tolerance-row">
+              <span>{{ t('pages.sweep.toleranceLessThan') }}</span>
+              <NInputNumber
+                v-model:value="sizeToleranceDraft"
+                :min="0"
+                :step="1"
+                :precision="0"
+                size="small"
+                class="sweep__tolerance-input"
+              />
+              <span>{{ t('pages.sweep.toleranceUnit') }}</span>
+            </div>
+            <p class="sweep__hint">
+              {{
+                sizeToleranceKb > 0
+                  ? t('pages.sweep.toleranceCurrent', { n: sizeToleranceKb })
+                  : t('pages.sweep.toleranceCurrentNone')
+              }}
+            </p>
+            <NButton size="small" type="primary" @click="applyTolerance">
+              {{ t('pages.sweep.toleranceApply') }}
+            </NButton>
+          </NCard>
+
+          <NCard embedded size="small" :title="t('pages.sweep.structuralTitle')">
+            <p class="sweep__hint">{{ t('pages.sweep.structuralHint') }}</p>
+            <div class="sweep__tolerance-footer">
+              <NButton
+                size="small"
+                type="primary"
+                :loading="structuralLoading"
+                :disabled="structuralLoading"
+                @click="markNoStructDiff"
+              >
+                {{ t('pages.sweep.structuralApply') }}
+              </NButton>
+              <NButton
+                size="small"
+                :disabled="structuralMarked.length === 0 || structuralLoading"
+                @click="undoStructuralMark"
+              >
+                {{ t('pages.sweep.structuralUndo') }}
+              </NButton>
+            </div>
+          </NCard>
         </div>
-        <p class="sweep__hint">{{ t('pages.sweep.toleranceHint') }}</p>
         <template #footer>
           <div class="sweep__tolerance-footer">
-            <NButton size="small" @click="showTolerance = false">{{ t('common.cancel') }}</NButton>
-            <NButton size="small" type="primary" @click="showTolerance = false">
-              {{ t('common.confirm') }}
-            </NButton>
+            <NButton size="small" @click="showTolerance = false">{{ t('common.close') }}</NButton>
           </div>
         </template>
       </NModal>
@@ -2910,263 +2651,13 @@ watch(
       </div>
     </template>
 
-    <!-- ── 整理变形（原版：双视图分段 + 扫描选项卡（阈值/开始扫描/白名单）+ 空态） ── -->
-    <template v-else-if="activeTab === 'morph'">
-      <div class="sweep__morph-tabs" role="tablist">
-        <button
-          type="button"
-          class="sweep__morph-tab"
-          :class="{ 'sweep__morph-tab--active': morphView === 'count' }"
-          role="tab"
-          :aria-selected="morphView === 'count'"
-          @click="morphView = 'count'"
-        >
-          {{ t('pages.sweep.morphCountTab') }}
-        </button>
-        <button
-          type="button"
-          class="sweep__morph-tab"
-          :class="{ 'sweep__morph-tab--active': morphView === 'duplicate' }"
-          role="tab"
-          :aria-selected="morphView === 'duplicate'"
-          @click="morphView = 'duplicate'"
-        >
-          {{ t('pages.sweep.morphDupTab') }}
-        </button>
-      </div>
-
-      <Panel v-if="morphView === 'count'" class="sweep__morph-options">
-        <div class="sweep__morph-options-inner">
-          <h3 class="sweep__panel-title">{{ t('pages.sweep.scanOptions') }}</h3>
-          <div class="sweep__morph-threshold-row">
-            <span class="sweep__option-label">{{ t('pages.sweep.morphThreshold') }}</span>
-            <NInputNumber
-              v-model:value="morphThreshold"
-              :min="0"
-              :step="50"
-              size="small"
-              class="sweep__threshold"
-            />
-            <span class="sweep__hint">{{ t('pages.sweep.morphThresholdHint') }}</span>
-          </div>
-          <div class="sweep__morph-actions">
-            <NButton
-              type="primary"
-              :loading="morphRunning"
-              :disabled="!hasRoot"
-              @click="runMorphScan"
-            >
-              {{ t('pages.sweep.scanStart') }}
-            </NButton>
-            <NButton secondary @click="showWhitelist = true">{{
-              t('pages.sweep.morphWhitelist', { n: morphWhitelist.length })
-            }}</NButton>
-          </div>
-        </div>
-      </Panel>
-
-      <Panel v-if="morphView === 'count'" class="sweep__result" padded>
-        <TaskProgress
-          v-if="morphRunning && morphProgress"
-          :percent="morphPercent"
-          :done="morphProgress.done"
-          :total="morphProgress.total"
-          :current="morphProgress.current"
-          :label="t('pages.sweep.morphScanning')"
-          :stoppable="false"
-        />
-
-        <div v-else-if="filteredMorphRows.length > 0" class="sweep__list">
-          <div v-for="row in filteredMorphRows" :key="row.varPath" class="sweep__morph">
-            <div class="sweep__morph-row">
-              <button type="button" class="sweep__morph-main" @click="toggleMorph(row.varPath)">
-                <span class="sweep__morph-title">
-                  <NTag
-                    v-if="row.summary.isMorphOnly"
-                    size="small"
-                    :bordered="false"
-                    type="success"
-                  >
-                    {{ t('pages.sweep.morphOnly') }}
-                  </NTag>
-                  <span class="sweep__morph-filename">{{ row.fileName }}</span>
-                </span>
-                <span class="sweep__morph-path">
-                  {{
-                    t('pages.sweep.morphBreakdown', {
-                      female: row.summary.byGender.female,
-                      male: row.summary.byGender.male,
-                      other: row.summary.byGender.other
-                    })
-                  }}
-                </span>
-              </button>
-              <div class="sweep__morph-count vt-num">{{ row.summary.morphCount }}</div>
-            </div>
-            <div v-if="expandedMorph.includes(row.varPath)" class="sweep__occurrences">
-              <div v-for="item in row.items" :key="item.relPath" class="sweep__occ">
-                <span class="sweep__occ-main">
-                  <span class="sweep__occ-name">{{ item.name }}</span>
-                  <span class="sweep__occ-path">{{ item.relPath }}</span>
-                </span>
-                <span class="sweep__occ-meta">
-                  <NTag size="small" :bordered="false">{{ item.gender }}</NTag>
-                  <span class="sweep__occ-size vt-num">{{ formatBytes(item.size) }}</span>
-                </span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div v-else-if="!hasRoot" class="sweep__empty">
-          <EmptyState
-            :description="t('pages.sweep.needRoot')"
-            :hint="t('pages.sweep.needRootHint')"
-          >
-            <template #action>
-              <NButton type="primary" @click="router.push('/resources/libraryDir')">
-                {{ t('pages.sweep.goLibrary') }}
-              </NButton>
-            </template>
-          </EmptyState>
-        </div>
-
-        <div v-else class="sweep__empty-hero">
-          <span class="sweep__empty-icon">
-            <NIcon :size="32"><AppIcon name="leaf" /></NIcon>
-          </span>
-          <h2 class="sweep__empty-title">{{ t('pages.sweep.morphEmptyTitle') }}</h2>
-          <p class="sweep__empty-hint">{{ t('pages.sweep.morphEmptyHint1') }}</p>
-          <p class="sweep__empty-hint">{{ t('pages.sweep.morphEmptyHint2') }}</p>
-        </div>
-      </Panel>
-
-      <template v-if="morphView === 'duplicate'">
-        <div class="sweep__scanbar">
-          <div class="sweep__scanbar-group">
-            <NButton
-              type="primary"
-              class="sweep__scan-start"
-              :loading="morphDupRunning"
-              :disabled="!hasRoot"
-              @click="runMorphDupScan"
-            >
-              <template #icon
-                ><NIcon :size="15"><AppIcon name="search" /></NIcon
-              ></template>
-              {{ t('pages.sweep.scanStart') }}
-            </NButton>
-            <NButton class="sweep__scan-scope" :disabled="!hasRoot" @click="showScanScope = true">
-              {{ t('pages.sweep.scanScope') }}
-              {{ t('pages.sweep.scopeSelectedPrefix') }}
-              <span class="sweep__scope-num vt-num">{{ effectiveScanRoots.length }}</span>
-              {{ t('pages.sweep.scopeSelectedSuffix') }}
-            </NButton>
-          </div>
-          <div class="sweep__scanbar-spacer" />
-          <NInput
-            v-model:value="morphDupSearch"
-            class="sweep__dup-search"
-            clearable
-            :placeholder="t('pages.sweep.morphDupSearch')"
-          />
-          <NSelect
-            v-model:value="morphDupType"
-            class="sweep__dup-filter"
-            :options="morphDupTypeOptions"
-          />
-          <NSelect
-            v-model:value="morphDupGender"
-            class="sweep__dup-filter"
-            :options="morphDupGenderOptions"
-          />
-        </div>
-
-        <Panel class="sweep__result" padded>
-          <TaskProgress
-            v-if="morphDupRunning && morphDupProgress"
-            :percent="morphDupPercent"
-            :done="morphDupProgress.done"
-            :total="morphDupProgress.total"
-            :current="morphDupProgress.current"
-            :label="t('pages.sweep.morphDupScanning')"
-            :stoppable="false"
-          />
-
-          <div v-else-if="filteredMorphDupGroups.length > 0" class="sweep__list">
-            <div v-for="group in filteredMorphDupGroups" :key="group.key" class="sweep__morph">
-              <div class="sweep__morph-row">
-                <button type="button" class="sweep__morph-main" @click="toggleDupGroup(group.key)">
-                  <span class="sweep__morph-title">
-                    <NTag
-                      size="small"
-                      :bordered="false"
-                      :type="group.type === 'identical' ? 'default' : 'warning'"
-                    >
-                      {{
-                        group.type === 'identical'
-                          ? t('pages.sweep.morphDupIdentical')
-                          : t('pages.sweep.morphDupConflict')
-                      }}
-                    </NTag>
-                    <span class="sweep__morph-filename">{{ group.key }}</span>
-                  </span>
-                  <span class="sweep__morph-path">
-                    {{ t('pages.sweep.morphDupGroupMeta', { n: group.occurrences.length }) }}
-                  </span>
-                </button>
-                <div class="sweep__morph-count">
-                  <div class="sweep__morph-count-num vt-num">{{ group.occurrences.length }}</div>
-                  <div class="sweep__morph-count-label">{{ t('pages.sweep.morphDupCopies') }}</div>
-                </div>
-                <div class="sweep__morph-size vt-num">{{ formatBytes(group.totalSize) }}</div>
-              </div>
-
-              <div v-if="expandedDupGroups.includes(group.key)" class="sweep__occurrences">
-                <div
-                  v-for="occurrence in group.occurrences"
-                  :key="`${occurrence.varPath}::${occurrence.key}`"
-                  class="sweep__occ"
-                >
-                  <span class="sweep__occ-main">
-                    <span class="sweep__occ-name">{{ occurrence.fileName }}</span>
-                    <span class="sweep__occ-path">{{ occurrence.varPath }}</span>
-                  </span>
-                  <span class="sweep__occ-meta">
-                    <NTag size="small" :bordered="false">
-                      {{ t(`pages.sweep.morphDupGenders.${occurrence.gender}`) }}
-                    </NTag>
-                    <span class="sweep__occ-size vt-num">{{ formatBytes(occurrence.size) }}</span>
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div v-else-if="!hasRoot" class="sweep__empty">
-            <EmptyState
-              :description="t('pages.sweep.needRoot')"
-              :hint="t('pages.sweep.needRootHint')"
-            >
-              <template #action>
-                <NButton type="primary" @click="router.push('/resources/libraryDir')">
-                  {{ t('pages.sweep.goLibrary') }}
-                </NButton>
-              </template>
-            </EmptyState>
-          </div>
-
-          <div v-else class="sweep__empty-hero">
-            <span class="sweep__empty-icon">
-              <NIcon :size="32"><AppIcon name="leaf" /></NIcon>
-            </span>
-            <h2 class="sweep__empty-title">{{ t('pages.sweep.morphDupEmptyTitle') }}</h2>
-            <p class="sweep__empty-hint">{{ t('pages.sweep.morphDupEmptyHint1') }}</p>
-            <p class="sweep__empty-hint">{{ t('pages.sweep.morphDupEmptyHint2') }}</p>
-          </div>
-        </Panel>
-      </template>
-    </template>
+    <!-- 整理变形：子标签与内容由共用组件承载（对齐 1.2.2 morph 标签） -->
+    <MorphSweepPanel
+      v-else-if="activeTab === 'morph'"
+      :scan-roots="effectiveScanRoots"
+      :has-root="hasRoot"
+      @open-scan-scope="showScanScope = true"
+    />
 
     <!-- 按类型整理（K-3/K-4）：只读分析 + 方案预览；执行移动由 K-5 接入 -->
     <SplitPageLayout v-else-if="activeTab === 'classify'" :aside-width="320" class="sweep__layout">
@@ -3661,36 +3152,6 @@ watch(
       @add-to-collection="onUnusedAddToCollection"
       @update:show="(value: boolean) => (unusedDrawerOpen = value)"
     />
-
-    <NModal
-      v-model:show="showWhitelist"
-      preset="card"
-      :title="t('pages.sweep.whitelistTitle')"
-      style="width: 460px"
-    >
-      <div class="sweep__rules">
-        <p class="sweep__hint">{{ t('pages.sweep.whitelistHint') }}</p>
-        <div class="sweep__whitelist-add">
-          <NInput
-            v-model:value="whitelistInput"
-            :placeholder="t('pages.sweep.whitelistPlaceholder')"
-            @keyup.enter="addWhitelistEntry"
-          />
-          <NButton size="small" type="primary" @click="addWhitelistEntry">
-            {{ t('pages.sweep.whitelistAdd') }}
-          </NButton>
-        </div>
-        <div v-if="morphWhitelist.length > 0" class="sweep__whitelist-list">
-          <div v-for="entry in morphWhitelist" :key="entry" class="sweep__whitelist-row">
-            <span class="sweep__whitelist-name" :title="entry">{{ entry }}</span>
-            <NButton size="tiny" secondary @click="removeWhitelistEntry(entry)">
-              {{ t('common.delete') }}
-            </NButton>
-          </div>
-        </div>
-        <p v-else class="sweep__hint">{{ t('pages.sweep.whitelistEmpty') }}</p>
-      </div>
-    </NModal>
   </div>
 </template>
 
@@ -4655,76 +4116,28 @@ watch(
   padding-top: var(--vt-space-3);
 }
 
-/* 变形：双视图分段 + 选项卡 */
-.sweep__morph-tabs {
-  display: flex;
-  flex: none;
-  overflow: hidden;
-  background: var(--vt-bg-elevated);
-  border: 1px solid var(--vt-border);
-  border-radius: var(--vt-radius-sm);
-}
-
-.sweep__morph-tab {
-  flex: 1;
-  height: 34px;
-  font: inherit;
+/* 容差 / 规则弹窗 */
+.sweep__dup-summary {
+  margin: 0 0 var(--vt-space-2);
   font-size: var(--vt-font-size-md);
   color: var(--vt-text-secondary);
-  cursor: pointer;
-  background: transparent;
-  border: none;
-  border-left: 1px solid var(--vt-border);
 }
 
-.sweep__morph-tab:first-child {
-  border-left: none;
-}
-
-.sweep__morph-tab--active {
-  color: var(--vt-text-primary);
-  background: var(--vt-bg-card);
-}
-
-.sweep__morph-options {
-  flex: none;
-}
-
-.sweep__morph-options-inner {
+.sweep__tolerance {
   display: flex;
   flex-direction: column;
   gap: var(--vt-space-3);
-  padding: 12px 16px;
 }
 
-.sweep__morph-threshold-row {
+.sweep__tolerance-row {
   display: flex;
   gap: var(--vt-space-2);
   align-items: center;
-}
-
-.sweep__morph-actions {
-  display: flex;
-  gap: var(--vt-space-2);
-}
-
-/* 容差 / 规则弹窗 */
-.sweep__tolerance {
-  display: flex;
-  gap: var(--vt-space-2);
-  align-items: center;
-}
-
-.sweep__tolerance-label {
-  font-size: var(--vt-font-size-md);
+  margin-bottom: var(--vt-space-2);
 }
 
 .sweep__tolerance-input {
-  width: 96px;
-}
-
-.sweep__tolerance-unit {
-  color: var(--vt-text-secondary);
+  width: 110px;
 }
 
 .sweep__tolerance-footer {
@@ -4768,39 +4181,6 @@ watch(
   overflow: hidden;
   font-size: 12px;
   color: var(--vt-text-tertiary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sweep__whitelist-add {
-  display: flex;
-  gap: var(--vt-space-2);
-}
-
-.sweep__whitelist-list {
-  display: flex;
-  flex-direction: column;
-  max-height: 260px;
-  overflow: auto;
-}
-
-.sweep__whitelist-row {
-  display: flex;
-  gap: var(--vt-space-2);
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--vt-divider);
-}
-
-.sweep__whitelist-row:last-child {
-  border-bottom: 0;
-}
-
-.sweep__whitelist-name {
-  min-width: 0;
-  overflow: hidden;
-  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
