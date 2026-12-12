@@ -12,7 +12,7 @@ export const SUPPORTED_LOCALES: readonly LocaleCode[] = ['zh-CN', 'en-US']
 export const i18n = createI18n({
   legacy: false,
   locale: 'zh-CN',
-  fallbackLocale: 'en-US',
+  fallbackLocale: 'zh-CN',
   messages: {
     'zh-CN': zhCN,
     'en-US': enUS

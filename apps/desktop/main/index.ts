@@ -22,7 +22,8 @@ const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
+    log.warn('检测到第二个实例，已转交到现有窗口', { argv: argv.slice(1) })
     const existing = getMainWindow()
     if (!existing) return
     if (existing.isMinimized()) existing.restore()
@@ -30,6 +31,14 @@ if (!gotSingleInstanceLock) {
     existing.focus()
   })
 }
+
+/**
+ * 渲染进程崩溃/被杀：原版会留下日志便于排查；本仓至少落一条 error，
+ * 否则用户只看到白屏，日志里什么都没有。
+ */
+app.on('render-process-gone', (_event, _contents, details) => {
+  log.error('渲染进程退出', { reason: details.reason, exitCode: details.exitCode })
+})
 
 const isPrerelease = (): boolean => app.getVersion().includes('-')
 

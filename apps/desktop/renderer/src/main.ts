@@ -4,6 +4,7 @@ import {
   NConfigProvider,
   NMessageProvider,
   NDialogProvider,
+  NNotificationProvider,
   darkTheme,
   dateEnUS,
   dateZhCN,
@@ -42,7 +43,10 @@ const Root = defineComponent({
         {
           default: () =>
             h(NMessageProvider, null, {
-              default: () => h(NDialogProvider, null, { default: () => h(App) })
+              default: () =>
+                h(NDialogProvider, null, {
+                  default: () => h(NNotificationProvider, null, { default: () => h(App) })
+                })
             })
         }
       )

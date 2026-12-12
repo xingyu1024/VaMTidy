@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { NButton, NIcon, NLayout, NMenu, NTooltip, useMessage, type MenuOption } from 'naive-ui'
-import { MENU, ROUTE_TO_SECTION, type RouteSection, type ThemeMode } from '@vamtidy/contracts'
+import { MENU, ROUTE_TO_SECTION, type RouteSection } from '@vamtidy/contracts'
 import { useAppStore } from '../stores/app'
 import { useGameLaunch } from '../composables/useGameLaunch'
 import { renderMenuIcon } from '../components/common/menu-icons'
@@ -109,12 +109,9 @@ function onSideMenuSelect(key: string): void {
   void router.push(key)
 }
 
-/** 顶栏明暗快捷切换（原版顶栏太阳图标）：dark → light → auto 循环。 */
-const THEME_CYCLE: readonly ThemeMode[] = ['dark', 'light', 'auto']
-function cycleTheme(): void {
-  const idx = THEME_CYCLE.indexOf(appStore.theme)
-  const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length]
-  void appStore.setTheme(next)
+/** 顶栏明暗快捷切换（原版顶栏太阳图标）：只切 dark / light 两态。 */
+function toggleTheme(): void {
+  void appStore.setTheme(appStore.isDark ? 'light' : 'dark')
 }
 </script>
 
@@ -209,7 +206,7 @@ function cycleTheme(): void {
                 quaternary
                 circle
                 :aria-label="t('pages.theme.modeToggle')"
-                @click="cycleTheme"
+                @click="toggleTheme"
               >
                 <template #icon>
                   <NIcon size="16">

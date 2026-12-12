@@ -80,7 +80,7 @@ packages/contracts/           IPC 契约唯一事实源
 packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
   src/var-name.ts             VAR 文件名解析 / 格式化 / 版本比较
 
-docs/parity/deviations.md     与 1.2.2 的 72 条刻意差异及理由（D-01…D-72）
+docs/parity/deviations.md     与 1.2.2 的 73 条刻意差异及理由（D-01…D-73）
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
 docs/parity/capability-design.md   付费能力自研设计（P0–P8 已实现）
 docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单 O-1…O-10 全部落地）
@@ -318,6 +318,9 @@ pnpm dist:portable   # 便携版
   （D-72）：Var 同步期 2 秒自动刷新、切目录清空勾选并重置分页；预设按依赖数量排序、
   清除筛选、卡片「···」、页大小 60/120/240；重复卡头组数/文件数/两类计数；
   主题色板 key 与 1.2.2 对齐并补中英文 tooltip。
+  外壳与主进程收口（D-73）：四层 Provider（含 `NNotificationProvider`）、
+  顶栏明暗两态、`render-process-gone`/第二实例日志、i18n 兜底 `zh-CN`；
+  locale 代码保留 `zh-CN`/`en-US`（刻意差异）。
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、

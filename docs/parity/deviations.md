@@ -2258,3 +2258,23 @@ hover tooltip 显示操作名，删除走 `NDialog` 二次确认，只剩一条�
 （`MorphSweepPanel`）与预设置信改动，`.only` 无法干净切分，故本批仅提交
 合集/Var/主题与文档；预设排序/「···」、重复卡头与 480 双卡实现留在工作区，
 待用户改动落库后随下一批提交。
+
+## D-73 外壳与主进程收口（2026-12-12）
+
+**原版取证**：
+- 顶栏太阳图标只切深色/浅色两态（不循环 auto）。
+- 渲染层使用 `NNotificationProvider`（原版有通知、消息、对话框三层）。
+- 主进程记录渲染进程崩溃（`render-process-gone`）与第二实例转交日志。
+
+**本仓落地**：
+1. `NConfigProvider → NMessageProvider → NDialogProvider → NNotificationProvider`
+   四层嵌套；通知 API 可用，页面按需使用。
+2. 顶栏切换改为 `dark ↔ light` 两态；`auto` 仍可从设置/存储进入，只是顶栏不再循环。
+3. `render-process-gone` 落 `error` 日志（reason/exitCode）；`second-instance`
+   落 `warn` 并继续把已有窗口带到前台。
+4. i18n `fallbackLocale` 改 `zh-CN`（原版中文兜底）。
+5. 合集仓储 `exclusive` 写回真值（D-72 第 1 条的实现落点，随本批提交）。
+
+**仍保留差异**：locale 代码继续用 `zh-CN` / `en-US`（原版 `zh-cn`/`en-us`）。
+本仓 store 键、localStorage、语言下拉与测试都按带地区码的大写形式固化，
+改小写会同时影响持久化与 E2E，收益仅为字符串一致，故登记为刻意差异。

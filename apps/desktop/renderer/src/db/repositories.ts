@@ -1215,7 +1215,7 @@ export async function saveCollections(
         parentId: '',
         type: collection.type === 'dynamic' ? 'dynamic' : 'manual',
         source: groupRows.find((row) => row.id === collection.groupId)?.source ?? 'user',
-        exclusive: false,
+        exclusive: collection.exclusive === true,
         createdAt: created.get(collection.id) ?? now,
         updatedAt: now,
         sortOrder: index,
