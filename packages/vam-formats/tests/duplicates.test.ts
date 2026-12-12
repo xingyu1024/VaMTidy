@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { LibraryVarFile } from '@vamtidy/contracts'
 import {
+  assertDuplicateDeletionDependencies,
   buildDuplicateGroups,
   collectDuplicateDeletionPaths,
+  duplicateDeletionPathsFromKeepers,
   setDuplicateKeeper
 } from '../src/library/duplicates'
 import { parseVarFileName } from '../src/var-name'
@@ -106,5 +108,43 @@ describe('重复包判定', () => {
 
     expect(() => collectDuplicateDeletionPaths(groups, [groups[0].id], files, true)).not.toThrow()
     expect(() => collectDuplicateDeletionPaths(groups, [groups[0].id], [files[1]], true)).toThrow()
+  })
+})
+
+describe('逐文件选择（1.2.2 DeleteBatch）', () => {
+  const files = [
+    varFile('C:/A/Acme.Package.2.var', 10),
+    varFile('C:/B/Acme.Package.1.var', 10),
+    varFile('C:/C/Acme.Package.1.latest.var', 10)
+  ]
+
+  it('由保留项反推同组其余文件，未给出保留项的组不动', () => {
+    const groups = buildDuplicateGroups(files, true)
+    const paths = duplicateDeletionPathsFromKeepers(groups, [
+      'C:/C/Acme.Package.1.latest.var',
+      'C:/Outside.var'
+    ])
+    expect(paths.sort()).toEqual(['C:/A/Acme.Package.2.var', 'C:/B/Acme.Package.1.var'])
+    expect(duplicateDeletionPathsFromKeepers(groups, [])).toEqual([])
+  })
+
+  it('可只删组内任意一个文件，保留另外两个（不再受 keeperPath 约束）', () => {
+    const groups = buildDuplicateGroups(files, true)
+    const selected = ['C:/B/Acme.Package.1.var']
+    expect(() => assertDuplicateDeletionDependencies(selected, files)).not.toThrow()
+    const remaining = files.filter((file) => !selected.includes(file.filePath))
+    expect(remaining).toHaveLength(2)
+    // 组数据未被修改，选择与 keeperPath 解耦
+    expect(groups[0].files).toHaveLength(3)
+  })
+
+  it('依赖复核：删光同包名所有版本时抛错', () => {
+    const onlyTwo = files.slice(0, 2)
+    expect(() =>
+      assertDuplicateDeletionDependencies(
+        onlyTwo.map((file) => file.filePath),
+        onlyTwo
+      )
+    ).toThrow(/缺失依赖包/)
   })
 })

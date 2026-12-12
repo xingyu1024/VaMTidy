@@ -51,7 +51,15 @@ export const STORE_KEY = {
   /** 按需启动：方案变动后自动重建软链（原版 `demand-auto-sync`） */
   demandAutoSync: 'demand.autoSync',
   /** 按需启动：依赖放 `AddonPackages/depend` 而不是并入 `link-packages` */
-  demandSplitDepend: 'demand.splitDepend'
+  demandSplitDepend: 'demand.splitDepend',
+  /** VAR 文件页：每页条数（原版 `var-files-page-size`） */
+  varFilesPageSize: 'varFiles.pageSize',
+  /** VAR 文件页：视图模式（原版 `var-files-view-mode`） */
+  varFilesViewMode: 'varFiles.viewMode',
+  /** VAR 文件页：排序字段（原版 `var-files-sort-field`） */
+  varFilesSortField: 'varFiles.sortField',
+  /** VAR 文件页：排序方向（原版 `var-files-sort-by`） */
+  varFilesSortBy: 'varFiles.sortBy'
 } as const
 
 export type StoreKey = (typeof STORE_KEY)[keyof typeof STORE_KEY]

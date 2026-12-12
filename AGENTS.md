@@ -73,14 +73,14 @@ apps/desktop/renderer/src/    Vue 3 + Naive UI
 packages/contracts/           IPC 契约唯一事实源
   src/channels.ts             188 个 handler + 17 个推送事件
   src/errors.ts               三段式错误码（14 个）
-  src/store-keys.ts           23 个自主命名配置键
+  src/store-keys.ts           27 个自主命名配置键
   src/routes.ts               3 分区 / 17 叶子菜单表
   src/types.ts                跨层域类型
 
 packages/vam-formats/         VaM 格式纯解析（零 electron 依赖）
   src/var-name.ts             VAR 文件名解析 / 格式化 / 版本比较
 
-docs/parity/deviations.md     与 1.2.2 的 67 条刻意差异及理由（D-01…D-67）
+docs/parity/deviations.md     与 1.2.2 的 68 条刻意差异及理由（D-01…D-68）
 docs/parity/membership-paywall.md  1.2.2 付费功能清单与四层授权判定（只读取证）
 docs/parity/capability-design.md   付费能力自研设计（P0–P8 已实现）
 docs/parity/ui-ux-design.md        界面与视觉设计（令牌实测/5 页布局/优化清单 O-1…O-10 全部落地）
@@ -207,7 +207,7 @@ pnpm dist:portable   # 便携版
 
 骨架已完成并可运行，界面已按 1.2.2 实测 CSS 全量重做（U10）：
 
-- **契约**：188 通道 / 17 推送 / 14 错误码 / 23 配置键 / 17 路由，全部有测试守护。
+- **契约**：188 通道 / 17 推送 / 14 错误码 / 27 配置键 / 17 路由，全部有测试守护。
 - **主进程**：18 个 ipc 模块（另有 `index.ts` 注册入口与 `router.ts` 封装），
   188 条通道**全部注册**（启动日志「契约未覆盖 0 条」）。
 - **preload**：白名单桥，**只暴露 `api` 一个命名空间**（D-16；不再透传
@@ -257,7 +257,7 @@ pnpm dist:portable   # 便携版
   220 宽来源树；原文为标签弹窗。
   剩余五页（U26，D-44）：设置改原版三卡（基础设置含无图模式开关 + 精确依赖三态 +
   日志、网络设置线路 A/B、数据管理四颗清空按钮）+ 通用与下载卡 + 恢复默认设置卡；
-  无图模式落 `ui.noImageMode`（当时 19 键，现 23 键，以 `STORE_KEY` 为准），启动写 `<html data-no-image>` 由 CSS 统一模糊缩略图；
+  无图模式落 `ui.noImageMode`（当时 19 键，现 27 键，以 `STORE_KEY` 为准），启动写 `<html data-no-image>` 由 CSS 统一模糊缩略图；
   游戏本体页接入 `system.checkNtfs` 显示绿色「NTFS 硬盘」标签；库目录 / 个性化 / 关于按实测核对。
   launch 五页复核（U27，D-45）：按需启动补「已自动检查失效引用/已自动同步」徽章 + 卡头
   图标按钮组 + 208+46 连体搜索；更新内容改原版「说明 + 22px 版本号 + GitHub 链接」
@@ -305,11 +305,11 @@ pnpm dist:portable   # 便携版
   两栏（一键选择/删除全部）；整理变形补双视图 + Morph 数量阈值 + 可编辑白名单 + 重复变形指纹分组。
   游戏本体页（D-64）按 1.2.2 实测重排，录入/编辑弹窗抽成开始页与本体页共用的
   `GameBodyEditor`；Var 文件页（D-66）补合集多选筛选、设置到…、依赖获取优先级、
-  搜索历史与导出/批量删除弹窗，默认信息视图。
+  搜索历史与导出/批量删除弹窗，默认图片视图（D-68 修正 D-66）。
 - **安全**：CSP 全量指令（`default-src`/`script-src`/`object-src`/`base-uri`/
   `form-action`）、外链与 webview attach 过白名单、权限请求一律拒绝（D-16）。
 - **验证**：`tsc` 0 错、`vue-tsc` 0 错、`eslint` 0 错、
-  **72 个文件 / 580 条单测/契约测试绿、80 条 E2E 绿**、三段构建成功（2026-12-12）。
+  **73 个文件 / 588 条单测/契约测试绿、80 条 E2E 绿**、三段构建成功（2026-12-12）。
 
 **已实现**（真实可用）：库根管理、目录浏览、VAR 包名解析、zip 元数据与
 **包内缩略图读取**、VAR 清单内存/磁盘缓存、ZIP 句柄池、三模式依赖解析（`off/full/fallback`）、

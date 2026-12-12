@@ -36,8 +36,8 @@ import type {
   ClassifyPlan
 } from '@vamtidy/vam-formats'
 import {
-  collectDuplicateDeletionPaths,
-  setDuplicateKeeper,
+  assertDuplicateDeletionDependencies,
+  duplicateDeletionPathsFromKeepers,
   VAR_CATEGORY_COLORS,
   VAR_CATEGORY_ORDER,
   type VarCategory
@@ -1744,7 +1744,8 @@ const progressPercent = computed(() =>
     ? Math.round((progress.value.done / progress.value.total) * 100)
     : null
 )
-const selectedIds = ref<string[]>([])
+/** 重复页选择键是 `filepath`（1.2.2 `DeleteBatch` 的 `selected`），逐文件勾选。 */
+const duplicateSelected = ref<Set<string>>(new Set())
 const expandedIds = ref<string[]>([])
 
 /** 差异对比弹窗：组行「对比」进入，A/B 默认取组内前两个文件（D-22）。 */
@@ -1838,7 +1839,7 @@ function removeDir(kind: 'save' | 'delete', index: number): void {
 
 /**
  * 跑一次自动选择：把当前组与信号送给主进程，拿回「每组保留哪一个」，
- * 然后就地改各组 keeperPath，并勾选所有组（用户再确认删除）。
+ * 然后把保留项之外的文件逐条勾选（用户再确认删除）。
  */
 /** 规则弹窗里的「自动选择保留项」：跑完自动选择并关窗。 */
 async function runAutoSelectFromRules(): Promise<void> {
@@ -1872,20 +1873,9 @@ async function runAutoSelect(): Promise<void> {
       includeConflict: autoSettings.value.includeConflict
     }
     const kept = (await api.capsule.autoSelect(payload)) as string[]
-    const keepSet = new Set(kept)
-    let applied = 0
-    const next = groups.value.map((group) => {
-      const hit = group.files.find((file) => keepSet.has(file.filePath))
-      if (!hit) return group
-      applied += 1
-      return setDuplicateKeeper(group, hit.filePath)
-    })
-    libraryStore.setGroups(next)
-    // 勾选被自动选择覆盖的组：用户看得到「接下来要删什么」
-    selectedIds.value = next
-      .filter((group) => group.files.some((file) => keepSet.has(file.filePath)))
-      .map((group) => group.id)
-    message.success(t('pages.sweep.autoSelectDone', { n: applied }))
+    // 逐文件勾选：自动选择保留项之外的文件全部标记为待删（1.2.2 同口径）
+    duplicateSelected.value = new Set(duplicateDeletionPathsFromKeepers(groups.value, kept))
+    message.success(t('pages.sweep.autoSelectDone', { n: duplicateSelected.value.size }))
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {
@@ -1895,31 +1885,29 @@ async function runAutoSelect(): Promise<void> {
 const fileByPath = computed(
   () => new Map(libraryStore.result?.files.map((file) => [file.filePath, file]))
 )
-const deletionPaths = computed(() => {
-  try {
-    return collectDuplicateDeletionPaths(
-      groups.value,
-      selectedIds.value,
-      libraryStore.result?.files ?? [],
-      checkDependencies.value
-    )
-  } catch {
-    return []
-  }
+const selectedFileCount = computed(() => duplicateSelected.value.size)
+const selectedBytes = computed(() => {
+  let total = 0
+  for (const path of duplicateSelected.value) total += fileByPath.value.get(path)?.size ?? 0
+  return total
 })
-const selectedFileCount = computed(() => deletionPaths.value.length)
-const selectedBytes = computed(() =>
-  deletionPaths.value.reduce((sum, path) => sum + (fileByPath.value.get(path)?.size ?? 0), 0)
+/** 汇总条里的「涉及 N 组」：有任一文件被选中的组。 */
+const selectedGroupCount = computed(
+  () =>
+    groups.value.filter((group) =>
+      group.files.some((file) => duplicateSelected.value.has(file.filePath))
+    ).length
 )
 
-function isSelected(id: string): boolean {
-  return selectedIds.value.includes(id)
+function isDuplicateSelected(filePath: string): boolean {
+  return duplicateSelected.value.has(filePath)
 }
 
-function toggleSelected(id: string): void {
-  selectedIds.value = isSelected(id)
-    ? selectedIds.value.filter((x) => x !== id)
-    : [...selectedIds.value, id]
+function setDuplicateSelected(filePath: string, checked: boolean): void {
+  const next = new Set(duplicateSelected.value)
+  if (checked) next.add(filePath)
+  else next.delete(filePath)
+  duplicateSelected.value = next
 }
 
 function isExpanded(id: string): boolean {
@@ -1936,14 +1924,6 @@ function groupBytes(group: DuplicateGroup): number {
   return group.files.reduce((s, f) => s + f.size, 0)
 }
 
-function chooseKeeper(group: DuplicateGroup, filePath: string): void {
-  libraryStore.setGroups(
-    groups.value.map((candidate) =>
-      candidate.id === group.id ? setDuplicateKeeper(candidate, filePath) : candidate
-    )
-  )
-}
-
 function fileSize(file: LibraryVarFile): string {
   return formatBytes(file.size)
 }
@@ -1956,7 +1936,7 @@ async function startScan(): Promise<void> {
     message.warning(t('pages.sweep.needRoot'))
     return
   }
-  selectedIds.value = []
+  duplicateSelected.value = new Set()
   expandedIds.value = []
   try {
     const result = await libraryStore.scanRoots(
@@ -1983,19 +1963,15 @@ async function startScan(): Promise<void> {
 
 function confirmDelete(): void {
   if (selectedFileCount.value === 0) return
-  let paths: string[]
+  const paths = [...duplicateSelected.value]
   try {
-    paths = collectDuplicateDeletionPaths(
-      groups.value,
-      selectedIds.value,
-      libraryStore.result?.files ?? [],
-      checkDependencies.value
-    )
+    if (checkDependencies.value) {
+      assertDuplicateDeletionDependencies(paths, libraryStore.result?.files ?? [])
+    }
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
     return
   }
-  if (paths.length === 0) return
 
   dialog.warning({
     title: t('pages.sweep.confirmDeleteTitle'),
@@ -2013,7 +1989,7 @@ function confirmDelete(): void {
         const removed = trashRemovedPaths(results)
         const failed = trashFailedPaths(results)
         libraryStore.applyDeletion(removed)
-        selectedIds.value = []
+        duplicateSelected.value = new Set()
         expandedIds.value = []
         if (failed.length > 0) {
           message.error(
@@ -2036,7 +2012,7 @@ function confirmDelete(): void {
 watch(
   () => appStore.activeGameRoot,
   () => {
-    selectedIds.value = []
+    duplicateSelected.value = new Set()
     expandedIds.value = []
     scanned.value = false
     showDiff.value = false
@@ -2167,12 +2143,6 @@ watch(
         <div v-else-if="filteredGroups.length > 0" class="sweep__list">
           <div v-for="group in pagedGroups" :key="group.id" class="sweep__morph">
             <div class="sweep__morph-row">
-              <NCheckbox
-                :checked="isSelected(group.id)"
-                class="sweep__morph-check"
-                :aria-label="group.id"
-                @update:checked="toggleSelected(group.id)"
-              />
               <button type="button" class="sweep__morph-main" @click="toggleExpanded(group.id)">
                 <span class="sweep__morph-title">
                   <NTag
@@ -2206,32 +2176,22 @@ watch(
               </NButton>
             </div>
 
-            <!-- 展开：候选文件 occurrence-item 卡片 -->
+            <!-- 展开：逐文件勾选（1.2.2 `DeleteBatch` 以 filepath 为键） -->
             <div v-if="isExpanded(group.id)" class="sweep__occurrences">
-              <button
-                v-for="file in group.files"
-                :key="file.filePath"
-                type="button"
-                class="sweep__occ"
-                :class="{ 'sweep__occ--keeper': file.filePath === group.keeperPath }"
-                :aria-pressed="file.filePath === group.keeperPath"
-                @click="chooseKeeper(group, file.filePath)"
-              >
+              <div v-for="file in group.files" :key="file.filePath" class="sweep__occ">
+                <NCheckbox
+                  :checked="isDuplicateSelected(file.filePath)"
+                  :aria-label="file.fileName"
+                  @update:checked="(checked) => setDuplicateSelected(file.filePath, checked)"
+                />
                 <span class="sweep__occ-main">
                   <span class="sweep__occ-name">{{ file.fileName }}</span>
                   <span class="sweep__occ-path">{{ file.dir }}</span>
                 </span>
                 <span class="sweep__occ-meta">
                   <span class="sweep__occ-size vt-num">{{ fileSize(file) }}</span>
-                  <span class="sweep__occ-hint">
-                    {{
-                      file.filePath === group.keeperPath
-                        ? t('pages.sweep.keep')
-                        : t('pages.sweep.setKeeper')
-                    }}
-                  </span>
                 </span>
-              </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2391,7 +2351,7 @@ watch(
         <span class="sweep__summary">
           {{
             t('pages.sweep.selectedSummary', {
-              groups: selectedIds.length,
+              groups: selectedGroupCount,
               files: selectedFileCount,
               size: formatBytes(selectedBytes)
             })
@@ -3889,7 +3849,6 @@ watch(
   font: inherit;
   color: inherit;
   text-align: left;
-  cursor: pointer;
   background: var(--vt-bg-modal);
   border: 1px solid var(--vt-border);
   border-radius: var(--vt-radius-md);
@@ -3905,15 +3864,6 @@ watch(
 
 .sweep__occ:hover {
   background: var(--vt-bg-hover);
-  border-color: var(--vt-primary);
-}
-
-.sweep__occ--keeper {
-  background: color-mix(in srgb, var(--vt-primary) 8%, var(--vt-bg-modal));
-  border-color: color-mix(in srgb, var(--vt-primary) 55%, var(--vt-border));
-}
-
-.sweep__occ--keeper:hover {
   border-color: var(--vt-primary);
 }
 
@@ -3954,14 +3904,6 @@ watch(
   font-weight: 500;
 }
 
-.sweep__occ-hint {
-  font-size: var(--vt-font-size-sm);
-  color: var(--vt-text-tertiary);
-}
-
-.sweep__occ--keeper .sweep__occ-hint {
-  color: var(--vt-primary);
-}
 .sweep__threshold {
   width: 96px;
 }

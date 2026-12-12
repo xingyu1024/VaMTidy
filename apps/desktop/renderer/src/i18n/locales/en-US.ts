@@ -1618,7 +1618,7 @@ export default {
       autoSelectHint:
         'Trim to save dirs, drop delete-dir candidates, then decide by size and path order.',
       autoSelectRun: 'Auto-select keepers',
-      autoSelectDone: 'Selected keepers for {n} groups and checked them',
+      autoSelectDone: 'Auto-select finished; {n} files are checked for deletion',
       autoSize: 'Size preference',
       autoSizeNone: 'No preference',
       autoSizeLargest: 'Keep largest',
@@ -1644,8 +1644,6 @@ export default {
       hashing: 'Comparing duplicate package hashes',
       typeIdentical: 'Identical',
       typeConflict: 'Conflict',
-      keep: 'Kept',
-      setKeeper: 'Keep this copy',
       scanPartial: 'Scan finished, but {n} folders or files could not be read',
       skippedSymlinks:
         'Skipped {n} symlinked folders; symlinked files count toward statistics but are excluded from deletion',

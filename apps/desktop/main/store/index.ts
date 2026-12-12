@@ -5,7 +5,10 @@ import type {
   DependencyScanMode,
   LaunchPreferences,
   LocaleCode,
-  ThemeMode
+  ThemeMode,
+  VarFilesSortBy,
+  VarFilesSortField,
+  VarFilesViewMode
 } from '@vamtidy/contracts'
 
 /**
@@ -45,6 +48,10 @@ interface StoreSchema {
   [STORE_KEY.launchPreferences]: LaunchPreferences
   [STORE_KEY.demandAutoSync]: boolean
   [STORE_KEY.demandSplitDepend]: boolean
+  [STORE_KEY.varFilesPageSize]: number
+  [STORE_KEY.varFilesViewMode]: VarFilesViewMode
+  [STORE_KEY.varFilesSortField]: VarFilesSortField
+  [STORE_KEY.varFilesSortBy]: VarFilesSortBy
 }
 
 let instance: ElectronStore<StoreSchema> | null = null
@@ -84,7 +91,11 @@ export function getStore(): ElectronStore<StoreSchema> {
       [STORE_KEY.commonFolders]: {},
       [STORE_KEY.launchPreferences]: {},
       [STORE_KEY.demandAutoSync]: true,
-      [STORE_KEY.demandSplitDepend]: false
+      [STORE_KEY.demandSplitDepend]: false,
+      [STORE_KEY.varFilesPageSize]: 20,
+      [STORE_KEY.varFilesViewMode]: 'grid',
+      [STORE_KEY.varFilesSortField]: 'createTime',
+      [STORE_KEY.varFilesSortBy]: 'desc'
     }
   })
   return instance

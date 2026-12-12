@@ -37,7 +37,12 @@ import { LruCache } from '../../utils/lru-cache'
 import { mapConcurrent } from '../../utils/concurrency'
 import { joinRoot } from '../../utils/path'
 import { trashFailedPaths, trashRemovedPaths } from '../../utils/trash'
-import { STORE_KEY, type VarPackageInfo } from '@vamtidy/contracts'
+import {
+  STORE_KEY,
+  type VarFilesSortField,
+  type VarFilesViewMode,
+  type VarPackageInfo
+} from '@vamtidy/contracts'
 import {
   VAR_CATEGORY_COLORS,
   VAR_CATEGORY_ORDER,
@@ -64,6 +69,10 @@ import {
   type HiddenFilter
 } from '../../utils/var-filter'
 import { formatBytes } from '../../utils/format'
+import {
+  invertSelection as invertFilterSelection,
+  selectAllInFilter
+} from '../../utils/var-selection'
 
 /**
  * VAR 文件浏览。
@@ -95,7 +104,7 @@ const showSearch = ref(false)
 const searchDraft = ref('')
 const searchHistory = ref<string[]>([])
 const SEARCH_HISTORY_KEY = 'varfile.searchHistory'
-const SEARCH_HISTORY_MAX = 10
+const SEARCH_HISTORY_MAX = 20
 
 async function loadSearchHistory(): Promise<void> {
   try {
@@ -153,8 +162,8 @@ const packages = ref<VarRow[]>([])
  * - `grid`：图片网格（默认，原版 `var-files-view-mode` 存 `grid`）
  * - `list`：表格（缩略图/名称/类型/大小/状态/依赖数量/被需要/创建时间）
  */
-type ViewMode = 'info' | 'grid' | 'list'
-const view = ref<ViewMode>('info')
+type ViewMode = VarFilesViewMode
+const view = ref<ViewMode>('grid')
 /** 上次同步摘要：失败包数、删除数等，显示在工具条里（不静默） */
 const lastSync = ref<LibrarySyncSummary | null>(null)
 
@@ -207,7 +216,7 @@ const filtered = computed(() => {
     hidden: hiddenNames.value
   })
   if (!selectedOnly.value) return base
-  return base.filter((row) => selected.value.has(row.fileName))
+  return base.filter((row) => selected.value.has(row.filePath))
 })
 
 // 左侧资源库目录树（原版 varfile 左栏）：按 AddonPackages 下相对目录聚合。
@@ -501,11 +510,14 @@ async function toggleFavorite(pkg: VarPackageInfo): Promise<void> {
   }
 }
 
-/** 选中集：仅当前页的卡片/表格选择（原版勾选后工具栏出现「清空 / 查看已选的 N 个文件」）。 */
+/**
+ * 选中集：键为 `filepath`，范围是当前筛选结果（跨页保留，1.2.2 同口径）。
+ * 勾选后工具栏出现「清空 / 查看已选的 N 个文件」。
+ */
 const selected = ref<Set<string>>(new Set())
 /** 当前页是否已经全选（原版「全选」按钮变主色浅底）。 */
 const pageAllSelected = computed(
-  () => paged.value.length > 0 && paged.value.every((pkg) => selected.value.has(pkg.fileName))
+  () => paged.value.length > 0 && paged.value.every((pkg) => selected.value.has(pkg.filePath))
 )
 /** 「查看已选的 N 个文件」：只看勾选结果，再次点击或清空选择即退出。 */
 const selectedOnly = ref(false)
@@ -518,20 +530,25 @@ watch(
 
 function toggleSelect(pkg: VarPackageInfo): void {
   const next = new Set(selected.value)
-  if (next.has(pkg.fileName)) next.delete(pkg.fileName)
-  else next.add(pkg.fileName)
+  if (next.has(pkg.filePath)) next.delete(pkg.filePath)
+  else next.add(pkg.filePath)
   selected.value = next
 }
 
+/** 全选 = 当前筛选结果并入已选（原版 `handleSelectAll`，不是当前页）。 */
 function toggleAll(): void {
-  if (paged.value.every((pkg) => selected.value.has(pkg.fileName))) selected.value = new Set()
-  else selected.value = new Set(paged.value.map((pkg) => pkg.fileName))
+  selected.value = selectAllInFilter(
+    selected.value,
+    filtered.value.map((pkg) => pkg.filePath)
+  )
 }
 
+/** 反选 = 筛选集内取反，筛选集之外保留（原版 `handleInverseSelect`）。 */
 function invertSelection(): void {
-  const next = new Set<string>()
-  for (const pkg of paged.value) if (!selected.value.has(pkg.fileName)) next.add(pkg.fileName)
-  selected.value = next
+  selected.value = invertFilterSelection(
+    selected.value,
+    filtered.value.map((pkg) => pkg.filePath)
+  )
 }
 
 /** 批量加入合集：目标文件用 `fileName`（与 CollectionDatabase 的 varFilename 同口径）。 */
@@ -549,7 +566,9 @@ function openCollectionPicker(): void {
     message.warning(t('pages.collection.selectFirst'))
     return
   }
-  collectionTargets.value = [...selected.value]
+  collectionTargets.value = packages.value
+    .filter((pkg) => selected.value.has(pkg.filePath))
+    .map((pkg) => pkg.fileName)
   showCollectionPicker.value = true
 }
 
@@ -592,7 +611,12 @@ async function applyPresetSelection(paths: string[]): Promise<void> {
       for (const dependency of result?.dependencies ?? []) dependencies.add(dependency)
     })
     const matched = matchPresetDependencies([...dependencies], packages.value)
-    selected.value = new Set(matched.files)
+    const pathByName = new Map(packages.value.map((pkg) => [pkg.fileName, pkg.filePath]))
+    selected.value = new Set(
+      matched.files
+        .map((fileName) => pathByName.get(fileName))
+        .filter((filePath): filePath is string => Boolean(filePath))
+    )
     if (matched.files.length === 0) {
       message.warning(t('pages.varfile.presetNoMatch', { n: dependencies.size }))
     } else {
@@ -647,9 +671,12 @@ async function exportSelected(): Promise<void> {
   }
   exporting.value = true
   try {
+    // 选择键是 filepath；依赖闭包工具按 fileName 计算，进出各转换一次。
+    const selectedRows = packages.value.filter((pkg) => selected.value.has(pkg.filePath))
+    const selectedNames = selectedRows.map((pkg) => pkg.fileName)
     const expanded = exportWithDependencies.value
-      ? await expandWithDependencies([...selected.value])
-      : { files: [...selected.value], missing: 0 }
+      ? await expandWithDependencies(selectedNames)
+      : { files: selectedNames, missing: 0 }
     const pathByFile = new Map(packages.value.map((pkg) => [pkg.fileName, pkg.filePath]))
     const items = expanded.files
       .map((filename) => ({ from: pathByFile.get(filename), name: filename }))
@@ -733,12 +760,12 @@ function confirmDeleteSelected(): void {
 }
 
 async function runDelete(): Promise<void> {
-  const targets = packages.value.filter((pkg) => selected.value.has(pkg.fileName))
+  const targets = packages.value.filter((pkg) => selected.value.has(pkg.filePath))
   if (targets.length === 0) return
   // 「删除所选包的依赖」：只删既被选中、又没有被其他保留包需要的包（原版描述）
   let paths = targets.map((pkg) => pkg.filePath)
   if (deleteWithDeps.value) {
-    const kept = packages.value.filter((pkg) => !selected.value.has(pkg.fileName))
+    const kept = packages.value.filter((pkg) => !selected.value.has(pkg.filePath))
     const dependencyMap = await queryPackageDependencies(kept.map((pkg) => pkg.fileName))
     const requiredByKept = new Set<string>()
     for (const deps of dependencyMap.values()) {
@@ -772,7 +799,7 @@ async function runDelete(): Promise<void> {
  * 原版默认「创建时间 ↓」，所以进页面第一屏是最新导入的包；
  * 数字列（创建时间/依赖数/大小）默认降序，文本列默认升序。
  */
-type SortField = 'createTime' | 'fileName' | 'dependenciesCount' | 'fileSize'
+type SortField = VarFilesSortField
 const sortField = ref<SortField>('createTime')
 const sortDesc = ref(true)
 
@@ -812,7 +839,7 @@ function setToMatches(pkg: VarRow): boolean {
 async function runSetTo(): Promise<void> {
   if (setToBusy.value || !prefsDir.value) return
   const targets = packages.value
-    .filter((pkg) => selected.value.has(pkg.fileName) && setToMatches(pkg))
+    .filter((pkg) => selected.value.has(pkg.filePath) && setToMatches(pkg))
     .map((pkg) => pkg.fileName)
   if (targets.length === 0) {
     message.warning(t('pages.varfile.setTo.nothing'))
@@ -944,9 +971,49 @@ function setSortField(value: SortField): void {
   sortDesc.value = value !== 'fileName'
 }
 
-// 原版底部分页（20/页）。分页控件在头卡右侧（原版 header card）。
+// 原版底部分页（20/页，可选 20/50/100/200）。分页控件在头卡右侧（原版 header card）。
 const page = ref(1)
 const pageSize = ref(20)
+const PAGE_SIZES = [20, 50, 100, 200] as const
+
+/** 视图 / 排序 / 方向 / 页大小四个键与 1.2.2 同名，进页面回填。 */
+const VIEW_MODES: readonly ViewMode[] = ['info', 'grid', 'list']
+const SORT_FIELDS: readonly SortField[] = [
+  'createTime',
+  'fileName',
+  'dependenciesCount',
+  'fileSize'
+]
+
+async function loadViewPreferences(): Promise<void> {
+  try {
+    const [size, mode, field, by] = await Promise.all([
+      api.store.get(STORE_KEY.varFilesPageSize),
+      api.store.get(STORE_KEY.varFilesViewMode),
+      api.store.get(STORE_KEY.varFilesSortField),
+      api.store.get(STORE_KEY.varFilesSortBy)
+    ])
+    if (typeof size === 'number' && (PAGE_SIZES as readonly number[]).includes(size)) {
+      pageSize.value = size
+    }
+    if (typeof mode === 'string' && VIEW_MODES.includes(mode as ViewMode)) {
+      view.value = mode as ViewMode
+    }
+    if (typeof field === 'string' && SORT_FIELDS.includes(field as SortField)) {
+      sortField.value = field as SortField
+    }
+    if (by === 'asc' || by === 'desc') sortDesc.value = by === 'desc'
+  } catch {
+    // 读不到就用默认值（grid / 创建时间 ↓ / 20 条）
+  }
+}
+
+watch([view, sortField, sortDesc, pageSize], ([mode, field, desc, size]) => {
+  void api.store.set(STORE_KEY.varFilesViewMode, mode).catch(() => undefined)
+  void api.store.set(STORE_KEY.varFilesSortField, field).catch(() => undefined)
+  void api.store.set(STORE_KEY.varFilesSortBy, desc ? 'desc' : 'asc').catch(() => undefined)
+  void api.store.set(STORE_KEY.varFilesPageSize, size).catch(() => undefined)
+})
 const paged = computed(() =>
   sorted.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value)
 )
@@ -963,7 +1030,8 @@ watch(
     typeFilter,
     excludeTypes,
     sortField,
-    sortDesc
+    sortDesc,
+    pageSize
   ],
   () => {
     page.value = 1
@@ -1244,6 +1312,7 @@ onMounted(() => {
     showAdvanced.value = true
   }
   void refreshCollections()
+  void loadViewPreferences()
   if (appStore.activeGameRoot) void scan()
 })
 
@@ -1402,7 +1471,7 @@ watch(
                 <NButton
                   :type="pageAllSelected ? 'primary' : 'default'"
                   :secondary="pageAllSelected"
-                  :disabled="paged.length === 0"
+                  :disabled="filtered.length === 0"
                   @click="toggleAll"
                 >
                   <template #icon
@@ -1410,7 +1479,7 @@ watch(
                   ></template>
                   {{ t('common.selectAll') }}
                 </NButton>
-                <NButton :disabled="paged.length === 0" @click="invertSelection">
+                <NButton :disabled="filtered.length === 0" @click="invertSelection">
                   <template #icon
                     ><NIcon :size="15"><AppIcon name="invert" /></NIcon
                   ></template>
@@ -1619,8 +1688,8 @@ watch(
                 v-model:page-size="pageSize"
                 class="var-page__pager"
                 :item-count="sorted.length"
-                :page-sizes="[10, 20, 50, 100]"
-                :page-slot="7"
+                :page-sizes="[20, 50, 100, 200]"
+                :page-slot="5"
                 show-size-picker
               />
             </div>

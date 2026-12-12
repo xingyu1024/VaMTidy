@@ -56,6 +56,45 @@ export function setDuplicateKeeper(group: DuplicateGroup, keeperPath: string): D
   return { ...group, keeperPath }
 }
 
+/**
+ * 自动选择后由「保留路径」反推待删路径（1.2.2 `auto-select` 语义）：
+ * 只有拿到保留项的组才参与，冲突组未开启时整组不动。
+ */
+export function duplicateDeletionPathsFromKeepers(
+  groups: readonly DuplicateGroup[],
+  keeperPaths: readonly string[]
+): string[] {
+  const keep = new Set(keeperPaths)
+  const paths = new Set<string>()
+  for (const group of groups) {
+    if (!group.files.some((file) => keep.has(file.filePath))) continue
+    for (const file of group.files) if (!keep.has(file.filePath)) paths.add(file.filePath)
+  }
+  return [...paths]
+}
+
+/** 删除后不得让某个包一个版本都不剩（重复页「检查依赖」开关）。 */
+export function assertDuplicateDeletionDependencies(
+  paths: readonly string[],
+  allFiles: readonly LibraryVarFile[]
+): void {
+  const deleted = new Set(paths)
+  const remaining = new Map<string, number>()
+  for (const file of allFiles) {
+    if (!file.packageId || deleted.has(file.filePath)) continue
+    const key = varPackageKey(file.packageId, false)
+    remaining.set(key, (remaining.get(key) ?? 0) + 1)
+  }
+  for (const path of paths) {
+    const file = allFiles.find((candidate) => candidate.filePath === path)
+    if (!file?.packageId) continue
+    const key = varPackageKey(file.packageId, false)
+    if ((remaining.get(key) ?? 0) === 0) {
+      throw new Error(`删除后会缺失依赖包：${file.packageId.creator}.${file.packageId.packageName}`)
+    }
+  }
+}
+
 export function collectDuplicateDeletionPaths(
   groups: readonly DuplicateGroup[],
   selectedIds: readonly string[],
@@ -74,25 +113,7 @@ export function collectDuplicateDeletionPaths(
     }
   }
 
-  if (checkDependencies) {
-    const deleted = new Set(paths)
-    const remaining = new Map<string, number>()
-    for (const file of allFiles) {
-      if (!file.packageId || deleted.has(file.filePath)) continue
-      const key = varPackageKey(file.packageId, false)
-      remaining.set(key, (remaining.get(key) ?? 0) + 1)
-    }
-    for (const path of paths) {
-      const file = allFiles.find((candidate) => candidate.filePath === path)
-      if (!file?.packageId) continue
-      const key = varPackageKey(file.packageId, false)
-      if ((remaining.get(key) ?? 0) === 0) {
-        throw new Error(
-          `删除后会缺失依赖包：${file.packageId.creator}.${file.packageId.packageName}`
-        )
-      }
-    }
-  }
+  if (checkDependencies) assertDuplicateDeletionDependencies(paths, allFiles)
 
   return [...new Set(paths)]
 }

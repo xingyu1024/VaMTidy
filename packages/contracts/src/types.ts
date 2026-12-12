@@ -185,6 +185,15 @@ export interface TransferBatchResult {
   failed: { path: string; reason: string }[]
 }
 
+/** VAR 文件页视图（原版 `var-files-view-mode`，默认 `grid`）。 */
+export type VarFilesViewMode = 'info' | 'grid' | 'list'
+
+/** VAR 文件页排序字段（原版 `var-files-sort-field`）。 */
+export type VarFilesSortField = 'createTime' | 'fileName' | 'dependenciesCount' | 'fileSize'
+
+/** VAR 文件页排序方向（原版 `var-files-sort-by`）。 */
+export type VarFilesSortBy = 'asc' | 'desc'
+
 /** 目标不存在时 `fs.deleteFiles*` 逐项错误文案（1.2.2 `moveFilesToTrash` 原文）。 */
 export const TRASH_MISSING_ERROR = '文件不存在'
 

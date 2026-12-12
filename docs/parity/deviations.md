@@ -2110,3 +2110,35 @@ hover tooltip 显示操作名，删除走 `NDialog` 二次确认，只剩一条�
 
 **刻意差异**：`fs.deleteFiles` 的返回结构按原版主进程实测取布尔（审计文档写作对象，
 以反混淆源码为准）；库根守卫仍在回收站调用之前，越界路径直接记失败、不触碰磁盘。
+
+## D-68 Var 页跨页选择与四键持久化、重复组逐文件勾选（2026-12-12）
+
+**原版取证**：
+- `assets__VarFilesExplorer-D4mQ1hyZ.pretty.js`：选择键 `filepath`；全选
+  `_0x347816`（`13691-13698`）把 `filteredFiles` 并入已选；反选 `_0x29aafa`
+  （`13709-13722`）只翻转筛选集内、筛选集之外原样保留；取消选择 `_0x36e9d1`
+  只移除筛选集内；清空 `_0x3fe14f` 置空；视图默认 `ref('grid')`（`13326`）；
+  四键经 `get-local` / `set-local` 读写 `var-files-page-size` / `var-files-view-mode` /
+  `var-files-sort-field` / `var-files-sort-by`（`13277-13280`、`13427-13456`），
+  页大小候选 `[20,50,100,200]`。
+- `assets__index-BEDer3Kp.pretty.js`：重复组内每个文件一个 `NCheckbox`，
+  `checked` / `onUpdate:checked` 以 `filepath` 为键（`9855-9872`、`10628` 起）；
+  自动选择返回待删文件路径数组，成功文案
+  `自动选择完成，已选中 N 个文件待删除`（`6932-6960`）；`DeleteBatch` 直接删除
+  `selected` 里的路径（`7895-7970`）。
+
+**本仓落地**：
+1. Var 页选择集改 `Set<filepath>`，跨页保留；全选 / 反选 / 清空按筛选结果计算
+   （`utils/var-selection.ts` 纯函数 + 5 条单测）。导出、删除、加入合集、设置到…
+   在选择键与 `fileName` 之间显式转换。
+2. 四键落 `STORE_KEY.varFiles*`（`varFiles.pageSize/viewMode/sortField/sortBy`），
+   进页面回填、变更即写；默认视图改回 `grid`，页大小候选改 `[20,50,100,200]`、
+   page-slot 5；搜索历史上限 10 → 20。
+3. 重复页删除组改逐文件勾选：`duplicateSelected` 存 `filepath`，删除集就是勾选集；
+   自动选择按主进程返回的保留路径反推待删文件（`duplicateDeletionPathsFromKeepers`），
+   冲突组未开启时整组不动；依赖复核抽成
+   `assertDuplicateDeletionDependencies`，可只删组内任意一个版本、保留其余两个。
+   组行不再有整组勾选框，展开行改为逐文件 `NCheckbox`。
+
+**修正 D-66**：第 9 条「默认视图改为信息视图」作废。原版 `ref('grid')` 实测为图片视图，
+本批改回 `grid`；D-66 其余内容不变。
