@@ -574,7 +574,6 @@ export default {
       selectedCount: '{n} selected',
       empty: 'No VAR packages found',
       emptyHint: 'Make sure the AddonPackages folder under your library root contains .var files.',
-      syncPartial: 'Indexed {total} packages, {failed} failed to read (names kept)',
       syncSummary:
         'Index {total} · added {added} · updated {updated} · removed {removed} · skipped {skipped}',
       addToCollection: 'Add to collection',

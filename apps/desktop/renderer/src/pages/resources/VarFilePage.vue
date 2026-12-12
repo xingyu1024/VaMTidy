@@ -58,7 +58,6 @@ import {
   type CollectionGroupView,
   type CollectionMembershipResult,
   type CollectionView,
-  type LibrarySyncSummary,
   type PackageRecord
 } from '../../db/repositories'
 import {
@@ -164,8 +163,6 @@ const packages = ref<VarRow[]>([])
  */
 type ViewMode = VarFilesViewMode
 const view = ref<ViewMode>('grid')
-/** 上次同步摘要：失败包数、删除数等，显示在工具条里（不静默） */
-const lastSync = ref<LibrarySyncSummary | null>(null)
 
 function toPackageInfo(record: PackageRecord): VarRow {
   return {
@@ -1294,12 +1291,10 @@ async function scan(force = false): Promise<void> {
     const summary = await appStore.runLibrarySync(force)
     if (!summary) return
     packages.value = (await queryPackages(root)).map(toPackageInfo)
-    lastSync.value = summary
-    if (summary.failed > 0) {
-      message.warning(
-        t('pages.varfile.syncPartial', { failed: summary.failed, total: summary.total })
-      )
-    }
+    // 1.2.2 不在索引完成后提示失败包数：读取失败的包仍以文件名进列表，
+    // 状态列显示「异常」，可用「仅异常」筛选定位（VarFilesExplorer:8824）。
+    // 本仓此前每次进入/刷新都弹一次「已索引 N 个包，其中 M 个读取失败」，
+    // 4 个坏包会让提示反复出现；与 vambox 一样只保留行内状态。
   } catch (err) {
     message.error(err instanceof Error ? err.message : String(err))
   } finally {

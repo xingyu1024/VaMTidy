@@ -568,7 +568,6 @@ export default {
       selectedCount: '已选 {n} 个',
       empty: '没有找到 VAR 包',
       emptyHint: '请确认库根下的 AddonPackages 目录里有 .var 文件。',
-      syncPartial: '已索引 {total} 个包，其中 {failed} 个读取失败（列表保留文件名）',
       syncSummary: '索引 {total} · 新增 {added} · 更新 {updated} · 移除 {removed} · 跳过 {skipped}',
       addToCollection: '加入合集',
       noCollections: '暂无合集',
