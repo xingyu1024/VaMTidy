@@ -17,7 +17,6 @@ export default {
     scanPaused: 'Scan paused {done}/{total}',
     dependenciesPaused: 'Dependency scan paused {done}/{total}',
     viewDetails: 'View details',
-    menuDisabled: 'Wait for the current task to finish before doing anything else',
     scanDetail: {
       title: 'Background scan monitor',
       stepScan: 'Scan library folders',

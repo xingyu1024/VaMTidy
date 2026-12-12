@@ -2184,6 +2184,7 @@ hover tooltip 显示操作名，删除走 `NDialog` 二次确认，只剩一条�
 - `index-DEu1EM7a.pretty.js`：AppTopMenu / AppSider 首行
   `if (menuDisabled.value) { $message.warning('请先等待当前任务完成后再进行其他操作'); return }`
   （`176671`、`177681`）；`menuDisabled` 在方案自动更新期间置真（`index-yQD16VLr:13375/15942`）。
+  （**本仓已移除该守卫**，见下方落地第 1 条；取证仅作历史记录）
 - `index-4fm4w9uq.pretty.js`：Hello 无路径态（400 卡 + 插图 +「欢迎！请设置游戏路径」
   +「选择路径」+「我还没有 VaM」）与已选态（NResult 成功 +「设置完成」+ 路径 +
   非法时 NAlert「你选择的似乎并不是 VaM.exe，请确认游戏路径无误」+「重新选择」+
@@ -2194,8 +2195,11 @@ hover tooltip 显示操作名，删除走 `NDialog` 二次确认，只剩一条�
   `关闭程序` / `去下载`；`SecurityError-uNB78pg9`：「安全校验失败」+ `关闭程序`。
 
 **本仓落地**：
-1. `ShellLayout` 增加 `menuDisabled`：`backgroundTasks` 有 `running` 任务时，
-   顶栏/侧栏切页先弹「请先等待当前任务完成后再进行其他操作」并中止跳转。
+1. ~~`ShellLayout` 增加 `menuDisabled`~~（2026-12-12 移除）：原版只在**方案自动更新**
+   期间置真，本仓照 `backgroundTasks` 全部 `running` 任务判断，库索引同步会持续
+   数分钟，导致每次进页都弹「请先等待当前任务完成后再进行其他操作」。该守卫已删除，
+   切页始终可用；后台任务继续在状态条展示并在后台完成。**不再对照原版**
+   （原版只拦方案自动更新，本仓方案更新与索引同步共用任务列，无法只按类型区分）。
 2. Hello 改两态：选目录后校验 `<root>/VaM.exe`，非法显示 NAlert 且「完成向导」禁用；
    合法时「完成向导」写库根 → `quickCreateCommonFolders` → `startLibrarySync()`
    （不 await）→ 进 `/loading`。「我还没有 VaM」打开 Hub 文档（白名单内）。

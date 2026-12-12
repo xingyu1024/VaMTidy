@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { NButton, NIcon, NLayout, NMenu, NTooltip, useMessage, type MenuOption } from 'naive-ui'
+import { NButton, NIcon, NLayout, NMenu, NTooltip, type MenuOption } from 'naive-ui'
 import { MENU, ROUTE_TO_SECTION, type RouteSection } from '@vamtidy/contracts'
 import { useAppStore } from '../stores/app'
 import { useGameLaunch } from '../composables/useGameLaunch'
@@ -48,7 +48,6 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const appStore = useAppStore()
-const message = useMessage()
 const { targetPath, launching, launch } = useGameLaunch()
 
 const collapsed = ref(false)
@@ -82,30 +81,14 @@ const sideMenuOptions = computed<MenuOption[]>(() => {
 const activeTopKey = computed(() => currentSection.value)
 const activeSideKey = computed(() => route.path)
 
-/**
- * 原版 `menuDisabled`：后台任务（库索引同步 / 方案自动更新）运行期间禁止切页，
- * 避免用户在半同步状态下操作别的页面。任务结束自动恢复。
- */
-const menuDisabled = computed(() =>
-  appStore.backgroundTasks.some((task) => task.status === 'running')
-)
-
-function guardMenu(): boolean {
-  if (!menuDisabled.value) return true
-  message.warning(t('shell.menuDisabled'))
-  return false
-}
-
 /** 切分区：跳到该分区的 defaultChild（原版同样是整段跳转）。 */
 function onTopMenuSelect(key: string): void {
-  if (!guardMenu()) return
   const section = MENU.find((s) => s.section === key)
   if (!section) return
   void router.push(`/${section.section}/${section.defaultChild}`)
 }
 
 function onSideMenuSelect(key: string): void {
-  if (!guardMenu()) return
   void router.push(key)
 }
 

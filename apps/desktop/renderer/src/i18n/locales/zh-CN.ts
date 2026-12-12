@@ -20,7 +20,6 @@ export default {
     scanPaused: '扫描已暂停 {done}/{total}',
     dependenciesPaused: '依赖解析已暂停 {done}/{total}',
     viewDetails: '点击查看详情',
-    menuDisabled: '请先等待当前任务完成后再进行其他操作',
     scanDetail: {
       title: '后台扫描详情监控',
       stepScan: '遍历库目录',
