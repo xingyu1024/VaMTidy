@@ -38,7 +38,7 @@ VaMTidy 是一款面向 [Virt-A-Mate](https://hub.virtamate.com/)（VaM）本地
 
 前置要求：
 
-- Node.js ≥ 22.12
+- Node.js ≥ 22.13
 - pnpm 11
 - Windows 10 / 11（主要构建与运行平台）
 

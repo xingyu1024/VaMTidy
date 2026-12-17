@@ -4,7 +4,7 @@
 
 ## 开发环境
 
-- Node.js ≥ 22.12
+- Node.js ≥ 22.13
 - pnpm 11
 - Windows 10 / 11
 

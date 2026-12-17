@@ -33,7 +33,8 @@ jobs:
       - name: 安装 Node
         uses: actions/setup-node@v4
         with:
-          node-version: '22.12.0'
+          # pnpm 11 要求 Node >= 22.13；取 22 的最新补丁版
+          node-version: '22'
           cache: pnpm
 
       # --frozen-lockfile：锁文件与 package.json 不一致时直接失败，
