@@ -1,10 +1,9 @@
 <script setup lang="ts">
 /**
- * 下划线标签页：对齐 vambox 1.2.2 实测的 `preview-tab` 规格
- * （padding 10px 14px、2px 主色下划线、非活动 text-3、活动 600 字重）。
+ * 下划线标签页（padding 10px 14px、2px 主色下划线、非活动 text-3、活动 600 字重）。
  *
- * 用自绘 button 而不是 NTabs：原版这套标签是「一排可横滚的文字标签」，
- * 没有 Naive 的卡片/分段外观，自绘能与原版逐像素对齐。
+ * 用自绘 button 而不是 NTabs：标签是「一排可横滚的文字标签」，
+ * 没有 Naive 的卡片/分段外观。
  */
 withDefaults(
   defineProps<{

@@ -7,7 +7,7 @@ import {
 } from '../src/morph/classify'
 
 /**
- * 变形分类（alignment-plan A6）。
+ * 变形分类。
  *
  * 每条用例对应一条**实测结论**（`F:/VAM` 4,137 个 VAR），
  * 目的是锁住「设计稿被真实数据推翻后」的判定口径，防止回退。

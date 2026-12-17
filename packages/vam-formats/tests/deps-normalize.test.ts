@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { getVarPackageBaseName, normalizeDependencies } from '../src/deps/normalize'
+import {
+  getVarPackageBaseName,
+  isDependencyMatch,
+  normalizeDependencies
+} from '../src/deps/normalize'
 
 describe('依赖归一', () => {
   it('latest/minN 与数字版本共存时丢弃数字版本', () => {
@@ -40,5 +44,24 @@ describe('依赖归一', () => {
     expect(getVarPackageBaseName('Creator.Pkg.2.latest.var')).toBe('Creator.Pkg')
     expect(getVarPackageBaseName('Creator.Pkg.2.var')).toBe('Creator.Pkg')
     expect(getVarPackageBaseName('Creator.Pkg.Sub.2.latest.var')).toBe('Creator.Pkg.Sub')
+  })
+})
+
+describe('isDependencyMatch（原版 BasePackageService 语义）', () => {
+  it('显式版本要求全等，不会被同包其他版本顶替', () => {
+    expect(isDependencyMatch('wuai.凡人修仙传-宋玉.1', 'wuai.凡人修仙传-宋玉.1')).toBe(true)
+    expect(isDependencyMatch('wuai.凡人修仙传-宋玉.1', 'wuai.凡人修仙传-宋玉.2')).toBe(false)
+  })
+
+  it('.latest / .minN 只比较 Creator.Package', () => {
+    expect(isDependencyMatch('Creator.Pkg.latest', 'Creator.Pkg.7')).toBe(true)
+    expect(isDependencyMatch('Creator.Pkg.min3', 'Creator.Pkg.2')).toBe(true)
+    expect(isDependencyMatch('Creator.Pkg.latest', 'Other.Pkg.7')).toBe(false)
+  })
+
+  it('非三段式名称退化为全等比较', () => {
+    expect(isDependencyMatch('Creator.Pkg.Sub.1', 'Creator.Pkg.Sub.1')).toBe(true)
+    expect(isDependencyMatch('Creator.Pkg.Sub.1', 'Creator.Pkg.Sub.2')).toBe(false)
+    expect(isDependencyMatch('Creator.Pkg', 'Creator.Pkg')).toBe(true)
   })
 })

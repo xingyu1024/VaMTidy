@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { resolveChatEndpoint } from '../../main/services/llm'
 
 /**
- * 端点规范化（alignment-plan B4）。
+ * 端点规范化。
  *
  * 用户可能填裸主机、带 `/v1`、或完整路径三种形态。任一形态拼错都会表现成
  * 「配置不生效」，是最难 debug 的一类问题，所以三种都必须覆盖。

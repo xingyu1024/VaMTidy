@@ -7,23 +7,45 @@ import {
   resolveVarCategory
 } from '../src/library/var-category'
 
-describe('categoryFromEntries：按包内条目路径判定展示类型', () => {
-  it('服饰与发型按 .vam 所在目录判定', () => {
+describe('categoryFromEntries：对齐 1.2.2 parseCategory', () => {
+  it('服饰与发型按目录判定；有 Saves/scene 时两者都被场景排除', () => {
     expect(categoryFromEntries(['Custom/Clothing/Female/a.vam'])).toBe('clothes')
     expect(categoryFromEntries(['Custom/Hair/Female/b.vam'])).toBe('hair')
+    expect(categoryFromEntries(['Custom/Clothing/Female/a.vam', 'Saves/scene/x.json'])).toBe(
+      'scene'
+    )
+    expect(categoryFromEntries(['Custom/Hair/Female/b.vam', 'Saves/scene/x.json'])).toBe('scene')
   })
 
-  it('外观只认 Appearance/Skin 下的 .vap，姿势认 Pose 与 Saves/Presets/Pose', () => {
-    expect(categoryFromEntries(['Custom/Atom/Person/Appearance/a.vap'])).toBe('looks')
-    expect(categoryFromEntries(['Custom/Atom/Person/Skin/b.vap'])).toBe('looks')
+  it('外观要求 female 与 male 变形目录同时存在，且无 SubScene/Sounds', () => {
+    expect(
+      categoryFromEntries([
+        'Custom/Atom/Person/Morphs/female/a.vmb',
+        'Custom/Atom/Person/Morphs/male/b.vmb'
+      ])
+    ).toBe('looks')
+    // 只有 female：原版 parseCategory 的 conditions.every 不通过
+    expect(categoryFromEntries(['Custom/Atom/Person/Morphs/female/a.vmb'])).toBe('other')
+    expect(
+      categoryFromEntries([
+        'Custom/Atom/Person/Morphs/female/a.vmb',
+        'Custom/Atom/Person/Morphs/male/b.vmb',
+        'Custom/SubScene/s.json'
+      ])
+    ).toBe('other')
+  })
+
+  it('Appearance/Skin 的 .vap 不再单独算外观（原版只认 Morphs 目录）', () => {
+    expect(categoryFromEntries(['Custom/Atom/Person/Appearance/a.vap'])).toBe('other')
+    expect(categoryFromEntries(['Custom/Atom/Person/Skin/b.vap'])).toBe('other')
+  })
+
+  it('姿势认 Pose 目录；插件与资产互斥时资产优先', () => {
     expect(categoryFromEntries(['Custom/Atom/Person/Pose/c.vap'])).toBe('pose')
-    expect(categoryFromEntries(['Saves/Presets/Pose/d.vap'])).toBe('pose')
-    // 同目录但不是 .vap：不算外观
-    expect(categoryFromEntries(['Custom/Atom/Person/Appearance/readme.txt'])).toBe('other')
-  })
-
-  it('场景优先于插件：带脚本的场景包仍标场景', () => {
-    expect(categoryFromEntries(['Custom/Scripts/foo.cs', 'Saves/Scene/bar.json'])).toBe('scene')
+    expect(categoryFromEntries(['Custom/Atom/Person/Pose/readme.txt'])).toBe('pose')
+    expect(
+      categoryFromEntries(['Custom/Scripts/foo.cs', 'Custom/Assets/props/x.assetbundle'])
+    ).toBe('assets')
   })
 
   it('纯脚本包标插件，纯资源包标资产', () => {
@@ -33,8 +55,9 @@ describe('categoryFromEntries：按包内条目路径判定展示类型', () => 
     expect(categoryFromEntries(['Custom/Assets/textures/y.png'])).toBe('assets')
   })
 
-  it('路径大小写与反斜杠不影响判定', () => {
-    expect(categoryFromEntries(['CUSTOM\\CLOTHING\\Female\\a.VAM'])).toBe('clothes')
+  it('原版 includes 大小写敏感；反斜杠归一后仍按原大小写匹配', () => {
+    expect(categoryFromEntries(['Custom\\Clothing\\Female\\a.vam'])).toBe('clothes')
+    expect(categoryFromEntries(['custom/clothing/Female/a.vam'])).toBe('other')
   })
 
   it('条目全不命中时落「其他」', () => {
@@ -42,13 +65,13 @@ describe('categoryFromEntries：按包内条目路径判定展示类型', () => 
   })
 })
 
-describe('resolveVarCategory：条目优先，退化到 contentList', () => {
+describe('resolveVarCategory：条目优先，contentList 仅旧索引兜底', () => {
   it('有可判定条目时忽略 contentList', () => {
     expect(resolveVarCategory(['Custom'], ['Custom/Clothing/x.vam'])).toBe('clothes')
   })
 
-  it('条目不可判定时用 contentList：Saves → 场景，Custom → 其他', () => {
-    expect(resolveVarCategory(['Saves'], ['meta.json'])).toBe('scene')
+  it('条目不可判定时按原版落「其他」，不退回 contentList', () => {
+    expect(resolveVarCategory(['Saves'], ['meta.json'])).toBe('other')
     expect(resolveVarCategory(['Custom'], ['meta.json'])).toBe('other')
   })
 
@@ -89,7 +112,7 @@ describe('resolveVarCategories（原版抽屉多标签 categoryList）', () => {
       'Saves/scene/x.json',
       'Custom/Clothing/Female/a.vam',
       'Custom/Hair/Female/b.vam',
-      'Custom/Atom/Person/Appearance/c.vap'
+      'Custom/Atom/Person/Morphs/female/c.vmb'
     ]
     expect(resolveVarCategories(['Custom', 'Saves'], paths)).toEqual([
       'looks',
@@ -100,8 +123,19 @@ describe('resolveVarCategories（原版抽屉多标签 categoryList）', () => {
     expect(resolveVarCategory(['Custom', 'Saves'], paths)).toBe('scene')
   })
 
-  it('条目不可判定时退回 contentList', () => {
-    expect(resolveVarCategories(['Saves'], ['meta.json'])).toEqual(['scene'])
-    expect(resolveVarCategories(['Custom'], ['meta.json'])).toEqual(['other'])
+  it('插件排在姿势之前（原版 parseCategoryList 顺序）', () => {
+    expect(
+      resolveVarCategories([], ['Custom/Scripts/foo.cs', 'Custom/Atom/Person/Pose/c.vap'])
+    ).toEqual(['plugin', 'pose'])
+  })
+
+  it('条目不可判定时返回空数组，不退回 contentList', () => {
+    expect(resolveVarCategories(['Saves'], ['meta.json'])).toEqual([])
+    expect(resolveVarCategories(['Custom'], ['meta.json'])).toEqual([])
+  })
+
+  it('没有条目时才退回 contentList（旧索引兜底）', () => {
+    expect(resolveVarCategories(['Saves'])).toEqual(['scene'])
+    expect(resolveVarCategories(['Custom'])).toEqual([])
   })
 })

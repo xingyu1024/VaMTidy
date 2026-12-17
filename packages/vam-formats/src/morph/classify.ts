@@ -1,5 +1,5 @@
 /**
- * 变形分析（alignment-plan A6 / capability-design §5）。
+ * 变形分析。
  *
  * 纯函数：输入是 ZIP 条目名 + `meta.json` 文本，输出分类与统计。不读 `.vmi`/`.vmb`
  * 内容（两者合计 34 MB 级文本，且判定不需要）。

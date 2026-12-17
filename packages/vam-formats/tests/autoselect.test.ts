@@ -8,7 +8,7 @@ import {
 } from '../src/autoselect/rank'
 
 /**
- * 自动选择决策顺序（alignment-plan A5 / capability-design §4.2）。
+ * 自动选择决策顺序。
  * 每条用例对应顺序里的一条规则，防止后续「优化」把顺序改回去。
  */
 

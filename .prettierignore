@@ -1,4 +1,4 @@
-# 与 .prettierrc.mjs 配套；源码全部纳入检查，只忽略产物、历史资料与文档。
+# 与 .prettierrc.mjs 配套；源码全部纳入检查，只忽略产物与文档。
 node_modules/
 out/
 dist/
@@ -6,16 +6,9 @@ release/
 test-results/
 playwright-report/
 coverage/
-_archive/
-.probe/
-.workbuddy/
-.zcode/
 pnpm-lock.yaml
 LICENSE
 *.log
 
-# Markdown 不进格式化：
-# 本项目文档是中文混排 + 大量手工对齐的表格（AGENTS.md、deviations.md 等），
-# Prettier 只按英文排版规则处理，会把表格列宽和中文换行打乱，
-# 且这些文档的 diff 会淹没真实改动。文档风格靠人工维护。
+# Markdown 不进格式化：中文混排与手工对齐的表格会被 Prettier 打乱。
 *.md

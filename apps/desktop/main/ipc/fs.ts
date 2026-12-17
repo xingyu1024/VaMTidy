@@ -194,8 +194,10 @@ export function registerFsReadHandlers(): void {
       assertInsideAny(roots, p, '打开目录')
     }
     const { shell } = await import('electron')
-    await shell.openPath(p)
-    return true
+    // `shell.openPath` 打不开时返回错误字符串（空串 = 成功）。
+    // 原版把 false 当作「目录不存在」提示用户，这里保留同一语义。
+    const error = await shell.openPath(p)
+    return error === ''
   })
 
   handle(CHANNEL.pathOpenFile, async (_e, p: string) => {

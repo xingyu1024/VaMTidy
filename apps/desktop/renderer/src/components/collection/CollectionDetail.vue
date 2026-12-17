@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { NButton, NCheckbox, NIcon, NInput, NTag } from 'naive-ui'
+import { NButton, NCheckbox, NIcon, NInput, NModal, NRate, NTag, useMessage } from 'naive-ui'
 import Panel from '../common/Panel.vue'
 import EmptyState from '../common/EmptyState.vue'
 import AppIcon from '../common/AppIcon.vue'
-import type { CollectionView } from '../../db/repositories'
+import {
+  loadTagDefinitions,
+  saveVarAnnotation,
+  saveVarRating,
+  type CollectionView
+} from '../../db/repositories'
 import { formatDate } from '../../utils/format'
 
 /**
@@ -37,12 +42,27 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n()
+const message = useMessage()
 
 const keyword = ref('')
 const view = ref<'grid' | 'list'>('grid')
 const selected = ref<Set<string>>(new Set())
 const adding = ref(false)
 const newMember = ref('')
+
+/* 批量标注：与 VAR 抽屉共用同一套仓储数据（评分/标签都写 IndexedDB）。 */
+const showBatchRating = ref(false)
+const batchRating = ref<number | undefined>(undefined)
+const showBatchTags = ref(false)
+const batchTags = ref<string[]>([])
+const batchTagInput = ref('')
+const knownTags = ref<string[]>([])
+const batchSaving = ref(false)
+
+const batchTagSuggestions = computed(() => {
+  const picked = new Set(batchTags.value.map((tag) => tag.toLowerCase()))
+  return knownTags.value.filter((name) => !picked.has(name.toLowerCase()))
+})
 
 const members = computed(() => {
   const q = keyword.value.trim().toLowerCase()
@@ -60,6 +80,8 @@ watch(
     selected.value = new Set()
     keyword.value = ''
     adding.value = false
+    showBatchRating.value = false
+    showBatchTags.value = false
   }
 )
 
@@ -91,6 +113,71 @@ function submitMember(): void {
   emit('addMembers', [name])
   newMember.value = ''
   adding.value = false
+}
+
+function openBatchRating(): void {
+  batchRating.value = undefined
+  showBatchRating.value = true
+}
+
+async function applyBatchRating(): Promise<void> {
+  if (selected.value.size === 0 || batchSaving.value) return
+  batchSaving.value = true
+  try {
+    for (const filename of selected.value) {
+      await saveVarRating(filename, batchRating.value ?? 0)
+    }
+    showBatchRating.value = false
+    message.success(t('pages.collection.batchRatingApplied', { n: selected.value.size }))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    batchSaving.value = false
+  }
+}
+
+async function openBatchTags(): Promise<void> {
+  batchTags.value = []
+  batchTagInput.value = ''
+  try {
+    knownTags.value = (await loadTagDefinitions()).map((item) => item.name)
+  } catch {
+    knownTags.value = []
+  }
+  showBatchTags.value = true
+}
+
+function addBatchTag(raw: string): void {
+  const name = raw.trim()
+  if (!name) return
+  if (batchTags.value.some((tag) => tag.toLowerCase() === name.toLowerCase())) return
+  batchTags.value = [...batchTags.value, name]
+}
+
+function commitBatchTag(): void {
+  addBatchTag(batchTagInput.value)
+  batchTagInput.value = ''
+}
+
+function removeBatchTag(name: string): void {
+  batchTags.value = batchTags.value.filter((tag) => tag !== name)
+}
+
+async function applyBatchTags(): Promise<void> {
+  if (selected.value.size === 0 || batchSaving.value) return
+  if (batchTagInput.value.trim()) commitBatchTag()
+  batchSaving.value = true
+  try {
+    for (const filename of selected.value) {
+      await saveVarAnnotation(filename, { tags: batchTags.value })
+    }
+    showBatchTags.value = false
+    message.success(t('pages.collection.batchTagApplied', { n: selected.value.size }))
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    batchSaving.value = false
+  }
 }
 </script>
 
@@ -228,6 +315,12 @@ function submitMember(): void {
             ></template>
             {{ t('pages.collection.addMember') }}
           </NButton>
+          <NButton secondary :disabled="selected.size === 0" @click="openBatchTags">
+            {{ t('pages.collection.batchTag') }}
+          </NButton>
+          <NButton secondary :disabled="selected.size === 0" @click="openBatchRating">
+            {{ t('pages.collection.batchRating') }}
+          </NButton>
           <NButton secondary :disabled="selected.size === 0" @click="removeSelected">
             {{ t('pages.collection.batchRemove') }}
           </NButton>
@@ -319,6 +412,101 @@ function submitMember(): void {
         </EmptyState>
       </div>
     </Panel>
+
+    <!-- 批量评分：1–5 星，清空星级 = 移除评分，不动标签/描述 -->
+    <NModal
+      v-model:show="showBatchRating"
+      preset="card"
+      :title="t('pages.collection.batchRatingTitle')"
+      style="width: 420px"
+    >
+      <div class="collection-batch">
+        <p class="collection-batch__hint">
+          {{ t('pages.collection.batchRatingHint', { n: selected.size }) }}
+        </p>
+        <div class="collection-batch__rating">
+          <NRate v-model:value="batchRating" :count="5" clearable />
+          <span class="collection-batch__value vt-num">
+            {{ batchRating ? `${batchRating} / 5` : t('pages.collection.batchRatingClear') }}
+          </span>
+        </div>
+      </div>
+      <template #footer>
+        <div class="collection-batch__footer">
+          <NButton :disabled="batchSaving" @click="showBatchRating = false">
+            {{ t('common.cancel') }}
+          </NButton>
+          <NButton type="primary" :loading="batchSaving" @click="applyBatchRating">
+            {{ t('common.save') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 批量标签：整体替换所选成员的标签，保留各自评分/描述 -->
+    <NModal
+      v-model:show="showBatchTags"
+      preset="card"
+      :title="t('pages.collection.batchTagTitle')"
+      style="width: 520px"
+    >
+      <div class="collection-batch">
+        <p class="collection-batch__hint">
+          {{ t('pages.collection.batchTagHint', { n: selected.size }) }}
+        </p>
+        <div v-if="batchTags.length > 0" class="collection-batch__tags">
+          <NTag
+            v-for="tag in batchTags"
+            :key="tag"
+            closable
+            round
+            size="small"
+            @close="removeBatchTag(tag)"
+          >
+            {{ tag }}
+          </NTag>
+        </div>
+        <p v-else class="collection-batch__empty">{{ t('pages.collection.batchTagEmpty') }}</p>
+        <div class="collection-batch__tag-row">
+          <NInput
+            v-model:value="batchTagInput"
+            :placeholder="t('pages.collection.batchTagPlaceholder')"
+            :maxlength="24"
+            clearable
+            @keydown.enter.prevent="commitBatchTag"
+          />
+          <NButton secondary :disabled="!batchTagInput.trim()" @click="commitBatchTag">
+            {{ t('pages.collection.batchTagAdd') }}
+          </NButton>
+        </div>
+        <div v-if="batchTagSuggestions.length > 0" class="collection-batch__suggestions">
+          <span class="collection-batch__sublabel">
+            {{ t('pages.collection.batchTagQuick') }}
+          </span>
+          <NTag
+            v-for="tag in batchTagSuggestions"
+            :key="tag"
+            size="small"
+            round
+            :bordered="false"
+            class="collection-batch__suggestion"
+            @click="addBatchTag(tag)"
+          >
+            + {{ tag }}
+          </NTag>
+        </div>
+      </div>
+      <template #footer>
+        <div class="collection-batch__footer">
+          <NButton :disabled="batchSaving" @click="showBatchTags = false">
+            {{ t('common.cancel') }}
+          </NButton>
+          <NButton type="primary" :loading="batchSaving" @click="applyBatchTags">
+            {{ t('common.save') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
   </div>
 </template>
 
@@ -454,7 +642,9 @@ function submitMember(): void {
 
 .collection-detail__toolbar-row {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--vt-space-2);
+  row-gap: var(--vt-space-2);
   align-items: center;
 }
 
@@ -612,5 +802,59 @@ function submitMember(): void {
   flex: 1;
   place-items: center;
   padding: 48px 0;
+}
+
+.collection-batch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--vt-space-3);
+}
+
+.collection-batch__hint,
+.collection-batch__empty {
+  margin: 0;
+  font-size: var(--vt-font-size-sm);
+  line-height: 1.6;
+  color: var(--vt-text-tertiary);
+}
+
+.collection-batch__rating {
+  display: flex;
+  gap: var(--vt-space-3);
+  align-items: center;
+}
+
+.collection-batch__value {
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+}
+
+.collection-batch__tags,
+.collection-batch__suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-2);
+  align-items: center;
+}
+
+.collection-batch__sublabel {
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
+}
+
+.collection-batch__suggestion {
+  cursor: pointer;
+}
+
+.collection-batch__tag-row {
+  display: flex;
+  gap: var(--vt-space-2);
+  align-items: center;
+}
+
+.collection-batch__footer {
+  display: flex;
+  gap: var(--vt-space-2);
+  justify-content: flex-end;
 }
 </style>

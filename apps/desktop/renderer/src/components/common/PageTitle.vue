@@ -24,9 +24,11 @@ defineProps<{
 /* 标题行：标题在左、动作在右（原版多数页面如此：dataStatistics / preset / preset-scan） */
 .page-title-row {
   display: flex;
+  flex-wrap: wrap;
+  gap: var(--vt-space-4);
+  row-gap: var(--vt-space-2);
   align-items: center;
   justify-content: space-between;
-  gap: var(--vt-space-4);
 }
 
 /* 原版实测：32px ExtraBold、line-height 1.6、inline-block 收缩到文字宽度 */

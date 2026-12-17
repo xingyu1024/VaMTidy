@@ -3,7 +3,7 @@ import { diffEntries, type VarManifest } from '@vamtidy/vam-formats'
 import { getVamManifestCache } from '../vam-index'
 
 /**
- * VAR 差异对比服务（capability-design.md §3）。
+ * VAR 差异对比服务。
  *
  * 取数走 VAR 清单缓存（path/size/mtime 失效），不解压内容；
  * 纯集合运算在 vam-formats/diffEntries。批量组间并发默认 3，

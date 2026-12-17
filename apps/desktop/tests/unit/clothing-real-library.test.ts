@@ -5,7 +5,7 @@ import { extractVamItems } from '@vamtidy/vam-formats'
 import { readZipEntries } from '../../main/services/vam-index'
 
 /**
- * 在**真实库**上验证 `.vam` 粒度索引的关键不变量（alignment-plan A7）。
+ * 在**真实库**上验证 `.vam` 粒度索引的关键不变量。
  *
  * 真实库路径按本机固定（`F:/VAM/AddonPackages`）；不存在时整组跳过，
  * 这样 CI / 其他机器不会失败。断言只挑**稳定事实**（目录里有几份 `.vam`），

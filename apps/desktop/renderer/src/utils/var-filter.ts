@@ -48,49 +48,50 @@ export function filterVarRows<T extends VarFilterRow>(
   rows: readonly T[],
   options: VarFilterOptions
 ): T[] {
-  let list = [...rows]
-  if (options.collectionItems) {
-    const members = options.collectionItems
-    list = list.filter((row) => members.has(row.fileName))
-  }
-  if (options.favoriteFilter === 'favorite') {
-    list = list.filter((row) => options.favorites.has(row.fileName))
-  } else if (options.favoriteFilter === 'notFavorite') {
-    list = list.filter((row) => !options.favorites.has(row.fileName))
-  }
-  if (options.hiddenFilter === 'hidden') {
-    list = list.filter((row) => options.hidden.has(row.fileName))
-  } else if (options.hiddenFilter === 'visible') {
-    list = list.filter((row) => !options.hidden.has(row.fileName))
-  }
-  if (options.abnormalOnly) {
-    list = list.filter((row) => row.parsingStatus !== 'Normal')
-  }
-  if (options.categories.length > 0) {
-    const categories = new Set(options.categories)
-    list = list.filter((row) => categories.has(row.category ?? 'other'))
-  }
-  if (options.excludeCategories && options.excludeCategories.length > 0) {
-    const excluded = new Set(options.excludeCategories)
-    list = list.filter((row) => !excluded.has(row.category ?? 'other'))
-  }
-  if (options.dir) {
-    const prefix = options.dir
-    list = list.filter((row) => {
-      const dir = options.dirOf(row.filePath)
-      return dir === prefix || dir.startsWith(`${prefix}/`)
-    })
-  }
+  // 单趟过滤：原实现每个条件都复制一次全量数组（最多 8 趟 + 关键字），
+  // 大库筛选时分配远多于结果集；这里只复制最终命中的行。
+  const members = options.collectionItems
+  const favorites = options.favorites
+  const hidden = options.hidden
+  const categories = options.categories.length > 0 ? new Set(options.categories) : null
+  const excluded =
+    options.excludeCategories && options.excludeCategories.length > 0
+      ? new Set(options.excludeCategories)
+      : null
+  const prefix = options.dir
   const keyword = options.keyword.trim().toLowerCase()
-  if (keyword) {
-    list = list.filter(
-      (row) =>
-        row.fileName.toLowerCase().includes(keyword) ||
-        row.creator.toLowerCase().includes(keyword) ||
-        row.packageName.toLowerCase().includes(keyword)
-    )
+  const favoriteMode = options.favoriteFilter
+  const hiddenMode = options.hiddenFilter
+  const out: T[] = []
+  for (const row of rows) {
+    if (members) {
+      // 动态合集成员落的是包名主干（不带 `.var`），静态成员带 `.var`；两边都认
+      const name = row.fileName
+      if (!members.has(name) && !members.has(name.replace(/\.var$/i, ''))) continue
+    }
+    if (favoriteMode === 'favorite' && !favorites.has(row.fileName)) continue
+    if (favoriteMode === 'notFavorite' && favorites.has(row.fileName)) continue
+    if (hiddenMode === 'hidden' && !hidden.has(row.fileName)) continue
+    if (hiddenMode === 'visible' && hidden.has(row.fileName)) continue
+    if (options.abnormalOnly && row.parsingStatus === 'Normal') continue
+    const category = row.category ?? 'other'
+    if (categories && !categories.has(category)) continue
+    if (excluded && excluded.has(category)) continue
+    if (prefix) {
+      const dir = options.dirOf(row.filePath)
+      if (dir !== prefix && !dir.startsWith(`${prefix}/`)) continue
+    }
+    if (
+      keyword &&
+      !row.fileName.toLowerCase().includes(keyword) &&
+      !row.creator.toLowerCase().includes(keyword) &&
+      !row.packageName.toLowerCase().includes(keyword)
+    ) {
+      continue
+    }
+    out.push(row)
   }
-  return list
+  return out
 }
 
 export interface PresetPackageRow {

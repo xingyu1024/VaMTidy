@@ -21,6 +21,8 @@ export interface VarManifest {
   fileSize: number
   fileMtimeMs: number
   entries: { path: string; size: number; crc: number; time?: number }[]
+  /** 目录条目路径（类型判定需要：原版 `parseCategory` 会命中只有目录没有文件的包） */
+  dirs?: string[]
   builtAt: number
 }
 

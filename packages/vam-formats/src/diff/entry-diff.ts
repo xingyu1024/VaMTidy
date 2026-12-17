@@ -3,7 +3,7 @@ import type { VarDiffAdded, VarDiffModified, VarDiffRemoved } from '@vamtidy/con
 /**
  * VAR 条目集合差异（纯函数，零 IO）。
  *
- * 语义对齐 1.2.2 var-diff-v1 胶囊 ABI（membership-paywall.md §4.5.3）：
+ * 比较规则：
  * 输入只有 path/size/crc（ZIP 中央目录自带），不解压内容。
  * 按 path 建两表：只在 A → removed；只在 B → added；
  * 都在且 size 或 crc 不同 → modified；全等 → unchanged 计数。

@@ -3,7 +3,7 @@ import { MorphSessionService } from '../../main/services/morph/session'
 import type { VarManifestCache } from '../../main/services/vam-index/manifest-cache'
 
 /**
- * 变形分析会话（alignment-plan A6）。
+ * 变形分析会话。
  *
  * 验证三件事：会话边界（路径必须在本次会话内）、缓存按 `size+mtime` 失效、
  * 结果形状与分类口径一致。清单缓存注入假对象，不碰真实 VAR。

@@ -54,8 +54,8 @@ const savedText = computed(() =>
   t(editingRow.value ? 'pages.start.manageGame.saved' : 'pages.start.manageGame.added')
 )
 
-async function loadRows(): Promise<void> {
-  if (mutating > 0) return
+async function loadRows(force = false): Promise<void> {
+  if (!force && mutating > 0) return
   if (appStore.gameRoots.length === 0) {
     rows.value = []
     return
@@ -81,7 +81,8 @@ async function onSaved(): Promise<void> {
   const text = savedText.value
   mutating += 1
   try {
-    await loadRows()
+    // 保存会同步改写库根；等 watcher 触发前主动强制读一轮，避免旧行残留。
+    await loadRows(true)
   } finally {
     mutating -= 1
   }

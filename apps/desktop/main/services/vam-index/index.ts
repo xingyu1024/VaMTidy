@@ -62,3 +62,16 @@ export async function readZipEntriesCached(filePath: string): Promise<ZipEntryIn
     isDir: false
   }))
 }
+
+/**
+ * 完整条目路径（文件 + 目录），供类型判定用。
+ *
+ * 原版 `parseCategory` / `parseCategoryList` 遍历中央目录全部条目，
+ * 包括空目录条目（例：`Archer.QingYiShuYuan2025.1` 只有
+ * `Custom/Atom/Person/Morphs/female/` 目录，没有变形文件，原版仍标 Looks）。
+ * 普通列表/缩略图消费方继续用 `readZipEntriesCached`（只含文件）。
+ */
+export async function readZipEntryPathsCached(filePath: string): Promise<string[]> {
+  const manifest = await getVamManifestCache().get(resolve(filePath))
+  return [...manifest.entries.map((entry) => entry.path), ...(manifest.dirs ?? [])]
+}

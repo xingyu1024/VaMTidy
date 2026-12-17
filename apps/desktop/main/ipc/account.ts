@@ -5,11 +5,10 @@ import { createLogger } from '../log'
 const log = createLogger('AppService')
 
 /**
- * 账号体系（原版 13 条 account:*）。
+ * 账号体系（13 条 account:* 通道）。
  *
- * 合规边界：原版走私有服务端做注册/登录/订单/兑换码。本仓不接其服务端、
- * 不做真实支付，页面保留外观与交互形态，通道返回明确的「本地模式」状态而非
- * 伪造成功。见 docs/parity/deviations.md D-09。
+ * 本应用不接入任何账号或支付服务端，页面保留外观与交互形态，
+ * 通道返回明确的「本地模式」状态而非伪造成功。
  */
 
 const LOCAL_MODE = {

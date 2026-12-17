@@ -115,7 +115,7 @@ export function registerAppHandlers(): void {
    * 原版实测两次探测：先 PowerShell 读 `WindowsPrincipal.IsInRole(Administrator)`，
    * 失败则回退 `fltmc.exe`（status 0 → 是，5 → 否）。
    *
-   * 回归（alignment-plan C3）：早前这里恒返回 `false`，于是「按需启动」的
+   * 回归：早前这里恒返回 `false`，于是「按需启动」的
    * 环境检查**永远报管理员未启用**——用户看到的是一条假结论。
    *
    * 返回值语义保留原版的三态：`true` 确定是管理员、`false` 确定不是、
@@ -215,7 +215,7 @@ export function registerAppHandlers(): void {
   /**
    * 「这个目录里有没有 VAR 包」（1.2.2 的 `system.checkVarExist`）。
    *
-   * 回归（alignment-plan C4）：早前恒 `false`，于是依赖它的入口永远认为
+   * 回归：早前恒 `false`，于是依赖它的入口永远认为
    * 「没有包」。这里改成真的读目录，只数一层 `.var`（与原版语义一致：
    * 它问的是「是不是一个 VaM 安装目录」，不是「整库有没有包」）。
    */

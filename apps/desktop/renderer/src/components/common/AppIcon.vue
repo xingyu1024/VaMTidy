@@ -55,6 +55,15 @@ defineProps<{ name: string; size?: number }>()
       <path d="M6 3h8l4 4v14H6V3Z" />
       <path d="M14 3v4h4M9 12h6M9 16h6" />
     </template>
+    <template v-else-if="name === 'folderOpen'">
+      <path d="M3 8.5A1.5 1.5 0 0 1 4.5 7H9l2 2.5h8.5A1.5 1.5 0 0 1 21 11v2" />
+      <path d="M3 10.5h18l-2.2 8.2A1.5 1.5 0 0 1 17.4 20H5.3a1.5 1.5 0 0 1-1.5-1.2L3 10.5Z" />
+    </template>
+    <template v-else-if="name === 'library'">
+      <rect x="3" y="5" width="4" height="15" rx="1" />
+      <rect x="8.5" y="3.5" width="4" height="16.5" rx="1" />
+      <path d="M15 6.2 18.6 5l3 14.2-3.6 1.2L15 6.2Z" />
+    </template>
     <template v-else-if="name === 'collection'">
       <rect x="3.5" y="8.5" width="17" height="12" rx="1.5" />
       <path d="M5.5 5.5h13M7 2.5h10" />
@@ -261,6 +270,9 @@ defineProps<{ name: string; size?: number }>()
     </template>
     <template v-else-if="name === 'caret'">
       <path d="m9 6 6 6-6 6" />
+    </template>
+    <template v-else-if="name === 'chevron-down'">
+      <path d="m6 9 6 6 6-6" />
     </template>
     <template v-else-if="name === 'check'">
       <path d="m5 12.5 4.5 4.5L19 7" />

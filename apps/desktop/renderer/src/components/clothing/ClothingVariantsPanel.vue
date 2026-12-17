@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { NIcon, NInput, NPagination, NSpin, NTag, useMessage } from 'naive-ui'
 import type { ClothingVariantEntry, ClothingVariantPageResult } from '@vamtidy/contracts'
@@ -48,7 +48,10 @@ async function loadThumbs(list: ClothingVariantEntry[]): Promise<void> {
   })
 }
 
+let loadSeq = 0
+
 async function load(): Promise<void> {
+  const seq = ++loadSeq
   loading.value = true
   try {
     const result = (await api.clothing.getVariants({
@@ -56,13 +59,14 @@ async function load(): Promise<void> {
       page: page.value,
       pageSize: pageSize.value
     })) as ClothingVariantPageResult
+    if (seq !== loadSeq) return
     variants.value = result.variants
     total.value = result.total
     await loadThumbs(result.variants)
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (seq === loadSeq) message.error(error instanceof Error ? error.message : String(error))
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
@@ -80,6 +84,11 @@ watch([page, pageSize], () => {
 
 onMounted(() => {
   void load()
+})
+
+onBeforeUnmount(() => {
+  clearTimeout(keywordTimer)
+  keywordTimer = undefined
 })
 </script>
 

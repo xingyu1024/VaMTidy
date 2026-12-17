@@ -53,8 +53,8 @@ describe('mixHex', () => {
   })
 })
 
-describe('primaryScale 与 1.2.2 实测值一致', () => {
-  // 期望值来自原版 getThemeColor 的取值（docs/parity/ui-ux-design.md §1.1）
+describe('primaryScale 派生值', () => {
+  // 期望值来自主题色派生规则
   it('默认主色 #FF7692 派生三个状态色', () => {
     const scale = primaryScale(DEFAULT_PRIMARY)
     expect(scale).toEqual({

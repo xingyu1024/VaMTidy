@@ -138,7 +138,7 @@ async function runScan(): Promise<void> {
 
     // 已安装集合按**全部**已入库包判定（原版判的是「索引里有路径」，
     // 与扫描范围无关：范围外的包同样能满足依赖）。
-    const allPackages = await queryPackages()
+    const allPackages = await queryPackages(undefined, { requiredBy: false, sorted: false })
     if (token !== scanToken) return
     const installed = buildInstalledIndex(allPackages)
 
@@ -1008,7 +1008,6 @@ onUnmounted(() => {
       :dependencies="detailDeps"
       :deps-loading="detailDepsLoading"
       :dependents="detailDependents"
-      :required-by-presets="detailRow?.requiredBy ?? 0"
       :thumbnail="detailRow?.filePath ? thumbOf(detailRow.filePath) : undefined"
       @add-to-collection="openCollectionPicker"
     />

@@ -1,9 +1,7 @@
 /**
  * 本地配置键 — electron-store 的唯一键表。
  *
- * 原版 1.2.2 用 5 个短码键存 credential / deviceIdentity / trustedClock /
- * netLineSelect / asarHashCache，并带 legacy 键迁移。本仓不复用其短码与
- * 授权语义（AGENTS.md 合规边界），只保留自主命名的用户偏好键。
+ * 只保留自主命名的用户偏好键。
  */
 
 export const STORE_KEY = {
@@ -52,6 +50,10 @@ export const STORE_KEY = {
   demandAutoSync: 'demand.autoSync',
   /** 按需启动：依赖放 `AddonPackages/depend` 而不是并入 `link-packages` */
   demandSplitDepend: 'demand.splitDepend',
+  /** 按需启动：进入页面/资源库更新时按方案规则自动扫描新包 */
+  demandAutoExecute: 'demand.autoExecute',
+  /** 按需启动：进入页面时自动检测并修复方案里的失效引用 */
+  demandAutoCheck: 'demand.autoCheck',
   /** VAR 文件页：每页条数（原版 `var-files-page-size`） */
   varFilesPageSize: 'varFiles.pageSize',
   /** VAR 文件页：视图模式（原版 `var-files-view-mode`） */

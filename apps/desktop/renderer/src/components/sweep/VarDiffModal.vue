@@ -7,7 +7,7 @@ import { api } from '../../api'
 import { formatBytes } from '../../utils/format'
 
 /**
- * VAR 内容差异对比弹窗（P4，capability-design.md §3）。
+ * VAR 内容差异对比弹窗。
  *
  * 原版在清理页选中组内两个文件后自动对比前两个；本仓清理页是
  * 「保留项选择」模型，改为组行「对比」按钮进入弹窗，A/B 可换选（D-22）。

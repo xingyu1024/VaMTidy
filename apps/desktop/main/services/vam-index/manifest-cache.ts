@@ -26,6 +26,7 @@ function isManifest(value: unknown): value is VarManifest {
     typeof candidate.fileMtimeMs === 'number' &&
     typeof candidate.builtAt === 'number' &&
     Array.isArray(candidate.entries) &&
+    Array.isArray(candidate.dirs) &&
     candidate.entries.every(
       (entry) =>
         typeof entry?.path === 'string' &&
@@ -114,6 +115,7 @@ export class VarManifestCache {
   ): Promise<VarManifest> {
     const reader = await this.options.pool.acquire(filePath)
     let entries: VarManifest['entries']
+    let dirs: string[]
     try {
       const listed = await reader.list()
       entries = listed
@@ -124,6 +126,9 @@ export class VarManifestCache {
           crc: entry.crc,
           ...(entry.time === undefined ? {} : { time: entry.time })
         }))
+      // 原版类型判定用完整中央目录（含目录条目）：有些包只有空的
+      // `Custom/Atom/Person/Morphs/female/` 目录，没有文件，漏了会少 Looks 标签
+      dirs = listed.filter((entry) => entry.isDir).map((entry) => entry.name)
     } finally {
       this.options.pool.release(reader)
     }
@@ -132,6 +137,7 @@ export class VarManifestCache {
       fileSize,
       fileMtimeMs,
       entries,
+      dirs,
       builtAt: this.now()
     }
     this.touch(key, manifest)

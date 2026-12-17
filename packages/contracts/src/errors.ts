@@ -1,9 +1,7 @@
 /**
  * 错误契约 — 三段式（code / message / hint）。
  *
- * 与 1.2.2 的差异：原版把内部错误压成公共文案以隐藏实现细节（部分经混淆），
- * 本仓改为显式错误码，便于 UI 分支与测试断言。映射关系见
- * docs/parity/deviations.md D-04。
+ * 显式错误码便于 UI 分支与测试断言。
  */
 
 export const ERROR_CODE = {

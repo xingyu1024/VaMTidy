@@ -1,42 +1,39 @@
 name: CI
 
-# 质量门槛（与 AGENTS.md「命令」一节一致）：
-#   typecheck / typecheck:vue / lint / test / build
-#
-# E2E 不在这里跑：它需要真实 Electron 窗口，单次 4–5 分钟，且本仓的
-# 关闭策略依赖 Windows 进程行为（见 tests/e2e/helpers.ts 的注释）。
-# 本地提交前按 AGENTS.md 跑 `pnpm build && pnpm test:e2e`。
-#
-# 版本注意：Electron 35.7.5 是**有意锁定**的（对齐 vambox 1.2.2 的
-# Chromium 134），不要为了「升级依赖」把它抬高，否则界面/行为对拍会系统性偏移。
-
+# 测试、构建与出包共用一个 Windows job：Node 与依赖只装一次。
+# 普通 push / PR 只跑回归与构建；tag 与手动触发在回归之后再出包；
+# 最后的小 job 只在 tag 上拿产物发布 Release，不重复安装依赖。
 on:
   push:
-    branches: [main]
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
+# 普通分支 / PR 上的工作流只读。真正发布 Release 的写权限只给最后的轻量 job，
+# 不把写 token 交给会执行仓库代码的测试与构建步骤。
+permissions:
+  contents: read
+
+# 同一分支的新提交取消上一轮，避免排队堆积。
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  verify:
-    name: 类型 / 规范 / 单测 / 构建
+  windows:
     runs-on: windows-latest
     timeout-minutes: 30
-
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
         with:
           version: 11
 
-      - uses: actions/setup-node@v4
+      - name: 安装 Node
+        uses: actions/setup-node@v4
         with:
-          node-version: 22.12.0
+          node-version: '22.12.0'
           cache: pnpm
 
       # --frozen-lockfile：锁文件与 package.json 不一致时直接失败，
@@ -53,23 +50,109 @@ jobs:
       - name: ESLint
         run: pnpm lint
 
-      # 2026-12-10 收口为 0 基线（全仓格式化一次）。*.md 在 .prettierignore 内。
       - name: Prettier 格式检查
         run: pnpm format:check
 
+      # E2E 不在这里跑：它需要真实 Electron 窗口，单次 4–5 分钟，且关闭策略
+      # 依赖 Windows 进程行为（见 tests/e2e/helpers.ts 的注释）。
+      # 本地提交前请先构建再跑 E2E：`pnpm build && pnpm test:e2e`。
       - name: 单测 + 契约测试
         run: pnpm test
 
       - name: 三段构建
         run: pnpm build
 
-      # 构建产物只用于确认可产出，不保留（避免与 release 混淆）。
-      - name: 产物摘要
-        if: always()
+      # 版本号唯一真源是 package.json，tag 必须与它一致；
+      # 对不上时宁可在这里红掉，也别发一个文件名与 tag 不符的 Release。
+      - name: 校验 tag 与版本单源一致
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          if (Test-Path out/renderer) {
-            $js = (Get-ChildItem out/renderer/assets -Filter *.js | Measure-Object Length -Sum).Sum
-            $total = (Get-ChildItem out/renderer -Recurse -File | Measure-Object Length -Sum).Sum
-            "renderer JS: {0:N0} KB" -f ($js / 1KB)
-            "renderer 合计: {0:N0} KB" -f ($total / 1KB)
+          $src = (node -p "require('./package.json').version").Trim()
+          $tag = $env:RELEASE_TAG.TrimStart('v')
+          if ($src -ne $tag) {
+            throw "tag $tag 与 package.json 的 $src 不一致：先改版本再打 tag"
           }
+
+      - name: 构建安装包（NSIS）
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        run: pnpm dist
+
+      - name: 构建便携版
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        run: pnpm dist:portable
+
+      - name: 上传构建产物
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: VaMTidy-windows-${{ github.run_number }}
+          path: |
+            release/VaMTidy-*-setup.exe
+            release/VaMTidy-*-setup.exe.blockmap
+            release/VaMTidy-*-portable.exe
+          if-no-files-found: error
+          # 产物只给同一个 run 里的 release job 中转用，真正长期留存的是
+          # Release 上的文件；release job 发布完会主动删除它。
+          retention-days: 1
+
+  release:
+    needs: windows
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    # 比 read 多的那一档只给最后一步删中转产物用（DELETE /actions/artifacts/{id}）。
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - name: 下载构建产物
+        uses: actions/download-artifact@v4
+        with:
+          name: VaMTidy-windows-${{ github.run_number }}
+          path: release-assets
+
+      - name: 发布到 GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $v = $env:RELEASE_TAG.TrimStart('v')
+          $tag = "v$v"
+          $assets = @(
+            "release-assets/VaMTidy-$v-setup.exe"
+            "release-assets/VaMTidy-$v-setup.exe.blockmap"
+            "release-assets/VaMTidy-$v-portable.exe"
+          )
+          gh release view $tag --repo $env:GH_REPO *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber --repo $env:GH_REPO
+          } else {
+            gh release create $tag `
+              --repo $env:GH_REPO `
+              --title "VaMTidy $v" `
+              --generate-notes `
+              @assets
+          }
+          if ($LASTEXITCODE -ne 0) { throw "GitHub Release 发布失败：$tag" }
+
+      # 产物到这一步已经用完：Release 上那三个文件才是长期留存的那份。
+      # 只在发布成功时删——失败时留着它，人工重跑 release job 才不必重跑整个 windows job。
+      - name: 删除中转产物
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ARTIFACT_NAME: VaMTidy-windows-${{ github.run_number }}
+        run: |
+          id=$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts" \
+            --jq '.artifacts[] | select(.name == env.ARTIFACT_NAME) | .id')
+          if [ -z "$id" ]; then
+            echo "没找到产物 $ARTIFACT_NAME，跳过删除"
+            exit 0
+          fi
+          gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$id" \
+            && echo "已删除中转产物 $ARTIFACT_NAME（id $id）" \
+            || echo "删除中转产物失败（不影响已发布的 Release）：$ARTIFACT_NAME（id $id）"

@@ -13,6 +13,25 @@ export function getVarPackageBaseName(filePath: string): string {
   return fileName.replace(/\.var$/i, '').replace(/(?:\.(?:\d+|latest|min\d+))+$/i, '')
 }
 
+/**
+ * 预设声明的依赖包名是否命中某个 VAR 文件名（不含 `.var`）。
+ *
+ * 逐条对齐 1.2.2 `BasePackageService.isDependencyMatch`：
+ * - 两边都必须是 `Creator.Package.Version` 三段式，否则退化为全等比较；
+ * - 依赖版本为 `latest` 或 `minN` 时只比较 `Creator.Package`；
+ * - 显式版本要求全等（`Pkg.1` 不会命中已装的 `Pkg.2`）。
+ */
+export function isDependencyMatch(dependency: string, filename: string): boolean {
+  const dependencyParts = dependency.split('.')
+  const filenameParts = filename.split('.')
+  if (dependencyParts.length !== 3 || filenameParts.length !== 3) return dependency === filename
+  const version = dependencyParts[2]
+  if (version === 'latest' || version.startsWith('min')) {
+    return dependencyParts[0] === filenameParts[0] && dependencyParts[1] === filenameParts[1]
+  }
+  return dependency === filename
+}
+
 export function normalizeDependencies(
   dependencies: Iterable<string>,
   selfFilePath?: string

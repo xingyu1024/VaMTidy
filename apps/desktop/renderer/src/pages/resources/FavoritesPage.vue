@@ -133,7 +133,7 @@ async function openDetail(item: PrefFile): Promise<void> {
   const root = appStore.activeGameRoot
   if (!fileName || !root) return
   try {
-    const records = await queryPackages(root)
+    const records = await queryPackages(root, { requiredBy: false, sorted: false })
     const record = records.find((row) => row.fileName.toLowerCase() === fileName.toLowerCase())
     if (!record) {
       message.warning(t('pages.favorites.detailMissing'))
@@ -174,22 +174,33 @@ const paged = computed(() => {
   return filtered.value.slice(start, start + pageSize.value)
 })
 
+let loadSeq = 0
+
 async function load(): Promise<void> {
-  if (!prefsDir.value) return
+  const seq = ++loadSeq
+  if (!prefsDir.value) {
+    items.value = []
+    loading.value = false
+    return
+  }
   loading.value = true
+  selected.value = new Set()
+  managing.value = false
   try {
-    items.value = (await api.pref.allList(prefsDir.value)) as PrefFile[]
+    const list = (await api.pref.allList(prefsDir.value)) as PrefFile[]
+    if (seq !== loadSeq) return
+    items.value = list
     page.value = 1
     void loadThumbnails()
   } catch {
-    items.value = []
+    if (seq === loadSeq) items.value = []
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
 /**
- * 引用文件缩略图（alignment-plan A3 遗留第 4 项）。
+ * 引用文件缩略图。
  *
  * 主进程从 `.fav`/`.hide` 路径反推包内缩略图（`pref.getThumbnail`）；
  * 按当前页并发 4 拉取，翻页再补当前页——4k 库全量拉会把 IPC 压爆。
@@ -202,10 +213,14 @@ const THUMB_CAPACITY = 120
 const thumbs = new LruCache<string, string>(THUMB_CAPACITY)
 const thumbsVersion = ref(0)
 const THUMB_CONCURRENCY = 4
+const thumbPending = new Set<string>()
 
 async function loadThumbnails(): Promise<void> {
-  const targets = paged.value.filter((item) => !thumbs.has(item.filePath))
+  const targets = paged.value.filter(
+    (item) => !thumbs.has(item.filePath) && !thumbPending.has(item.filePath)
+  )
   if (targets.length === 0) return
+  for (const item of targets) thumbPending.add(item.filePath)
   let index = 0
   const worker = async (): Promise<void> => {
     for (;;) {
@@ -223,6 +238,7 @@ async function loadThumbnails(): Promise<void> {
         value = ''
       }
       thumbs.set(current.filePath, value)
+      thumbPending.delete(current.filePath)
       thumbsVersion.value += 1
     }
   }
@@ -281,6 +297,12 @@ async function openPrefsDir(): Promise<void> {
 }
 
 onMounted(load)
+watch(prefsDir, (next, prev) => {
+  if (next === prev) return
+  thumbs.clear()
+  thumbsVersion.value += 1
+  void load()
+})
 </script>
 
 <template>
@@ -427,7 +449,6 @@ onMounted(load)
       :dependencies="detailDeps"
       :deps-loading="detailDepsLoading"
       :dependents="detailDependents"
-      :required-by-presets="detailRow?.requiredBy ?? 0"
       :thumbnail="detailThumb"
       @update:show="(value: boolean) => (detailOpen = value)"
     />

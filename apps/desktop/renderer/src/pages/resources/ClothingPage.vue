@@ -35,6 +35,7 @@ import ClothingSceneModal from '../../components/clothing/ClothingSceneModal.vue
 import ClothingVariantsPanel from '../../components/clothing/ClothingVariantsPanel.vue'
 import { useAppStore } from '../../stores/app'
 import { LruCache } from '../../utils/lru-cache'
+import { mapConcurrent } from '../../utils/concurrency'
 import { api } from '../../api'
 import { queryClothingScanCandidates } from '../../db/repositories'
 import type {
@@ -228,29 +229,40 @@ function itemKey(item: ClothingItem): string {
   return `${item.varPath}|${item.vamPath ?? item.internalPath}`
 }
 
+const thumbPending = new Set<string>()
+
 async function loadThumbs(list: ClothingItem[]): Promise<void> {
-  await Promise.all(
-    list.map(async (item) => {
-      if (!item.thumbnailPath) return
-      const key = itemKey(item)
-      if (thumbs.has(key)) return
-      try {
-        const res = (await api.clothing.getThumbnail(item.varPath, item.thumbnailPath)) as {
-          base64: string
-          mime: string
-        } | null
-        if (res) {
-          thumbs.set(key, `data:${res.mime};base64,${res.base64}`)
-          thumbsVersion.value += 1
-        }
-      } catch {
-        // 单张缩略图失败不影响列表
+  const pending = list.filter((item) => {
+    if (!item.thumbnailPath) return false
+    const key = itemKey(item)
+    return !thumbs.has(key) && !thumbPending.has(key)
+  })
+  if (pending.length === 0) return
+  for (const item of pending) thumbPending.add(itemKey(item))
+  // 每页最多几十张图，限并发 4 避免一次把所有包内图片 IPC 打满。
+  await mapConcurrent(pending, 4, async (item) => {
+    const key = itemKey(item)
+    try {
+      const res = (await api.clothing.getThumbnail(item.varPath, item.thumbnailPath!)) as {
+        base64: string
+        mime: string
+      } | null
+      if (res) {
+        thumbs.set(key, `data:${res.mime};base64,${res.base64}`)
+        thumbsVersion.value += 1
       }
-    })
-  )
+    } catch {
+      // 单张缩略图失败不影响列表
+    } finally {
+      thumbPending.delete(key)
+    }
+  })
 }
 
+let refreshSeq = 0
+
 async function refresh(): Promise<void> {
+  const seq = ++refreshSeq
   loading.value = true
   try {
     const res = (await api.clothing.getCachePage({
@@ -261,15 +273,20 @@ async function refresh(): Promise<void> {
       page: page.value,
       pageSize: pageSize.value
     })) as ClothingPageResult
+    if (seq !== refreshSeq) return
+    const cacheMeta = (await api.clothing.getCacheMeta()) as ClothingCacheMeta
+    if (seq !== refreshSeq) return
     items.value = res.items
     total.value = res.total
     varSummaries.value = res.varSummaries ?? {}
-    meta.value = (await api.clothing.getCacheMeta()) as ClothingCacheMeta
+    meta.value = cacheMeta
     await loadThumbs(res.items)
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (seq === refreshSeq) {
+      message.error(error instanceof Error ? error.message : String(error))
+    }
   } finally {
-    loading.value = false
+    if (seq === refreshSeq) loading.value = false
   }
 }
 
@@ -668,6 +685,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  clearTimeout(keywordTimer)
+  keywordTimer = undefined
   stopScanProgress?.()
   stopScanProgress = null
 })

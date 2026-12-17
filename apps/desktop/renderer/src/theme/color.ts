@@ -1,7 +1,6 @@
 /**
- * 主题色派生 —— 与 vambox 1.2.2 的 `getThemeColor` / `mixColors` 同算法。
+ * 主题色派生。
  *
- * 取证（见 docs/parity/ui-ux-design.md §1.2）：原版只覆盖 Naive UI 的 `common`，
  * 由用户选定的主色派生出三个状态色：
  *
  *   primaryColorHover   = mix(primary, #FFFFFF, 0.6)

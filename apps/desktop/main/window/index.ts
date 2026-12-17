@@ -124,6 +124,37 @@ export function installNavigationGuards(
   })
 }
 
+function isHttpUrl(url: string): boolean {
+  try {
+    const { protocol } = new URL(url)
+    return protocol === 'http:' || protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * webview（Hub）专用守卫：放行 http(s) 站内/站间导航，拦截 file: 与自定义 scheme。
+ *
+ * 与 1.2.2 的差异只在「保留 file: 拦截」这一条——原版完全不加守卫。
+ * `target=_blank` / `window.open` 一律 deny：原版靠主窗口的
+ * `setWindowOpenHandler` 同样不新开窗口（实测点 `_blank` 链接不产生新 target）。
+ */
+export function installWebviewGuards(contents: WebContents): void {
+  contents.on('will-navigate', (event, url) => {
+    if (isHttpUrl(url)) return
+    log.warn('已拦截 webview 导航', { url })
+    event.preventDefault()
+  })
+
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+
+  contents.session.setPermissionRequestHandler((_wc, permission, callback) => {
+    log.warn('已拒绝 webview 权限请求', { permission })
+    callback(false)
+  })
+}
+
 export function createMainWindow(options: {
   version: string
   isPrerelease: boolean
@@ -165,9 +196,18 @@ export function createMainWindow(options: {
   const entryFile = options.rendererHtml.replace(/\\/g, '/')
   installNavigationGuards(mainWindow.webContents, { appOrigin, entryFile })
 
-  // webview 自身的 webContents 也要装守卫（它不经主窗口的 will-navigate）。
+  // webview（Hub）与 1.2.2 同口径：**不拦站内导航**。
+  //
+  // 这里曾复用 installNavigationGuards(guest, { appOrigin: null })，后果是
+  // Hub 里每点一个链接都判成「离开应用」→ preventDefault + shell.openExternal，
+  // 页面永远停在入口页、点击全部跳系统浏览器。原版主进程只给主窗口装了
+  // setWindowOpenHandler，webview 自身没有任何 will-navigate 守卫（实测：
+  // Hub → hub.virtamate.com/help/terms/ 留在 webview；→ example.com 也留在 webview）。
+  //
+  // 保留的约束只有一条：不允许 webview 跳到 file: / 自定义 scheme
+  // （渲染层若被注入，这是唯一能把 guest 变成本地文件读取器的路径）。
   mainWindow.webContents.on('did-attach-webview', (_event, guest) => {
-    installNavigationGuards(guest, { appOrigin: null })
+    installWebviewGuards(guest)
   })
 
   if (options.devUrl) {

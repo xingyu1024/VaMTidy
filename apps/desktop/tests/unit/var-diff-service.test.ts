@@ -4,7 +4,7 @@ import { ERROR_CODE } from '@vamtidy/contracts'
 import { VarDiffService } from '../../main/services/diff'
 
 /**
- * VAR 差异服务（capability-design.md §3.3/§3.4）：
+ * VAR 差异服务：
  * - 单组：校验 .var → 取两侧清单 → 纯函数 diff → 汇总形状。
  * - 批量：非空且 ≤500 组；组间并发 3；单组失败返回 { error } 占位；
  *   进度回调按完成序递增；AbortSignal 取消不产生部分结果。

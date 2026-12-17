@@ -657,7 +657,7 @@ function collectionTypeLabel(collection: CollectionView): string {
                     <button
                       type="button"
                       class="collection-card__more"
-                      :aria-label="t('pages.collection.editInfo')"
+                      :aria-label="t('common.more')"
                       @click.stop
                     >
                       <NIcon :size="15"><AppIcon name="more" /></NIcon>
@@ -914,6 +914,7 @@ function collectionTypeLabel(collection: CollectionView): string {
   flex: 1;
   flex-direction: column;
   gap: var(--vt-space-3);
+  height: 100%;
   min-height: 0;
   overflow: auto;
 }
@@ -960,7 +961,9 @@ function collectionTypeLabel(collection: CollectionView): string {
 
 .collection-page__toolbar-row {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--vt-space-2);
+  row-gap: var(--vt-space-2);
   align-items: center;
 }
 

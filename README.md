@@ -1,85 +1,105 @@
 # VaMTidy
 
-对 [Virt-A-Mate](https://hub.virtamate.com/)（VaM）本地资源库的**索引、体检与治理**桌面工具。
+<p align="center">
+  <a href="https://github.com/xingyu1024/VaMTidy/actions/workflows/ci.yml"><img src="https://github.com/xingyu1024/VaMTidy/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/xingyu1024/VaMTidy/releases/latest"><img src="https://img.shields.io/github/v/release/xingyu1024/VaMTidy" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"></a>
+  <img src="https://img.shields.io/badge/platform-Windows-0078D4" alt="Platform Windows">
+</p>
 
-界面与行为以 **VaM Box 1.2.2** 为对齐目标（行为等价优先、界面一致性并列），
-Electron + Vue 3 + Naive UI 实现，数据全部落在本地：
+VaMTidy 是一款面向 [Virt-A-Mate](https://hub.virtamate.com/)（VaM）本地资源库的桌面管理工具，提供资源索引、依赖分析、重复清理、服饰管理、预设管理与统计等能力。基于 Electron + Vue 3 构建，所有数据保存在本机，不收集遥测，也不上传库内数据。
 
-- **不使用**任何 VaM Box 的源码、常量表、加密协议或授权实现；
-- **不连接** `vambox.top` 等私有服务端，会员/付费能力全部本地自研实现；
-- 出站网络只允许 `hub.virtamate.com`、`api.github.com` 与 Hub 附件 CDN。
+## 功能特性
 
-## 功能概览
+- **资源库管理**：多库根配置与切换、目录浏览、游戏本体探测、启动检查与常用文件夹。
+- **VAR 索引**：递归扫描 `.var` 包，解析 `meta.json`、中央目录与包内缩略图，提供图片 / 信息 / 列表三视图与详情抽屉。
+- **依赖分析**：解析包依赖关系，支持缺失依赖检索、批量补全与依赖解析模式切换。
+- **按需启动**：启动方案与分组管理、成员选择、本地同步软链（`link-packages` / `depend` / `link-folders`）及环境检查。
+- **清理工具**：重复包扫描与差异对比、不被需要的包、旧版本、整理变形、按类型整理（支持撤销）。
+- **服饰资源**：以 `.vam` 为粒度建立索引，支持变体浏览、标签筛选、跨包重复检测、使用率与体积归因。
+- **游戏预设**：`.vap` / `.json` 预设扫描、缺失依赖提示、缩略图、导出（可带依赖）与删除。
+- **合集与收藏**：合集分组管理、成员维护、备份还原；`.fav` / `.hide` / `.prefs` 引用管理。
+- **下载与导入**：Hub 包查询、下载队列（并发、续传、重试）、本地导入与缺失依赖补全。
+- **数据统计**：VAR 数量、体积、作者分布、重复占用、多版本统计与增长趋势图。
+- **其他**：主题与语言切换、无图模式、LLM 自定义端点、GitHub Releases 更新检查。
 
-| 分区 | 能力 |
+## 技术栈
+
+| 层 | 选型 |
 | --- | --- |
-| 开始 | 库根切换、真实启动、常用文件夹、本地轮播/公告、启动检查 |
-| 游戏本体 / 库目录 | 本体探测（NTFS / 桌面模式入口）、多库根管理、目录浏览 |
-| 按需启动 | 启动方案/分组管理、包成员选择、**本地同步软链**（`link-packages` / `depend` / `link-folders`）、环境检查 |
-| Hub / 更新内容 | 内嵌 Hub 页面、GitHub Releases 更新检查 |
-| 数据统计 | VAR 数/体积/作者/重复占用/多版本、大小分布、评分标注、趋势快照 |
-| Var 文件 | 索引列表（图片/信息/列表三视图 + 表格）、详情抽屉、富筛选、导出（可带依赖）、收藏/隐藏 |
-| 合集标注 | 分组管理、成员增删、封面/描述、备份还原 |
-| 下载 | Hub 包查询与下载队列（并发/续传/重试）、本地导入、缺失依赖检索与补全 |
-| 服饰资源 | `.vam` 粒度索引、变体浏览、标签筛选、跨包重复检测与聚合、使用率、材质与体积归因、「原文」抽屉 |
-| 清理 | 重复包（差异对比 + 批量）、不被需要、旧版本、整理变形、按类型整理（可撤销） |
-| 游戏预设 | 扫描、缺失依赖、按目录筛选、导出（可带依赖）、删除 |
-| 收藏和隐藏 | `.fav`/`.hide`/`.prefs` 引用管理、缩略图、批量清理 |
+| 运行时 | Electron 35.7.5（Chromium 134） |
+| 渲染框架 | Vue 3 · Naive UI · Pinia · vue-router · vue-i18n |
+| 图表 | ECharts 6 · vue-echarts |
+| 数据存储 | Dexie（IndexedDB）· electron-store |
+| 文件与网络 | chokidar · node-stream-zip · axios · electron-log |
+| 构建与测试 | electron-vite · Vite 6 · TypeScript 5.9 · Vitest 3 · Playwright · electron-builder |
 
-完整能力清单与实现边界见 [`AGENTS.md`](AGENTS.md)；
-与 1.2.2 的**刻意差异**见 [`docs/parity/deviations.md`](docs/parity/deviations.md)。
+## 快速开始
 
-## 开发
+前置要求：
 
-前置：Node.js ≥ 22.12、pnpm 11。
+- Node.js ≥ 22.12
+- pnpm 11
+- Windows 10 / 11（主要构建与运行平台）
 
 ```bash
 pnpm install
-pnpm dev            # 开发模式
+pnpm dev
 ```
 
-质量门槛（全部必须为 0 错）：
+常用命令：
 
-```bash
-pnpm typecheck      # 主进程 + preload + packages（tsc）
-pnpm typecheck:vue  # 渲染层（vue-tsc）
-pnpm lint           # ESLint 9 flat config
-pnpm test           # Vitest：unit + contract
+| 命令 | 说明 |
+| --- | --- |
+| `pnpm dev` | 启动开发模式 |
+| `pnpm build` | 构建主进程、preload 与渲染层产物到 `out/` |
+| `pnpm typecheck` | 类型检查（主进程 + preload + packages） |
+| `pnpm typecheck:vue` | 渲染层类型检查（vue-tsc） |
+| `pnpm lint` | ESLint 检查 |
+| `pnpm format:check` | Prettier 格式检查 |
+| `pnpm test` | 运行单元测试与契约测试（Vitest） |
+| `pnpm test:e2e` | 运行 Electron 端到端测试（需先 `pnpm build`） |
+| `pnpm dist` | 构建 Windows NSIS 安装包（输出到 `release/`） |
+| `pnpm dist:portable` | 构建 Windows 便携版 |
+
+## 项目结构
+
+```text
+.
+├─ apps/desktop/
+│  ├─ main/            Electron 主进程：窗口、IPC 路由、业务服务、网络白名单、日志
+│  ├─ preload/         contextBridge 白名单桥，仅暴露 api 命名空间
+│  ├─ renderer/        Vue 3 渲染层：页面、组件、状态管理、IndexedDB、主题与国际化
+│  └─ tests/           单元测试、契约测试与 Playwright E2E
+├─ packages/
+│  ├─ contracts/       IPC 契约唯一事实源：通道、错误码、配置键、路由与共享类型
+│  └─ vam-formats/     VaM 格式纯解析：VAR 文件名、ZIP 中央目录、依赖、分类与统计
+├─ docs/               架构文档
+├─ scripts/            图标生成与性能基线脚本
+├─ build/              打包用图标资源
+└─ .github/            CI 工作流
 ```
 
-端到端（**跑的是 `out/` 构建产物**，改完源码要先构建）：
-
-```bash
-pnpm build
-pnpm test:e2e
-```
-
-## 打包
-
-```bash
-pnpm dist           # NSIS 安装包（x64）
-pnpm dist:portable  # 便携版
-```
-
-产物在 `release/`。不做自动更新（仅保留手动检查 GitHub Releases）。
+更详细的模块划分与数据流见 [`docs/architecture.md`](docs/architecture.md)。
 
 ## 数据与隐私
 
-所有索引、方案、合集、评分与快照都保存在本机：
+所有索引、方案、合集、评分与快照均保存在本机：
 
-- **IndexedDB**（5 个库，结构与 1.2.2 同构）：包索引、预设、合集、方案、统计；
+- **IndexedDB**（5 个库）：包索引、预设、合集、启动方案、统计；
 - **electron-store**（`config.json`）：库根、主题、语言、下载偏好等设置；
 - **主进程文件缓存**：`var-manifests/`（VAR 中央目录）与 `clothing-index.json`。
 
-不收集遥测、不上传任何库内数据。
+出站网络请求统一经过白名单，仅允许访问 `hub.virtamate.com`、`api.github.com`、`github.com` 与 `rsc.cdn77.org`；用户自行配置的 LLM 端点在运行时临时加入白名单。应用不收集遥测，不上传任何库内数据。
 
-## 合规声明
+## 贡献
 
-- 本项目与 Mesh VR / 官方 VaM、以及 VaM Box 的作者均无关联；
-- 「VaM」相关名称与资源版权归其各自权利人；
-- 会员、支付、授权相关功能**不实现**，界面也不提供购买入口；
-- 不打包任何第三方提权二进制（如 `elevate.exe`），软链失败时明确提示原因。
+欢迎提交 Issue 与 Pull Request。开发约定、检查项与提交流程见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。
 
 ## 许可
 
-[MIT](LICENSE)
+本项目基于 [MIT License](LICENSE) 开源。
+
+## 免责声明
+
+本项目与 Mesh VR / Virt-A-Mate 官方无关联。「Virt-A-Mate」及相关名称与资源版权归其各自权利人所有。

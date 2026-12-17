@@ -88,15 +88,10 @@ import {
 import { mapConcurrent } from '../../utils/concurrency'
 
 /**
- * 清理工具（原版 sweep）。
+ * 清理工具。
  *
- * 结构差异（docs/parity/ui-ux-design.md O-2）：原版把「扫描选项 / 结果 /
- * 准备删除」三步挤在一屏，需上下滚动才能确认「将删什么」。这里改为
- * 左栏扫描选项 + 右侧结果 + 常驻底部汇总，扫描全程无需滚动即可看清。
- *
- * 视觉按 1.2.2 实测对齐：列表行为 morph-item（padding 6px 12px、底边分隔、
- * 计数 22px/700）；展开后的候选文件为 occurrence-item 卡片（圆角 6px、
- * padding 12px 16px、悬停主色边框）。
+ * 布局为左栏扫描选项 + 右侧结果 + 常驻底部汇总，扫描全程无需滚动即可看清
+ * 将删除的内容。
  *
  * 数据来自当前库根的递归 VAR 扫描；默认最新版本优先，用户可为每组
  * 改选保留项。删除前再次复核，确保同包名至少保留一个副本。
@@ -873,7 +868,7 @@ async function openDupDrawer(file: LibraryVarFile): Promise<void> {
     const [deps, dependents, installed] = await Promise.all([
       queryPackageDependencies([file.fileName]),
       queryDependentsOf(file.fileName),
-      queryPackages()
+      queryPackages(undefined, { requiredBy: false, sorted: false })
     ])
     if (dupDrawerRow.value?.filePath !== file.filePath) return
     dupDrawerDeps.value = deps.get(stemOf(file.fileName)) ?? []
@@ -942,7 +937,7 @@ async function openUnusedDrawer(row: UnusedPackageEntry): Promise<void> {
     const [deps, dependents, all] = await Promise.all([
       queryPackageDependencies([row.fileName]),
       queryDependentsOf(row.fileName),
-      queryPackages()
+      queryPackages(undefined, { requiredBy: false, sorted: false })
     ])
     unusedDrawerDeps.value = deps.get(stemOf(row.fileName)) ?? []
     unusedDrawerDependents.value = dependents
@@ -1092,8 +1087,8 @@ async function runClassifyAnalysis(): Promise<void> {
   classifyDefaultsApplied = false
 
   try {
-    const packages = (await queryPackages(root)).filter((pkg) =>
-      pkg.filePath.replace(/\\/g, '/').toLowerCase().includes('/addonpackages/')
+    const packages = (await queryPackages(root, { requiredBy: false, sorted: false })).filter(
+      (pkg) => pkg.filePath.replace(/\\/g, '/').toLowerCase().includes('/addonpackages/')
     )
     if (packages.length === 0) {
       message.warning(t('pages.sweep.classifyNoPackages'))
@@ -1528,7 +1523,7 @@ function openDiff(group: DuplicateGroup): void {
 
 const hasRoot = computed(() => Boolean(appStore.activeGameRoot))
 
-// ── 自动选择（A5 / capability-design §4.2） ──────────────────────
+// ── 自动选择 ────────────────────────────────────────────────────
 //
 // 保存/删除目录由用户自己列（原版同语义：这些是他自己的目录组织习惯）。
 // 体积偏好与「是否处理冲突组」同理。全部落 localStorage，不塞 electron-store
@@ -2849,7 +2844,7 @@ watch(
       />
     </SplitPageLayout>
 
-    <!-- 批量差异筛选（alignment-plan B6）：一次对比所选组并按状态筛 -->
+    <!-- 批量差异筛选：一次对比所选组并按状态筛 -->
     <Panel v-if="activeTab === 'duplicate' && groups.length > 0" class="sweep__batch">
       <BatchDiffPanel :groups="groups" />
     </Panel>
@@ -3129,7 +3124,6 @@ watch(
       :dependencies="dupDrawerDeps"
       :deps-loading="dupDrawerDepsLoading"
       :dependents="dupDrawerDependents"
-      :required-by-presets="dupDrawerRow?.requiredBy ?? 0"
       :thumbnail="dupDrawerThumb"
       @delete="deleteFromDupDrawer"
       @rescan="startScan()"
@@ -3145,7 +3139,6 @@ watch(
       :dependencies="unusedDrawerDeps"
       :deps-loading="unusedDrawerDepsLoading"
       :dependents="unusedDrawerDependents"
-      :required-by-presets="unusedDrawerRow?.requiredBy ?? 0"
       :thumbnail="unusedDrawerThumb"
       @delete="deleteFromUnusedDrawer"
       @rescan="rescanFromUnusedDrawer"
@@ -3162,6 +3155,9 @@ watch(
   gap: var(--vt-space-4);
   height: 100%;
   min-height: 0;
+  /* 结果卡按原版留 501px 下限：窗口矮于该组合高度时整页滚动，不能把底部裁掉。 */
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 
 .sweep__layout {

@@ -1,21 +1,19 @@
 /**
- * VAR 列表的「类型」分类（对齐 vambox 1.2.2 的 `CATEGORY_COLOR_MAP`）。
+ * VAR 列表的「类型」分类。
  *
- * 原版 meta.json 的 `contentList` 只给顶层词（`Custom` / `Saves`），
- * 不能直接当类型用；实测列表里的类型标签是 `外观 / 服饰 / 发型 / 场景 /
- * 插件 / 姿势 / 资产 / 其他`，颜色取自原版 `categoryColor` 模块
- * （CDP 实测：场景 #FF5722、插件 #00922C、服饰 #7D74FF、姿势 #3B84B1、
- * 其他 #828282、外观 #E91E63、发型 #006AFF、资产 #FF8F00）。
+ * meta.json 的 `contentList` 只给顶层词（`Custom` / `Saves`），
+ * 不能直接当类型用；这里按包内条目路径判定展示标签：
+ * `外观 / 服饰 / 发型 / 场景 / 插件 / 姿势 / 资产 / 其他`。
  *
  * 判定优先级与 `library/classify.ts` 的移动分类**不同**：这里是展示标签，
- * 原版按包内条目路径的首个命中决定，场景优先于插件（含脚本的场景包仍标场景）。
+ * 单类型与抽屉多标签规则不同（单类型带 exclusive）。
  * 因此单独成文件，避免与「按类型整理」的移动规则混用。
  */
 
 export type VarCategory =
   'looks' | 'clothes' | 'hair' | 'scene' | 'plugin' | 'pose' | 'assets' | 'other'
 
-/** 原版实测色值（`CATEGORY_COLOR_MAP`）。 */
+/** 类型标签颜色。 */
 export const VAR_CATEGORY_COLORS: Readonly<Record<VarCategory, string>> = {
   looks: '#E91E63',
   clothes: '#7D74FF',
@@ -52,133 +50,109 @@ export function categoryFromContentList(contentTypes: readonly string[]): VarCat
 }
 
 /**
- * 由包内条目路径判定展示类型。
+ * 由包内条目路径判定列表主类型。
  *
- * 信号来自 ZIP 中央目录条目名（不解压），规则按原版标签语义：
- * - `Custom/Clothing/**` → 服饰（原版只按目录前缀，含纯贴图覆盖包）
- * - `Custom/Hair/**` → 发型
- * - `Custom/Atom/Person/{Appearance,Skin}/**` 的 `.vap` → 外观
- * - `Custom/Atom/Person/Pose/**` 或 `Saves/Presets/Pose/**` 的 `.vap` → 姿势
- * - `Custom/Assets/**` / `.assetbundle` → 资产
- * - `Custom/Scripts/**` 的 `.cs`/`.dll` 且无场景 → 插件
- * - `Saves/Scene/**` / `Saves/Person/**` / `Custom/SubScene/**` → 场景
- * - 都没有 → 其他
+ * **逐条对齐 1.2.2 `PackageUtil2.parseCategory`**（main bundle 实测）：
+ * 规则按顺序短路，`conditions` 全部命中且 `exclusive` 全部未命中才算命中：
+ * - Looks：`Custom/Atom/Person/Morphs/female/` 且 `.../male/`，
+ *   且无 `Custom/SubScene/`、`Custom/Sounds/`；
+ * - Clothes：`Custom/Clothing/`，且无 `Saves/scene/`；
+ * - Hair：`Custom/Hair/`，且无 `Saves/scene/`；
+ * - Scene：`Saves/scene/`；
+ * - Plugin：`Custom/Scripts/`，且无 `Custom/Assets/`；
+ * - Pose：`Custom/Atom/Person/Pose/`；
+ * - Assets：`Custom/Assets/`；
+ * - 都没有 → 其他。
+ *
+ * 原版用 `entry.name.includes(...)`，大小写敏感；这里只把反斜杠归一为 `/`。
+ * 注意 Looks 在单类型里要求**男女变形目录同时存在**，这是原版实测行为
+ * （只有 female 的包会落到 Scene / Clothes / 其他）。
  */
 export function categoryFromEntries(paths: readonly string[]): VarCategory {
-  return pickPrimary(categoryFlagsFromEntries(paths))
+  const flags = categoryFlagsFromEntries(paths)
+  if (flags.looksFemale && flags.looksMale && !flags.subScene && !flags.sounds) return 'looks'
+  if (flags.clothes && !flags.scene) return 'clothes'
+  if (flags.hair && !flags.scene) return 'hair'
+  if (flags.scene) return 'scene'
+  if (flags.plugin && !flags.assets) return 'plugin'
+  if (flags.pose) return 'pose'
+  if (flags.assets) return 'assets'
+  return 'other'
 }
 
 /**
- * 包内条目命中的**全部**类型（原版抽屉头部多标签 `categoryList`：
- * 首个实色、其余描边）。顺序按原版展示：外观 / 服饰 / 发型 / 场景 / 姿势 / 插件 / 资产；
- * 首项即列表「类型」列的主标签（场景优先规则由 `pickPrimary` 保持）。
+ * 包内命中的**全部**类型（原版抽屉头部多标签 `categoryList`）。
+ *
+ * 逐条对齐 1.2.2 `PackageUtil2.parseCategoryList`：顺序固定
+ * 外观 / 服饰 / 发型 / 场景 / 插件 / 姿势 / 资产；Looks 只要命中
+ * female **或** male 变形目录（与单类型的 `every` 不同，原版即如此）；
+ * 其余规则只看 `includes`，不带 exclusive。未命中返回空数组。
  */
 export function categoriesFromEntries(paths: readonly string[]): VarCategory[] {
   const flags = categoryFlagsFromEntries(paths)
-  const order: [VarCategory, keyof typeof flags][] = [
-    ['looks', 'appearance'],
-    ['clothes', 'clothing'],
-    ['hair', 'hair'],
-    ['scene', 'scene'],
-    ['pose', 'pose'],
-    ['plugin', 'script'],
-    ['assets', 'assets']
-  ]
-  const hit = order.filter(([, flag]) => flags[flag]).map(([category]) => category)
-  return hit.length > 0 ? hit : ['other']
-}
-
-/** 列表主标签：场景优先于其他（含脚本的场景包仍标场景，与原版一致）。 */
-function pickPrimary(flags: ReturnType<typeof categoryFlagsFromEntries>): VarCategory {
-  if (flags.scene) return 'scene'
-  if (flags.clothing) return 'clothes'
-  if (flags.hair) return 'hair'
-  if (flags.appearance) return 'looks'
-  if (flags.pose) return 'pose'
-  if (flags.assets) return 'assets'
-  if (flags.script) return 'plugin'
-  return 'other'
+  const out: VarCategory[] = []
+  if (flags.looksFemale || flags.looksMale) out.push('looks')
+  if (flags.clothes) out.push('clothes')
+  if (flags.hair) out.push('hair')
+  if (flags.scene) out.push('scene')
+  if (flags.plugin) out.push('plugin')
+  if (flags.pose) out.push('pose')
+  if (flags.assets) out.push('assets')
+  return out
 }
 
 function categoryFlagsFromEntries(paths: readonly string[]) {
   const flags = {
-    clothing: false,
+    looksFemale: false,
+    looksMale: false,
+    clothes: false,
     hair: false,
-    appearance: false,
+    scene: false,
+    plugin: false,
     pose: false,
     assets: false,
-    script: false,
-    scene: false
+    subScene: false,
+    sounds: false
   }
   for (const raw of paths) {
-    const path = raw.replace(/\\/g, '/').toLowerCase()
-    // 原版 1.2.2 的 parseCategory 只判断 `entries.some(includes('Custom/Clothing/'))`，
-    // 不要求 `.vam`：纯贴图覆盖包也会被标成服饰（服饰页的 textureOnly 条目）。
-    if (!flags.clothing && path.startsWith('custom/clothing/')) flags.clothing = true
-    if (!flags.hair && path.startsWith('custom/hair/')) flags.hair = true
-    if (
-      !flags.appearance &&
-      (path.startsWith('custom/atom/person/appearance/') ||
-        path.startsWith('custom/atom/person/skin/')) &&
-      path.endsWith('.vap')
-    ) {
-      flags.appearance = true
+    // 原版 `includes` 大小写敏感；只处理 ZIP 里偶发的反斜杠。
+    const path = raw.replace(/\\/g, '/')
+    if (!flags.looksFemale && path.includes('Custom/Atom/Person/Morphs/female/')) {
+      flags.looksFemale = true
     }
-    if (
-      !flags.pose &&
-      ((path.startsWith('custom/atom/person/pose/') && path.endsWith('.vap')) ||
-        (path.startsWith('saves/presets/pose/') && path.endsWith('.vap')))
-    ) {
-      flags.pose = true
+    if (!flags.looksMale && path.includes('Custom/Atom/Person/Morphs/male/')) {
+      flags.looksMale = true
     }
-    if (!flags.assets && (path.startsWith('custom/assets/') || path.endsWith('.assetbundle'))) {
-      flags.assets = true
-    }
-    if (
-      !flags.script &&
-      path.startsWith('custom/scripts/') &&
-      (path.endsWith('.cs') || path.endsWith('.dll'))
-    ) {
-      flags.script = true
-    }
-    if (
-      !flags.scene &&
-      (path.startsWith('saves/scene/') ||
-        path.startsWith('saves/person/') ||
-        path.startsWith('custom/subscene/'))
-    ) {
-      flags.scene = true
-    }
+    if (!flags.clothes && path.includes('Custom/Clothing/')) flags.clothes = true
+    if (!flags.hair && path.includes('Custom/Hair/')) flags.hair = true
+    if (!flags.scene && path.includes('Saves/scene/')) flags.scene = true
+    if (!flags.plugin && path.includes('Custom/Scripts/')) flags.plugin = true
+    if (!flags.pose && path.includes('Custom/Atom/Person/Pose/')) flags.pose = true
+    if (!flags.assets && path.includes('Custom/Assets/')) flags.assets = true
+    if (!flags.subScene && path.includes('Custom/SubScene/')) flags.subScene = true
+    if (!flags.sounds && path.includes('Custom/Sounds/')) flags.sounds = true
   }
   return flags
 }
 
 /**
- * 展示类型：优先条目路径（最可靠），读不到条目时退回 `contentList` 顶层词。
- * `contentList` 含 `Custom` 又拿不到条目 → 「其他」而不是乱猜。
+ * 展示类型：有中央目录时**只**按条目判定（原版 `parseCategory` 不读
+ * `contentList`）；拿不到条目时才退回 `contentList` 顶层词，供旧索引兜底。
  */
 export function resolveVarCategory(
   contentTypes: readonly string[],
   entryPaths?: readonly string[]
 ): VarCategory {
-  if (entryPaths && entryPaths.length > 0) {
-    const fromEntries = categoryFromEntries(entryPaths)
-    // 条目里什么都没命中（例如纯 meta.json 包）时再退回 contentList
-    if (fromEntries !== 'other') return fromEntries
-  }
+  if (entryPaths && entryPaths.length > 0) return categoryFromEntries(entryPaths)
   return categoryFromContentList(contentTypes) ?? 'other'
 }
 
-/** 全部类型（原版 `categoryList`）；首项为主标签。 */
+/** 全部类型（原版 `categoryList`）；有中央目录时只按条目判定。 */
 export function resolveVarCategories(
   contentTypes: readonly string[],
   entryPaths?: readonly string[]
 ): VarCategory[] {
-  if (entryPaths && entryPaths.length > 0) {
-    const fromEntries = categoriesFromEntries(entryPaths)
-    // 条目里什么都没命中（例如纯 meta.json 包）时再退回 contentList
-    if (!(fromEntries.length === 1 && fromEntries[0] === 'other')) return fromEntries
-  }
+  if (entryPaths && entryPaths.length > 0) return categoriesFromEntries(entryPaths)
   const fromList = categoryFromContentList(contentTypes)
-  return fromList ? [fromList] : ['other']
+  return fromList ? [fromList] : []
 }

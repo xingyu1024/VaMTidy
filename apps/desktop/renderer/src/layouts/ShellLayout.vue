@@ -13,35 +13,10 @@ const ScanDetailModal = defineAsyncComponent(
 )
 
 /**
- * 外壳布局 —— 按 vambox 1.2.2 实测结构重排（2026-11-24 二次重做）。
- *
- * 原版是**两级菜单**，不是一棵折叠树：
- *
- *   ┌───────────────────────────────────────────────────────────┐
- *   │ ☰  Logo │ 启动  资源  更多 │        [启动游戏] [建议] [赞助] │ 56px 通栏顶栏
- *   ├──────┬────────────────────────────────────────────────────┤
- *   │ 侧栏 │                                                    │
- *   │ 160  │  内容区 padding 24                                 │
- *   │ 当前 │                                                    │
- *   │ 分区 │                                                    │
- *   │ 的 6-8│                                                    │
- *   │ 项   │                                                    │
- *   ├──────┴────────────────────────────────────────────────────┤
- *   │ Database: 4055 │ 正在扫描 1686/4055                         │ 20px 主色状态条
- *   └───────────────────────────────────────────────────────────┘
- *
- * 实测要点（CDP 读取原版计算样式，窗口 1184×761）：
- * - `.app-header` 通栏 1184×56、`position: sticky`、`-webkit-app-region: drag`；
- *   左侧汉堡按钮 28×28 + logo 16px/700 + 水平菜单（项高 42、内容 padding 0 20px）。
- * - `.app-sider` **只渲染当前分区的二级菜单**，宽 160（折叠 64）、
- *   `top: 56px`、`height: calc(100vh - 56px - 24px)`；项高 42px、
- *   `padding-left: 32px`、图标 24px、非活动 `opacity .72`。
- * - 分区切换靠顶栏水平菜单，切到某分区即跳到该分区 defaultChild。
- * - 激活项：主色文字 + `::before` 主色 10% 背景（原版实测 rgba(255,118,146,.1)）。
- * - `.app-bottom` 20px、**主色实底 + 白字 12px/500**、固定在最底。
- * - `.app-content` `padding: 0`，各页自己给 24px（`inner-content`）。
- *
- * 与 1.2.2 的刻意差异见 docs/parity/deviations.md D-12。
+ * 外壳布局 —— 两级菜单：
+ * - 顶栏 56px：Logo、分区切换、启动按钮；
+ * - 侧栏 160px（折叠 64px）：当前分区的二级菜单；
+ * - 底部 20px 状态条：索引与后台任务状态。
  */
 
 const route = useRoute()
@@ -276,7 +251,7 @@ function toggleTheme(): void {
           >
             {{ t('shell.viewDetails') }}
           </button>
-          <!-- 取消按钮（alignment-plan B1）：只给可中断的扫描任务；
+          <!-- 取消按钮：只给可中断的扫描任务；
                依赖阶段是纯补数，中断它没有用户价值。 -->
           <button
             v-if="task.id === appStore.packageSyncTaskId && appStore.canCancelSync"
@@ -443,7 +418,9 @@ function toggleTheme(): void {
   gap: var(--vt-space-3);
   align-items: center;
   width: 100%;
+  min-width: 0;
   padding: 0 var(--vt-space-5);
+  overflow: hidden;
 }
 
 /* 原版 n-divider vertical：1px、半透明，随状态条前景色走 */
@@ -467,7 +444,7 @@ function toggleTheme(): void {
   white-space: nowrap;
 }
 
-/* 状态条「取消」（alignment-plan B1）：与文字同色，用下划线表示可点，
+/* 状态条「取消」：与文字同色，用下划线表示可点，
  * 不用按钮底，避免在 20px 高的条里显得臃肿。 */
 .app-bottom__cancel {
   padding: 0 2px;

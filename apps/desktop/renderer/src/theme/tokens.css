@@ -1,8 +1,7 @@
-/* 原版内嵌字体（asar `@font-face` 两条同形）：标题/强调用 ExtraBold，其余 Regular。
+/* 内嵌字体：标题/强调用 ExtraBold，其余 Regular。
  *
  * 用 WOFF2 而非原始 TTF：同一字体文件 8.3 MB → 4.1 MB，字形完全一致
- * （全字形转换，未做子集化——作者名/包名可能含任意汉字，子集会掉字）。
- * 体积占打包产物的大头，见 D-55。 */
+ * （全字形转换，未做子集化——作者名/包名可能含任意汉字，子集会掉字）。 */
 @font-face {
   font-family: 'AlibabaPuHuiTi-3-Regular';
   src: url('../assets/fonts/AlibabaPuHuiTi-3-55-Regular.woff2') format('woff2');
@@ -17,15 +16,13 @@
 
 /* 设计令牌 —— 深色为默认，浅色覆盖在 [data-theme='light']。
  *
- * 取值依据：vambox 1.2.2 渲染层实测（docs/parity/ui-ux-design.md §1.1 / U10 取证）。
- * 2026-11-24 重设计：圆角、间距、阴影、动画、状态色全部改为 asar CSS 实测值
- * （原版卡片 4px、缩略图 4-8px、KPI 图标圆 10px、活动态主色 13%/18% 背景等）。
- *
- * 文本色用「白色 + 透明度」而非实色：原版文本是 alpha1..alpha5 阶梯
- * （0.9 / 0.82 / 0.52 / 0.38 / 0.28），叠在任何背景层上都自然。
+ * 圆角、间距、阴影、动画、状态色集中在这里维护。
+ * 文本色用「白色 + 透明度」阶梯（0.9 / 0.82 / 0.52 / 0.38 / 0.28），
+ * 叠在任何背景层上都自然。
  */
 
 :root {
+  color-scheme: dark;
   /* ── 背景层级（实测：neutralBody / neutralCard / neutralModal / neutralPopover） ── */
   --vt-bg-base: #101014;
   --vt-bg-card: #18181c;
@@ -151,6 +148,7 @@
 }
 
 [data-theme='light'] {
+  color-scheme: light;
   --vt-bg-base: #ffffff;
   --vt-bg-card: #ffffff;
   --vt-bg-modal: #ffffff;
@@ -240,6 +238,19 @@ body {
 :focus-visible {
   outline: 2px solid var(--vt-primary-text);
   outline-offset: 2px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--vt-primary) 36%, transparent);
+}
+
+/* 所有弹窗/抽屉不得超出当前窗口；窄窗口下自动收缩而不是横向溢出。 */
+.n-modal {
+  max-width: calc(100vw - 32px);
+}
+
+.n-drawer {
+  max-width: 100vw;
 }
 
 /* ── 原版通用动画 ── */

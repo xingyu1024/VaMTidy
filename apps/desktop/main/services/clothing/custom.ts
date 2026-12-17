@@ -15,7 +15,7 @@ function stemOf(name: string): string {
 }
 
 /**
- * 散装服饰与场景引用（alignment-plan A7 第 4 项）。
+ * 散装服饰与场景引用。
  *
  * 「散装」= 游戏目录 `Custom/Clothing/<性别>/<作者>/<物品>/` 下的 `.vam`，
  * 不装在 VAR 里。实测本机 `F:/VAM/Custom/Clothing` 只有 **16 个 `.vam`、0 个 `.vap`**，

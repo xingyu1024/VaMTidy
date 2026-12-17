@@ -1,5 +1,5 @@
 import { api } from '../api'
-import { deleteGameDirectory, saveGameDirectory } from '../db/repositories'
+import { deleteGameDirectory, loadGameDirectories, saveGameDirectory } from '../db/repositories'
 import type { GameDirectoryRow } from '../db/schema'
 import { useAppStore } from '../stores/app'
 import { useStartStore } from '../stores/start'
@@ -62,9 +62,20 @@ export async function saveGameBody(
   if (!exe) return { kind: 'path' }
 
   const gamePath = gamePathOf(exe)
-  const duplicate = options.rows.some(
-    (row) => row.id !== options.row?.id && sameWindowsPath(row.gamePath, gamePath)
-  )
+  // 页面打开瞬间 rows 可能还没从库/主进程同步回来：判重同时看三处来源——
+  // 主进程已加载的 gameRoots（启动即有）、页面传入列表、落库记录。
+  // 编辑本行且路径未变时不算重复。
+  const ownPath = options.row ? gamePathOf(options.row.vamPath) : null
+  const conflict =
+    (ownPath === null || !sameWindowsPath(ownPath, gamePath)) &&
+    appStore.gameRoots.some((root) => sameWindowsPath(root, gamePath))
+  const stored = await loadGameDirectories().catch(() => [])
+  const existingRows = [...(options.rows ?? []), ...stored]
+  const duplicate =
+    conflict ||
+    existingRows.some(
+      (row) => row.id !== options.row?.id && sameWindowsPath(row.gamePath, gamePath)
+    )
   if (duplicate) return { kind: 'duplicate' }
 
   try {

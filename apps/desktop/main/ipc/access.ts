@@ -69,7 +69,7 @@ export function registerAccessHandlers(): void {
    * 自动选择：每组重复文件里挑一个保留（A5）。
    *
    * 返回**只含「要保留的路径」**；删除由渲染层既有清理流程执行，
-   * 本通道不碰文件系统（capability-design §4.3）。
+   * 本通道不碰文件系统。
    * `pathSortRank` 若调用方没给就现算一遍，保证同一批量两次结果一致。
    */
   handle(

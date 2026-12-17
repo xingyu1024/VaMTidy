@@ -11,7 +11,7 @@ import { getVamManifestCache } from '../vam-index'
 import type { VarManifestCache } from '../vam-index/manifest-cache'
 
 /**
- * 变形分析服务（alignment-plan A6）。
+ * 变形分析服务。
  *
  * 只读中央目录条目名 + `meta.json` 文本；**不读 `.vmi`/`.vmb` 内容**
  * ——判定不需要，且全库这两类合计 34 MB 级文本。

@@ -2,11 +2,22 @@ import { stat } from 'node:fs/promises'
 import { join, basename } from 'node:path'
 import type { VarMeta, VarPackageInfo } from '@vamtidy/contracts'
 import { CHANNEL } from '@vamtidy/contracts'
-import { parseVarFileName, pickMetaCreateTime, resolveVarCategories } from '@vamtidy/vam-formats'
+import {
+  parseVarFileName,
+  pickMetaCreateTime,
+  resolveVarCategories,
+  resolveVarCategory
+} from '@vamtidy/vam-formats'
 import { handle } from './router'
 import { createLogger } from '../log'
-import { getVamManifestCache, readZipEntry, readZipEntriesCached } from '../services/vam-index'
+import {
+  getVamManifestCache,
+  readZipEntry,
+  readZipEntriesCached,
+  readZipEntryPathsCached
+} from '../services/vam-index'
 import { pickThumbnailEntry } from '../services/thumbnails'
+import { readVarImages } from '../services/thumbnails/var-images'
 import { readVarThumbnail } from '../services/thumbnails/var-thumbnail'
 import { listMorphPackages } from '../services/morph/scan'
 import { hashMorphVmb, scanMorphFingerprints } from '../services/morph/duplicates'
@@ -66,18 +77,19 @@ export async function describeVar(filePath: string): Promise<VarPackageInfo | nu
   // 没有 meta.json 的包不是可解析的 VaM 包：返回 null，让索引写 Failed 并保留文件名。
   if (!meta) return null
   const contentTypes = meta.contentList ?? []
-  // 展示类型由条目路径判定（原版列表的类型标签）；中央目录已缓存，命中时不重开 zip。
-  // `categoryList` 是全部命中类型（原版抽屉头部多标签），首项即列表主标签。
-  let categories: string[]
+  // 原版 `parseVar` 分别调用 `getCategory` 与 `getCategoryList`：
+  // - `category` 是列表主标签（parseCategory：Looks 要求男女变形目录同时存在、Clothes/Hair 被场景排除…）；
+  // - `categoryList` 是抽屉头部多标签（parseCategoryList：Looks 命中任一性别即可，无 exclusive）。
+  // 两者不能共用一个数组，否则多标签包的主标签会错成列表首项。
+  let entryNames: string[] | undefined
   try {
-    const entries = await readZipEntriesCached(filePath)
-    categories = resolveVarCategories(
-      contentTypes,
-      entries.map((entry) => entry.name)
-    )
+    // 含目录条目：原版类型判定会命中空的 Morphs/female/ 等目录
+    entryNames = await readZipEntryPathsCached(filePath)
   } catch {
-    categories = resolveVarCategories(contentTypes)
+    entryNames = undefined
   }
+  const categories = resolveVarCategories(contentTypes, entryNames)
+  const category = resolveVarCategory(contentTypes, entryNames)
   const dependenciesCount =
     meta.dependencies && typeof meta.dependencies === 'object'
       ? Object.keys(meta.dependencies).length
@@ -91,7 +103,7 @@ export async function describeVar(filePath: string): Promise<VarPackageInfo | nu
     contentTypes,
     isSymlink: s.isSymbolicLink(),
     isAddon: filePath.toLowerCase().includes('addonpackages'),
-    category: categories[0],
+    category,
     categoryList: categories,
     dependenciesCount,
     // 原版「创建时间」列 = 包内 meta.json 条目的 zip 时间；拿不到时退回文件 mtime
@@ -149,10 +161,7 @@ export function registerVarHandlers(): void {
     return { base64: data.toString('base64') }
   })
 
-  handle(CHANNEL.varGetAllImages, async (_e, filePath: string) => {
-    const entries = await readZipEntriesCached(filePath)
-    return entries.filter((e) => /\.(png|jpe?g)$/i.test(e.name)).map((e) => e.name)
-  })
+  handle(CHANNEL.varGetAllImages, (_e, filePath: string) => readVarImages(filePath))
 
   /**
    * 变形重复检测（对齐原版 `MorphDuplicateService`）。

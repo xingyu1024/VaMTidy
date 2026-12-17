@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import type { ThumbnailResult } from '@vamtidy/contracts'
 
 /**
- * 缩略图压缩（alignment-plan B3，用户选定 `pick-and-compress`）。
+ * 缩略图压缩（`pick-and-compress`）。
  *
  * 背景（实测量化，`F:/VAM` 399 个包抽样）：
  * - **0 个包**在根目录有 `screenshot.*` / `thumbnail.*`；

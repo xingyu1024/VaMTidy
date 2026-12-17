@@ -454,7 +454,7 @@ async function loadThumbs(list: VarPackageInfo[]): Promise<void> {
 }
 
 /**
- * 收藏状态（alignment-plan A3）。
+ * 收藏状态。
  *
  * VaM 的 `.fav` 是**空标记文件**（`AddonPackagesFilePrefs/<文件名>.fav`），
  * 存在即已收藏。所以这里只需要一个「文件名集合」，不必读文件内容。
@@ -1197,8 +1197,11 @@ const drawerOpen = ref(false)
 const drawerCollections = computed(() => {
   const row = drawerRow.value
   if (!row) return []
+  const stem = row.fileName.replace(/\.var$/i, '')
   return collections.value
-    .filter((collection) => collection.items.includes(row.fileName))
+    .filter((collection) =>
+      collection.items.some((item) => item === row.fileName || item.replace(/\.var$/i, '') === stem)
+    )
     .map((collection) => collection.name)
 })
 /** 抽屉里的依赖清单：按需从依赖会话取，缓存到当前行。 */
@@ -1291,10 +1294,8 @@ async function scan(force = false): Promise<void> {
     const summary = await appStore.runLibrarySync(force)
     if (!summary) return
     packages.value = (await queryPackages(root)).map(toPackageInfo)
-    // 1.2.2 不在索引完成后提示失败包数：读取失败的包仍以文件名进列表，
-    // 状态列显示「异常」，可用「仅异常」筛选定位（VarFilesExplorer:8824）。
-    // 本仓此前每次进入/刷新都弹一次「已索引 N 个包，其中 M 个读取失败」，
-    // 4 个坏包会让提示反复出现；与 vambox 一样只保留行内状态。
+    // 索引完成后不弹失败包数提示：读取失败的包仍以文件名进列表，
+    // 状态列显示「异常」，可用「仅异常」筛选定位。
   } catch (err) {
     message.error(err instanceof Error ? err.message : String(err))
   } finally {
@@ -2222,7 +2223,6 @@ watch(
       :dependencies="drawerDeps"
       :deps-loading="drawerDepsLoading"
       :dependents="drawerDependents"
-      :required-by-presets="drawerRow?.requiredBy ?? 0"
       :thumbnail="drawerRow ? thumbOf(drawerRow.filePath) : undefined"
       @delete="deleteFromDrawer"
       @add-to-collection="
@@ -2566,7 +2566,8 @@ watch(
 
 .var-page__toolbar-row {
   display: flex;
-  gap: var(--vt-space-3);
+  flex-wrap: wrap;
+  gap: var(--vt-space-2) var(--vt-space-3);
   align-items: center;
 }
 
@@ -2898,7 +2899,7 @@ watch(
   border-radius: var(--vt-radius-sm);
 }
 
-/* 收藏星标（alignment-plan A3）：右下角，未收藏时半透明，已收藏主色实心 */
+/* 收藏星标：右下角，未收藏时半透明，已收藏主色实心 */
 .var-card__star {
   position: absolute;
   right: 6px;

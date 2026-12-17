@@ -16,7 +16,7 @@ const log = createLogger('PresetHandler')
  * - `.prefs` 是 JSON（`{"pluginsAlwaysEnabled":"true", ...}`），
  *   按包 uid + 内部路径命名。
  *
- * 回归（alignment-plan A3）：早前把这三类都当成「一行一个文件名」的文本列表，
+ * 回归：早前把这三类都当成「一行一个文件名」的文本列表，
  * 于是写入实现也无从下手（写了内容 VaM 也不认）。现在按真实语义往返。
  */
 
@@ -145,7 +145,7 @@ async function clearEmptyFlags(prefsDir: string): Promise<number> {
  * 2. 未传时用 `.var` 主干在库根 `AddonPackages` 下找同名包；
  * 3. 都拿不到返回 `null`（UI 显示占位图）。
  *
- * 这是「收藏页缩略图列」的数据源（alignment-plan A3 遗留第 4 项）。
+ * 这是「收藏页缩略图列」的数据源。
  */
 export async function resolvePrefThumbnail(
   prefPath: string,

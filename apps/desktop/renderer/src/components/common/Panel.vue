@@ -2,10 +2,8 @@
 /**
  * 内容面板：把一块区域收进带边框的卡片里。
  *
- * vambox 1.2.2 的页面几乎都是「卡片叠卡片」：
- * 工具栏一块、结果区一块、侧栏一块，每块都是 `n-card`（白底 + 1px 边框
- * `rgb(239,239,245)` / 深色 `rgba(255,255,255,.09)` + 圆角 4px）。
- * 本仓之前把控件直接摊在页面背景上，观感「散」，不像原版成块的版面。
+ * 工具栏一块、结果区一块、侧栏一块，每块都是白底 + 1px 边框
+ * `rgb(239,239,245)` / 深色 `rgba(255,255,255,.09)` + 圆角 4px。
  *
  * 用法：
  *   <Panel>            → 无内边距的裸面板（自己控制 padding）
@@ -41,7 +39,7 @@ withDefaults(
 </template>
 
 <style scoped>
-/* 原版 n-card 实测：白底、1px 边框 rgb(239,239,245)、圆角 4px */
+/* 卡片：白底、1px 边框 rgb(239,239,245)、圆角 4px */
 .panel {
   display: flex;
   flex-direction: column;
@@ -62,7 +60,8 @@ withDefaults(
 .panel__head {
   display: flex;
   flex: none;
-  gap: var(--vt-space-4);
+  flex-wrap: wrap;
+  gap: var(--vt-space-2) var(--vt-space-4);
   align-items: center;
   justify-content: space-between;
   /* 原版 n-card-header：12px 16px、无分隔线 */
@@ -79,6 +78,7 @@ withDefaults(
 .panel__actions {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   gap: var(--vt-space-2);
   align-items: center;
 }

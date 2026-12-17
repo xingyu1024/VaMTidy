@@ -1,8 +1,8 @@
-import type { CollectionView } from '../db/repositories'
+import type { CollectionView, DemandPlanView, DemandRule } from '../db/repositories'
 import { isRecord, tryParseJson } from '@vamtidy/contracts'
 
 /**
- * 方案 / 合集的备份格式（alignment-plan C2）。
+ * 方案 / 合集的备份格式。
  *
  * 为什么放在渲染层而不是主进程：这两类数据在 **IndexedDB**（与 1.2.2 同库同表），
  * 只有渲染层能读。主进程那侧的 `backup.demand.save|open` 走的是 electron-store
@@ -46,8 +46,20 @@ export interface DemandBackup {
     name: string
     groupId: string
     createdAt: number
+    type?: string
     /** 方案包含的 VAR 文件名（1.2.2 `includeVarNames`）；老备份缺省为空 */
     varNames?: string[]
+    presetPaths?: string[]
+    presetVarNames?: string[]
+    folderPaths?: string[]
+    collectionIds?: string[]
+    rules?: DemandRule[]
+    varDependencyEnabled?: boolean
+    presetDependencyEnabled?: boolean
+    collectionDependencyEnabled?: boolean
+    varDependencyNames?: string[]
+    presetDependencyNames?: string[]
+    collectionDependencyNames?: string[]
   }[]
 }
 
@@ -207,16 +219,54 @@ export function parseDemandBackup(
         .map((row) => ({ id: str(row.id), name: str(row.name) }))
         .filter((row) => row.id !== '')
     : []
-  const incomingPlans = Array.isArray(raw.plans)
+  const incomingPlans: DemandBackup['plans'] = Array.isArray(raw.plans)
     ? raw.plans
         .filter(isRecord)
-        .map((row) => ({
-          id: str(row.id),
-          name: str(row.name),
-          groupId: str(row.groupId),
-          createdAt: num(row.createdAt),
-          ...(strArray(row.varNames).length > 0 ? { varNames: strArray(row.varNames) } : {})
-        }))
+        .map((row) => {
+          const varNames = strArray(row.varNames)
+          const presetPaths = strArray(row.presetPaths)
+          const presetVarNames = strArray(row.presetVarNames)
+          const folderPaths = strArray(row.folderPaths)
+          const collectionIds = strArray(row.collectionIds)
+          const rules: DemandRule[] = Array.isArray(row.rules)
+            ? row.rules
+                .filter(isRecord)
+                .filter(
+                  (rule) =>
+                    (rule.type === 'name' || rule.type === 'path') &&
+                    typeof rule.value === 'string' &&
+                    rule.value.trim() !== ''
+                )
+                .map((rule) => ({
+                  type: rule.type as DemandRule['type'],
+                  value: rule.value as string
+                }))
+            : []
+          const varDependencyNames = strArray(row.varDependencyNames)
+          const presetDependencyNames = strArray(row.presetDependencyNames)
+          const collectionDependencyNames = strArray(row.collectionDependencyNames)
+          return {
+            id: str(row.id),
+            name: str(row.name),
+            groupId: str(row.groupId),
+            createdAt: num(row.createdAt),
+            ...(typeof row.type === 'string' && row.type ? { type: row.type } : {}),
+            ...(varNames.length > 0 ? { varNames } : {}),
+            ...(presetPaths.length > 0 ? { presetPaths } : {}),
+            ...(presetVarNames.length > 0 ? { presetVarNames } : {}),
+            ...(folderPaths.length > 0 ? { folderPaths } : {}),
+            ...(collectionIds.length > 0 ? { collectionIds } : {}),
+            ...(rules.length > 0 ? { rules } : {}),
+            ...(row.varDependencyEnabled === true ? { varDependencyEnabled: true } : {}),
+            ...(row.presetDependencyEnabled === true ? { presetDependencyEnabled: true } : {}),
+            ...(row.collectionDependencyEnabled === true
+              ? { collectionDependencyEnabled: true }
+              : {}),
+            ...(varDependencyNames.length > 0 ? { varDependencyNames } : {}),
+            ...(presetDependencyNames.length > 0 ? { presetDependencyNames } : {}),
+            ...(collectionDependencyNames.length > 0 ? { collectionDependencyNames } : {})
+          } satisfies DemandPlanView
+        })
         .filter((row) => row.id !== '')
     : []
 

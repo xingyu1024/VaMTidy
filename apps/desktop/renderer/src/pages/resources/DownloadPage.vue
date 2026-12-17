@@ -469,7 +469,7 @@ function openPresetPicker(): void {
 async function onVarPicked(fileNames: string[]): Promise<void> {
   const root = appStore.activeGameRoot
   if (!root) return
-  const packages = await queryPackages(root)
+  const packages = await queryPackages(root, { requiredBy: false, sorted: false })
   const byName = new Map(packages.map((pkg) => [pkg.fileName, pkg.filePath]))
   packageVarSources.value = fileNames
     .map((name) => byName.get(name))
@@ -541,9 +541,12 @@ async function analyzePackageSources(): Promise<void> {
       }
       if (token !== analysisToken) return
       const installed = new Set(
-        (await queryPackages(appStore.activeGameRoot)).map((record) =>
-          `${record.creator}.${record.packageName}`.toLowerCase()
-        )
+        (
+          await queryPackages(appStore.activeGameRoot, {
+            requiredBy: false,
+            sorted: false
+          })
+        ).map((record) => `${record.creator}.${record.packageName}`.toLowerCase())
       )
       if (token !== analysisToken) return
       missing = [...referenced]

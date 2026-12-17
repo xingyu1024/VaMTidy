@@ -36,18 +36,18 @@ export interface VarPackageInfo extends VarPackageId {
   /** 是否来自 addon 目录 */
   isAddon: boolean
   /**
-   * 展示类型（vambox 1.2.2 列表的类型标签）：`looks` / `clothes` / `hair` /
+   * 展示类型（列表的类型标签）：`looks` / `clothes` / `hair` /
    * `scene` / `plugin` / `pose` / `assets` / `other`。
    * 由包内条目路径判定，读不到条目时退回 `contentTypes`。
    */
   category?: string
-  /** 包内命中的全部类型（原版 `categoryList`，首项为主标签） */
+  /** 包内命中的全部类型（首项为主标签） */
   categoryList?: string[]
   /** 包声明的依赖数量（meta.json `dependencies` 键数） */
   dependenciesCount?: number
   /** 被多少个已入库预设引用（原版「被需要」列；0 表示没有预设用到它） */
   requiredBy?: number
-  /** 原版「创建时间」列：取文件创建时间，拿不到时回落 mtime */
+  /** 「创建时间」列：取文件创建时间，拿不到时回落 mtime */
   createTime?: number
 }
 
@@ -60,6 +60,14 @@ export interface VarMeta {
   dependencies?: Record<string, string>
   license?: string
   [extra: string]: unknown
+}
+
+/** `var.getAllImages` 的一张包内图片（原版返回 `{ path, data }`）。 */
+export interface VarImageEntry {
+  /** ZIP 内相对路径 */
+  path: string
+  /** JPEG data URL（`data:image/jpeg;base64,...`） */
+  data: string
 }
 
 export interface ThumbnailResult {
@@ -356,7 +364,7 @@ export interface SceneClothingRef {
 }
 
 /**
- * 变形分类结果（alignment-plan A6）。
+ * 变形分类结果。
  *
  * 形状与 `@vamtidy/vam-formats` 的 `MorphSummary` / `MorphItem` 一致；
  * 这里重声明是因为 contracts 不依赖 vam-formats（依赖方向单向）。
@@ -717,9 +725,8 @@ export interface DependencySession {
 
 /**
  * VAR 差异对比（capsule.varDiffEntries / varDiffEntriesBatch）。
- * 形状对齐 1.2.2 VarDiffService 的返回：明细按 path localeCompare 排序，
- * crc 来自 ZIP 中央目录（CRC32），不是文件内容哈希。见
- * docs/parity/membership-paywall.md §4.5.3 与 capability-design.md §3。
+ * 明细按 path localeCompare 排序，crc 来自 ZIP 中央目录（CRC32），
+ * 不是文件内容哈希。
  */
 export interface VarDiffAdded {
   path: string
@@ -919,7 +926,7 @@ export interface DemandSyncResult {
 }
 
 /**
- * LLM 端点配置（alignment-plan B4）。
+ * LLM 端点配置。
  *
  * **本仓不内置任何厂商**——原版实测 `openai`/`anthropic`/`deepseek` 在其 main
  * 进程里 0 命中，只有 `baseUrl`/`apiKey`/`chat/completions`，说明也是用户自填。

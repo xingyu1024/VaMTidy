@@ -68,7 +68,7 @@ const localeOptions = computed(() => [
 /**
  * 清空包索引（1.2.2 的 `clearPackageDatabase`）。
  *
- * 回归（alignment-plan A8）：这块原先的按钮绑 `appStore.hydrate()`——
+ * 回归：这块原先的按钮绑 `appStore.hydrate()`——
  * **hydrate 只读配置，什么都没清**，配文案还写着「本仓无独立解析数据库」，
  * 而实际已有 5 个 IndexedDB 库。现在真的清、并且清完自动重扫。
  */

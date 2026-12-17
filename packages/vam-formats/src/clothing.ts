@@ -159,7 +159,7 @@ export function extractVamItems(entries: ClothingPathEntry[]): ExtractedClothing
   )
 }
 
-// ── .vam 元数据解析（alignment-plan A7 / C-1） ──────────────────────
+// ── .vam 元数据解析 ────────────────────────────────────────────────
 
 /**
  * `.vam` 文件的真实结构（实测 `F:/VAM` 全库 7,341 个条目）：

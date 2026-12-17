@@ -1,12 +1,10 @@
 import type { PageGate, SessionState } from '@vamtidy/contracts'
 
 /**
- * 会员 / 会话 / 门控 / 胶囊 —— 合规替身层。
+ * 会员 / 会话 / 门控 / 胶囊 —— 本地替身层。
  *
- * 1.2.2 这四组通道（c:a* / c:b* / c:g* / c:p*）背后是 Ed25519 验签、设备指纹、
- * 离线宽限与服务端下发的 routeIds。本仓按 AGENTS.md 合规边界不做也不绕，
+ * 这四组通道不连接外部授权服务，也不做设备指纹或离线宽限，
  * 改为本地恒放行的等价实现：UI 形态保持一致，能力全部可用。
- * 见 docs/parity/deviations.md D-03。
  */
 
 export const PAGE_GATE_IDS = {

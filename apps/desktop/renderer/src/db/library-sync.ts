@@ -28,7 +28,7 @@ interface PauseGate {
 interface InFlightSync {
   pending: Promise<LibrarySyncSummary>
   listeners: Set<ProgressHandler>
-  /** 取消这一轮同步（状态条的「取消」按钮，alignment-plan B1）。 */
+  /** 取消这一轮同步（状态条的「取消」按钮）。 */
   cancel: () => void
   pause: () => void
   resume: () => void

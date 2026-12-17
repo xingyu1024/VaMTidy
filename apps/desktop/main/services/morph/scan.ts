@@ -4,7 +4,7 @@ import { classifyMorphPath } from '@vamtidy/vam-formats'
 import { getVamManifestCache } from '../vam-index'
 
 /**
- * 列出库根下**含人物变形**的 VAR（alignment-plan A6 的扫描入口）。
+ * 列出库根下**含人物变形**的 VAR（变形分析扫描入口）。
  *
  * 判据只有一条：中央目录里存在 `classifyMorphPath` 认得的条目。
  * 全库实测 4,137 个 VAR 里 1,204 个含变形、82 个是纯变形包。

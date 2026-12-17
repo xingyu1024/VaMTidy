@@ -9,7 +9,7 @@ import {
 } from '../../renderer/src/utils/backup'
 
 /**
- * 备份格式（alignment-plan C2）。
+ * 备份格式。
  *
  * 两条消费方真正依赖的性质：**往返一致** 与 **导入按 id 幂等合并**
  * （重复导入不产生重复条目，也不覆盖用户后来添加的成员）。
@@ -126,5 +126,48 @@ describe('方案备份', () => {
 
   it('拒绝错误 kind', () => {
     expect(() => parseDemandBackup('{"kind":"collections","version":1}')).toThrow(BackupFormatError)
+  })
+
+  it('完整方案字段（预设/文件夹/合集/规则/依赖开关）随备份往返', () => {
+    const richPlans = [
+      {
+        id: 'p-rich',
+        name: '完整方案',
+        groupId: 'g1',
+        createdAt: 123,
+        type: 'composite',
+        varNames: ['Acme.Main.1.var'],
+        presetPaths: ['C:\\VaM\\Custom\\Atom\\Person\\Presets\\a.vap'],
+        presetVarNames: ['Acme.PresetDep.2.var'],
+        folderPaths: ['C:\\VaM\\Custom\\Assets'],
+        collectionIds: ['col-1'],
+        rules: [
+          { type: 'name' as const, value: 'Acme.' },
+          { type: 'path' as const, value: 'AddonPackages\\Acme' }
+        ],
+        varDependencyEnabled: true,
+        presetDependencyEnabled: true,
+        collectionDependencyEnabled: true,
+        varDependencyNames: ['Dep.A.1'],
+        presetDependencyNames: ['Dep.B.1'],
+        collectionDependencyNames: ['Dep.C.1']
+      }
+    ]
+    const parsed = parseDemandBackup(serializeDemandBackup(groups, richPlans))
+    expect(parsed.plans).toEqual(richPlans)
+  })
+
+  it('老备份（只有 varNames）仍可导入', () => {
+    const text = JSON.stringify({
+      version: 1,
+      kind: 'demand',
+      exportedAt: 1,
+      groups: [{ id: 'g1', name: '旧分组' }],
+      plans: [{ id: 'p1', name: '旧方案', groupId: 'g1', createdAt: 1, varNames: ['A.B.1.var'] }]
+    })
+    const parsed = parseDemandBackup(text)
+    expect(parsed.plans).toEqual([
+      { id: 'p1', name: '旧方案', groupId: 'g1', createdAt: 1, varNames: ['A.B.1.var'] }
+    ])
   })
 })

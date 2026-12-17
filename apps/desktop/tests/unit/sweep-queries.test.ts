@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { getPresetDatabase, PackageDatabase } from '../../renderer/src/db/schema'
 
 /**
- * 清理页「旧版本 / 不被需要」两个标签的查询（alignment-plan A4）。
+ * 清理页「旧版本 / 不被需要」两个标签的查询。
  *
  * 这两条查询是**纯读**（`basePackageTable` + `packageDependencyTable`），
  * 所以按真实 schema 建库、灌数据、调查询即可测，不需要跑完整同步。

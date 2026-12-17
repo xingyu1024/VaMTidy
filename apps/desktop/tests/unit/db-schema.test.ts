@@ -10,11 +10,9 @@ import {
 } from '../../renderer/src/db/schema'
 
 /**
- * 结构回归：库名 / 表名 / 版本 / 索引串必须与 vambox 1.2.2 逐字一致。
+ * 结构回归：库名 / 表名 / 版本 / 索引串必须保持稳定。
  *
- * 这些值是从 `app.asar` 的入口 chunk（`index-DEu1EM7a.js`）里还原出来的，
- * 一旦有人「顺手优化」schema，两仓的 IndexedDB 就不再同构，
- * `%APPDATA%/vambox/IndexedDB` 也就不能被本仓读懂。
+ * 一旦改动 schema，已有用户的 IndexedDB 数据将无法读取。
  */
 
 const EXPECTED = {
@@ -79,7 +77,7 @@ beforeEach(async () => {
   await Promise.all(allDbs.splice(0).map((db) => db.delete()))
 })
 
-describe('IndexedDB 结构与 vambox 1.2.2 一致', () => {
+describe('IndexedDB 结构回归', () => {
   for (const [name, expected] of Object.entries(EXPECTED)) {
     it(`${name}：库名、版本、表与索引串逐字一致`, async () => {
       const db = BUILDERS[name as keyof typeof BUILDERS]()

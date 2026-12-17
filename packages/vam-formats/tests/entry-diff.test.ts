@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { diffEntries, MAX_DIFF_ENTRIES_PER_SIDE } from '../src/diff/entry-diff'
 
 /**
- * VAR 差异对比纯函数（capability-design.md §3，对齐 1.2.2 var-diff-v1 ABI 语义）：
+ * VAR 差异对比纯函数：
  * 按 path 建两表；只在 A → removed；只在 B → added；
  * 都在且 size 或 crc 不同 → modified；全等 → unchanged 计数。
  * 三类结果各自按 path localeCompare 排序。

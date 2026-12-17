@@ -67,7 +67,7 @@ export function registerPresetHandlers(): void {
   })
 
   /**
-   * 删除预设（alignment-plan A2）。
+   * 删除预设。
    *
    * 对齐 1.2.2 `PresetService.deletePreset`：主体与同名缩略图（`.jpg/.jpeg/.png`）
    * 一起进回收站，可恢复；必须过库根守卫——预设位于 `Custom/` 或 `Saves/` 下。

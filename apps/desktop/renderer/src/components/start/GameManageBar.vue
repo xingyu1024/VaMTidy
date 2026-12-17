@@ -91,13 +91,16 @@ watch(
 
     <NButton @click="openManage">{{ t('pages.start.manage') }}</NButton>
 
-    <span
+    <button
+      type="button"
       class="game-manage-bar__path"
       :title="appStore.activeGameRoot || t('pages.start.noRoot')"
+      :aria-label="t('pages.start.manageGame.location', { path: appStore.activeGameRoot || '' })"
+      :disabled="!appStore.activeGameRoot"
       @click="openRoot"
     >
       {{ appStore.activeGameRoot || t('pages.start.noRoot') }}
-    </span>
+    </button>
 
     <GameManageModal v-model:show="manageOpen" @changed="loadRows" />
   </div>
@@ -122,13 +125,22 @@ watch(
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  padding: 0;
+  font: inherit;
   font-size: var(--vt-font-size-base);
   color: var(--vt-text-primary);
+  text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+  background: transparent;
+  border: 0;
   opacity: 0.5;
   transition: opacity 0.2s ease-out;
+}
+
+.game-manage-bar__path:disabled {
+  cursor: default;
 }
 
 .game-manage-bar__path:hover {

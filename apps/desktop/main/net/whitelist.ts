@@ -3,16 +3,14 @@ import { AppError, ERROR_CODE } from '@vamtidy/contracts'
 /**
  * 网络白名单 — 唯一的出站闸门。
  *
- * 合规边界（AGENTS.md）：不连接 vambox.top 及其私有线路、不绕过授权。
- * 1.2.2 实测端点中，仅以下公开只读源允许：
+ * 仅以下公开只读源允许：
  *   - hub.virtamate.com  （VaM 官方 Hub API / 下载入口）
  *   - api.github.com     （自身 releases 更新检查）
  *   - github.com         （release 页面，仅用于「去下载」外链）
  *   - rsc.cdn77.org      （Hub 下载 303 跳转后的 CDN 附件主机）
- * 其余 observed-only 端点（vambox.top:3000 / 159.75.111.154:3000 / localhost:3000）
- * 一律拒绝，见 docs/parity/deviations.md D-05。
+ * 其余主机一律拒绝。
  *
- * ## 运行时追加的白名单（LLM 自建端点，alignment-plan B4）
+ * ## 运行时追加的白名单（用户自建 LLM 端点）
  *
  * 内置清单是**代码常量**，任何时候都不变。LLM 是用户自填端点，不可能预设域名，
  * 所以另开一层**运行时白名单**：用户在设置里显式填写的 host 才会进入，

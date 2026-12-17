@@ -131,7 +131,7 @@ async function reload(): Promise<void> {
   }
   loading.value = true
   try {
-    packages.value = await queryPackages(props.root)
+    packages.value = await queryPackages(props.root, { requiredBy: false })
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
   } finally {

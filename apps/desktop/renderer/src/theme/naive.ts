@@ -4,12 +4,10 @@ import { DEFAULT_PRIMARY, primaryForeground, primaryScale, readablePrimaryText }
 /**
  * Naive UI 主题覆盖。
  *
- * 与原版 vambox 1.2.2 一致：**只覆盖 `common`**，不逐组件定制；主色的三个
- * 状态色由 `primaryScale` 派生（原版 `getThemeColor` 同算法）。这样用户
- * 在主题页改主色后，hover / pressed 会自动协调，不需要手写三份。
+ * **只覆盖 `common`**，不逐组件定制；主色的三个状态色由 `primaryScale` 派生，
+ * 用户改主色后 hover / pressed 会自动协调，不需要手写三份。
  *
- * 背景层级取原版实测值：body #101014 / card #18181c / modal #2c2c32 /
- * popover #48484e（docs/parity/ui-ux-design.md §1.1）。
+ * 背景层级：body #101014 / card #18181c / modal #2c2c32 / popover #48484e。
  */
 
 /** 深色主题：文本用白色 alpha 阶梯，主色混白派生。 */

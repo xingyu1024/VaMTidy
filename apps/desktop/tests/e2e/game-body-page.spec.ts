@@ -320,7 +320,7 @@ test('开始页管理弹窗与游戏本体页共用同一编辑器，标题按�
   }
 })
 
-test('管理弹窗删除与 vambox 一致：直接执行、只剩一条时 message 拒绝', async () => {
+test('管理弹窗删除：直接执行、只剩一条时 message 拒绝', async () => {
   const f = await launch()
   try {
     const { page } = f

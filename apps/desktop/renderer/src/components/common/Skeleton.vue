@@ -2,10 +2,9 @@
 import { NSkeleton } from 'naive-ui'
 
 /**
- * 骨架屏：对齐 vambox 1.2.2 实测的加载占位体系
- * （tabs 34px / panel 48px 头部 / 卡片 150px 缩略图 / 表格行）。
+ * 骨架屏：加载占位（tabs 34px / panel 48px 头部 / 卡片 150px 缩略图 / 表格行）。
  *
- * 原版用骨架屏而非转圈，页面首屏不闪烁、布局不跳动。
+ * 用骨架屏而非转圈，页面首屏不闪烁、布局不跳动。
  */
 withDefaults(
   defineProps<{

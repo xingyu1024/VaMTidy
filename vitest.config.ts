@@ -27,6 +27,6 @@ export default defineConfig({
         }
       }
     ],
-    exclude: ['**/node_modules/**', '_archive/**', 'out/**', 'release/**']
+    exclude: ['**/node_modules/**', 'out/**', 'release/**']
   }
 })

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { rankAutoSelect, assignPathSortRanks } from '@vamtidy/vam-formats'
 
 /**
- * `capsule.autoSelect` 的通道级行为（alignment-plan A5）。
+ * `capsule.autoSelect` 的通道级行为。
  *
  * 通道实现会把调用方给的 `pathSortRank` 全部重算（跨批不可比），并过滤掉
  * 没有 `path` 的候选项。这里只测这两条通道专属逻辑 + 端到端决策结果；

@@ -2,8 +2,7 @@ import type { VarPackageId } from '@vamtidy/contracts'
 import { parseVarFileName } from '../var-name'
 
 /**
- * AddonPackages 自动分类（alignment-plan 之外的 K-1/K-2，设计见
- * docs/parity/addonpackages-auto-classify.md）。
+ * AddonPackages 自动分类。
  *
  * 纯函数、零 I/O：
  * 1. `collectSignals` 从包内条目路径计数（meta.json 的 type 实测 0 命中，

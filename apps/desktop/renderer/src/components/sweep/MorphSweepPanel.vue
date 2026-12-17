@@ -397,7 +397,7 @@ async function startMorphScan(): Promise<void> {
       morphState.value = 'idle'
       return
     }
-    const categories = await queryPackages()
+    const categories = await queryPackages(undefined, { requiredBy: false, sorted: false })
       .then((rows) => new Map(rows.map((row) => [pathKeyOf(row.filePath), row.category])))
       .catch(() => new Map<string, string>())
     morphProgress.value = { done: 0, total: candidates.length }
@@ -1483,7 +1483,6 @@ onBeforeUnmount(() => {
       :dependencies="varDrawerDeps"
       :deps-loading="varDrawerDepsLoading"
       :dependents="varDrawerDependents"
-      :required-by-presets="varDrawerRow?.requiredBy ?? 0"
       :thumbnail="varDrawerThumb"
       @delete="deleteFromVarDrawer"
       @rescan="rescanFromVarDrawer"

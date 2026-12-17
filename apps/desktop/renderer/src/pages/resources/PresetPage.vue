@@ -137,7 +137,9 @@ async function fillDepsFromDetail(id: string): Promise<void> {
   if (!row || !root) return
   try {
     fillDepsInstalled.value = new Set(
-      (await queryPackages(root)).map((record) => record.fileName.toLowerCase())
+      (await queryPackages(root, { requiredBy: false, sorted: false })).map((record) =>
+        record.fileName.toLowerCase()
+      )
     )
     fillDepsRow.value = row
     fillDepsOpen.value = true
@@ -558,11 +560,13 @@ async function rescan(): Promise<void> {
         gameId: root,
         type: row.category,
         ext: row.id.toLowerCase().endsWith('.vap') ? 'vap' : 'json',
-        packages_count: 0,
+        // 原版 basePresetTable 字段：package_names 供「被预设需要」反查，packages_count 为引用数
+        package_names: row.dependencies ?? [],
+        packages_count: row.dependencies?.length ?? 0,
         created_at: row.mtime,
         modified_at: row.mtime,
         dependencies_loaded: !row.depError,
-        dependencies: parsed.get(row.id)?.dependencies ?? []
+        dependencies: row.dependencies ?? []
       }))
     ).catch(() => undefined)
     if (errors.size > 0) {
@@ -584,7 +588,10 @@ async function hydrateFromIndex(): Promise<void> {
   const root = appStore.activeGameRoot
   if (!root || rows.value.length > 0) return
   try {
-    const [indexed, installed] = await Promise.all([queryPresets(root), queryPackages(root)])
+    const [indexed, installed] = await Promise.all([
+      queryPresets(root),
+      queryPackages(root, { requiredBy: false })
+    ])
     if (indexed.length === 0 || rows.value.length > 0) return
     const installedFiles = installed.map((row) => row.filePath)
     rows.value = indexed.map((row) => {
@@ -762,7 +769,7 @@ function openManage(): void {
 }
 
 /**
- * 导出所选预设（alignment-plan A2）。
+ * 导出所选预设。
  *
  * 回归：这两个按钮此前**连 `@click` 都没有**，是纯装饰。
  * 现在：选目录 → `preset.copy`（保留同名缩略图）→ 结果提示。
@@ -813,7 +820,10 @@ async function exportDependencies(paths: string[], targetDir: string): Promise<v
       for (const dependency of row?.dependencies ?? []) dependencies.add(dependency)
     }
     // 库内已安装的 VAR 绝对路径（取当前库根）
-    const installed = (await queryPackages(root)) as { filePath: string }[]
+    const installed = (await queryPackages(root, {
+      requiredBy: false,
+      sorted: false
+    })) as { filePath: string }[]
     const varFiles = installed.map((row) => row.filePath)
     const matched = matchDependencyFiles([...dependencies], varFiles)
     if (matched.length === 0) {
@@ -1320,7 +1330,7 @@ const rootOptions = computed(() =>
                       :options="cardMenuOptions"
                       @select="(key: string) => onCardMenu(key, item)"
                     >
-                      <NButton size="tiny" quaternary>
+                      <NButton size="tiny" quaternary :aria-label="t('common.more')">
                         <template #icon
                           ><NIcon :size="15"><AppIcon name="more" /></NIcon
                         ></template>
@@ -1560,7 +1570,9 @@ const rootOptions = computed(() =>
 .preset__top {
   display: flex;
   flex: none;
-  gap: var(--vt-space-4);
+  flex-wrap: wrap;
+  gap: var(--vt-space-3) var(--vt-space-4);
+  row-gap: var(--vt-space-2);
   align-items: center;
   min-width: 0;
 }
@@ -1568,7 +1580,8 @@ const rootOptions = computed(() =>
 .preset__rootbar {
   display: flex;
   flex: 1;
-  gap: var(--vt-space-3);
+  flex-wrap: wrap;
+  gap: var(--vt-space-2) var(--vt-space-3);
   align-items: center;
   min-width: 0;
 }
@@ -2046,13 +2059,25 @@ const rootOptions = computed(() =>
 /* 原版 mock-card-detail：12px、opacity .5 */
 .preset__card-detail {
   display: flex;
-  gap: 5px;
+  gap: 4px;
   align-items: center;
+  min-width: 0;
   overflow: hidden;
   font-size: var(--vt-font-size-sm);
   color: var(--vt-text-primary);
   white-space: nowrap;
   opacity: 0.5;
+}
+
+.preset__card-detail > span:not(.preset__meta-sep):not(:last-child) {
+  flex: none;
+}
+
+.preset__card-detail > span:last-child {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .preset__card-warn {

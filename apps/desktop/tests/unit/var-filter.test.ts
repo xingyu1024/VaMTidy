@@ -7,7 +7,7 @@ import {
   type VarFilterOptions
 } from '../../renderer/src/utils/var-filter'
 import { getPackageDatabase } from '../../renderer/src/db/schema'
-import { queryPackageDependencies } from '../../renderer/src/db/repositories'
+import { queryDependentsOf, queryPackageDependencies } from '../../renderer/src/db/repositories'
 
 interface Row {
   fileName: string
@@ -147,6 +147,22 @@ describe('expandDependencyFiles', () => {
     })
     expect(result.files).toEqual(['A.One.1.var'])
     expect(result.missing).toBe(1)
+  })
+})
+
+describe('queryDependentsOf', () => {
+  beforeEach(async () => {
+    await getPackageDatabase().packageDependencyTable.clear()
+  })
+
+  it('按依赖版本精确反查，不误配前缀相近的其它包', async () => {
+    await getPackageDatabase().packageDependencyTable.bulkPut([
+      { id: 'A.One.1::B.Two.1', filename: 'A.One.1', dependency: 'B.Two.1' },
+      { id: 'A.Two.1::b.two.1', filename: 'A.Two.1', dependency: 'b.two.1' },
+      { id: 'A.Three.1::B.Two.10', filename: 'A.Three.1', dependency: 'B.Two.10' },
+      { id: 'A.Four.1::B.TwoExtra.1', filename: 'A.Four.1', dependency: 'B.TwoExtra.1' }
+    ])
+    expect(await queryDependentsOf('B.Two.1.var')).toEqual(['A.One.1'])
   })
 })
 

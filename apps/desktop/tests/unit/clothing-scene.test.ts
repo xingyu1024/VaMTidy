@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { matchSceneClothing, parseSceneClothingRefs } from '../../main/services/clothing/custom'
 
 /**
- * 场景服饰引用解析（alignment-plan A7 第 4 项）。
+ * 场景服饰引用解析。
  *
  * 样例结构取自 `F:/VAM/Saves/scene/3p_liu.json` 与
  * `F:/VAM/Custom/Atom/Person/Clothing/Preset_221201.vap` 的实测内容：

@@ -2,7 +2,7 @@
   "name": "vamtidy",
   "version": "0.1.0",
   "license": "MIT",
-  "description": "VaM resource manager — vambox 1.2.2 behavior parity",
+  "description": "VaMTidy — desktop manager for Virt-A-Mate local asset libraries",
   "author": "VaMTidy contributors",
   "private": true,
   "main": "./out/main/index.js",

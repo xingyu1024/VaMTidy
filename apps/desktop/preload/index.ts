@@ -41,6 +41,7 @@ import {
   type ThumbnailResult,
   type VarDiffBatchItem,
   type VarDiffResult,
+  type VarImageEntry,
   type VarPackageInfo
 } from '@vamtidy/contracts'
 
@@ -168,7 +169,8 @@ const api = {
       invoke<string | null>(CHANNEL.pathSaveTextFile, defaultName, content),
     selectFolder: () => invoke<string | null>(CHANNEL.pathSelectFolder),
     selectFolders: () => invoke<string[]>(CHANNEL.pathSelectFolders),
-    openFolder: (p: string) => invoke(CHANNEL.pathOpenFolder, p),
+    /** 打开目录；目录不存在/无法打开时返回 `false`（原版同一语义）。 */
+    openFolder: (p: string) => invoke<boolean>(CHANNEL.pathOpenFolder, p),
     openFile: (p: string) => invoke(CHANNEL.pathOpenFile, p),
     openFileLocation: (p: string) => invoke(CHANNEL.pathOpenFileLocation, p)
   },
@@ -186,7 +188,7 @@ const api = {
       ),
     thumbnail: (filePath: string) =>
       invoke<ThumbnailResult | null>(CHANNEL.varGetThumbnail, filePath),
-    allImages: (filePath: string) => invoke(CHANNEL.varGetAllImages, filePath),
+    allImages: (filePath: string) => invoke<VarImageEntry[]>(CHANNEL.varGetAllImages, filePath),
     /** 列出库根下含人物变形的 VAR（A6）；只读中央目录条目名 */
     listMorphPackages: (root: string) =>
       invoke<{ varPath: string; fileName: string }[]>(CHANNEL.varListMorphPackages, root),
@@ -342,7 +344,7 @@ const api = {
       includeConflict?: boolean
     }) => invoke<string[]>(CHANNEL.capsuleAutoSelect, input)
   },
-  /** LLM：端点由用户自填，本仓不内置任何厂商（alignment-plan B4）。 */
+  /** LLM：端点由用户自填，不内置任何厂商。 */
   image: {
     /** 小于阈值直返原图；超过阈值缩到 256px 长边 + WebP q72。 */
     compressThumbnail: (filePath: string, maxBytes?: number) =>

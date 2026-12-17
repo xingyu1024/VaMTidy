@@ -1,15 +1,12 @@
 import Dexie, { type Table } from 'dexie'
 
 /**
- * IndexedDB 结构，与 vambox 1.2.2 逐字段一致。
+ * IndexedDB 结构（5 个库：Common / Package / Demand / Preset / Collection）。
  *
- * 取证（2026-11-30，asar 直读 + 混淆串还原）：
- * 原版 `dist/renderer/assets/index-DEu1EM7a.js` 内 5 个 `extends Dexie` 子类，
- * 库名 / 表名 / 版本号 / 索引串全部照抄，不做「更合理」的重排——结构一致才能
- * 解释 `%APPDATA%/vambox/IndexedDB` 里那 27.2 MB 数据，也便于两仓对拍。
+ * 库名 / 表名 / 版本号 / 索引串属于持久化契约，升级时必须提供迁移，
+ * 不要直接重排或删除已有索引。
  *
- * 与原版的差别只在**数据来源**：原版索引来自它自己的解析器，本仓来自
- * `var.parse` / 预设扫描。表结构不做任何私有字段的索引声明（额外字段是允许的，
+ * 表结构不做任何私有字段的索引声明（额外字段是允许的，
  * Dexie 只索引 schema 里声明的路径）。
  */
 
@@ -68,6 +65,13 @@ export interface BasePackageRow {
   metaTimeZip?: boolean
   /** 包内命中的全部类型（原版 `categoryList` 语义：外观/服饰/发型/场景…，首项为主标签） */
   categoryTypes?: string[]
+  /**
+   * 分类规则版本。旧索引没有该字段 → 下次同步强制重解析一次，
+   * 让 `category` / `categoryTypes` 从旧的展示规则迁到 1.2.2 口径。
+   */
+  categoryRuleVersion?: number
+  /** 依赖补齐已完成（含 0 依赖的包）；旧索引缺此标记时后台补一次 */
+  dependenciesSynced?: boolean
 }
 
 export interface PackagePathRow {
@@ -92,9 +96,22 @@ export interface DemandPlanRow {
   createdAt: number
   type: string
   belongGroupId: string
-  /** 扩展字段：方案说明 / 自动规则快照 */
+  /** 自动规则（JSON：`{"type":"name"|"path","value":"..."}`） */
   includeAutomaticRules?: string[]
   includeCollectionIds?: string[]
+  /** 方案引用的预设文件绝对路径（原版 `includePresetPaths`） */
+  includePresetPaths?: string[]
+  /** 预设解析出的 VAR 文件名（原版 `includePresetVarNames`） */
+  includePresetVarNames?: string[]
+  /** 方案引用的文件夹绝对路径（原版 `includeFolderPaths`，链进 `link-folders`） */
+  includeFolderPaths?: string[]
+  /** 已解析出的依赖包名（原版 `include*VarDependencyNames`；生成链接时按开关重算） */
+  includeVarDependencyNames?: string[]
+  includePresetVarDependencyNames?: string[]
+  includeCollectionVarDependencyNames?: string[]
+  varDependencyEnabled?: boolean
+  presetDependencyEnabled?: boolean
+  collectionDependencyEnabled?: boolean
   /**
    * 扩展字段（非索引，不升库版本）：方案包含的 VAR 文件名（`Creator.Pkg.1.var`）。
    *
@@ -132,6 +149,8 @@ export interface BasePresetRow {
   dependencies_loaded: boolean
   /** 扩展字段：真实依赖清单，用来离线重算缺口 */
   dependencies?: string[]
+  /** 原版 `package_names`：预设引用的 VAR 包名（不含 `.var`，用于「被预设需要」反查） */
+  package_names?: string[]
 }
 
 // ── CollectionDatabase v4（合集 / 分组 / 标注） ───────────────────────
@@ -176,8 +195,10 @@ export interface VarAnnotationRow {
   filename: string
   rating: number
   updatedAt: number
-  /** 标注标签（原版 `varAnnotationTable` 的非索引字段；本仓评分入口暂不写标签） */
+  /** 标注标签（原版 `varAnnotationTable` 的非索引字段） */
   tags?: string[]
+  /** 用户备注（原版标注弹窗「描述」，非索引字段，最多 500 字） */
+  description?: string
 }
 
 export interface TagDefinitionRow {

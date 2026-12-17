@@ -48,6 +48,8 @@ interface StoreSchema {
   [STORE_KEY.launchPreferences]: LaunchPreferences
   [STORE_KEY.demandAutoSync]: boolean
   [STORE_KEY.demandSplitDepend]: boolean
+  [STORE_KEY.demandAutoExecute]: boolean
+  [STORE_KEY.demandAutoCheck]: boolean
   [STORE_KEY.varFilesPageSize]: number
   [STORE_KEY.varFilesViewMode]: VarFilesViewMode
   [STORE_KEY.varFilesSortField]: VarFilesSortField
@@ -92,6 +94,8 @@ export function getStore(): ElectronStore<StoreSchema> {
       [STORE_KEY.launchPreferences]: {},
       [STORE_KEY.demandAutoSync]: true,
       [STORE_KEY.demandSplitDepend]: false,
+      [STORE_KEY.demandAutoExecute]: false,
+      [STORE_KEY.demandAutoCheck]: true,
       [STORE_KEY.varFilesPageSize]: 20,
       [STORE_KEY.varFilesViewMode]: 'grid',
       [STORE_KEY.varFilesSortField]: 'createTime',

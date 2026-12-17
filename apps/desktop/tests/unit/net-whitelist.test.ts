@@ -28,9 +28,9 @@ describe('网络白名单', () => {
     expect(isHostAllowed('https://evirsc.cdn77.org.attacker.net/x')).toBe(false)
   })
 
-  it('拒绝原版私有服务端', () => {
-    expect(isHostAllowed('http://vambox.top:3000/api')).toBe(false)
-    expect(isHostAllowed('http://159.75.111.154:3000/api')).toBe(false)
+  it('拒绝非白名单主机与本地端口', () => {
+    expect(isHostAllowed('http://example.com:3000/api')).toBe(false)
+    expect(isHostAllowed('http://192.0.2.1:3000/api')).toBe(false)
     expect(isHostAllowed('http://localhost:3000/api')).toBe(false)
   })
 
@@ -50,7 +50,7 @@ describe('网络白名单', () => {
 
   it('assertHostAllowed 对非白名单抛 hostNotAllowed', () => {
     try {
-      assertHostAllowed('https://vambox.top/api')
+      assertHostAllowed('https://example.com/api')
       throw new Error('应当抛出')
     } catch (err) {
       expect(err).toBeInstanceOf(AppError)
@@ -69,7 +69,7 @@ describe('网络白名单', () => {
 })
 
 /**
- * 运行时追加白名单（alignment-plan B4，LLM 自建端点）。
+ * 运行时追加白名单（用户自建 LLM 端点）。
  *
  * 内置清单是代码常量、任何时候不变；只有用户**显式配置**过的 host 才进运行时
  * 集合。这里守住三件：内置主机仍必须 https、运行时主机允许 http、

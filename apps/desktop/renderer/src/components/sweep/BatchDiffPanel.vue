@@ -6,7 +6,7 @@ import { ERROR_CODE, type DuplicateGroup, type VarDiffBatchItem } from '@vamtidy
 import { api } from '../../api'
 
 /**
- * 批量差异对比（alignment-plan B6）。
+ * 批量差异对比。
  *
  * 回归：`capsule.varDiffEntriesBatch` 早已实现并有单测，但**没有任何页面
  * 消费它**——清理页只能一组一组点「对比」。这里把所选组一次性批量对比，

@@ -1,19 +1,15 @@
 import type { PackageRecord } from '../db/repositories'
 
 /**
- * 「检索缺失依赖」的纯函数层（对齐 vambox 1.2.2 的 `MissingDependencies` 组件族）。
+ * 「检索缺失依赖」的纯函数层。
  *
- * 原版行为（`assets/index-Bvc58wix.js` 实测）：
+ * 行为：
  * - 扫描范围内的每个包，从 `packageDependencyTable` 取依赖串；
- * - 每条依赖走 `BasePackageService.getPackageByDependencyName`：
- *   按 `.` 切成 3 段 → `[作者, 包名, 版本]`；
+ * - 每条依赖按 `.` 切成 3 段 → `[作者, 包名, 版本]`；
  *   - 版本 `latest` → 同作者+包名的**任意**已安装版本都算满足；
  *   - 版本 `minN` → 已安装最高版本 ≥ N 才算满足；
  *   - 其他 → 必须是**同名文件**（`Acme.Pkg.5.var`），装了 `Pkg.6` 不算满足；
  * - 查不到包、或包在索引里没有路径 → 记为缺失。
- *
- * 本仓此前的实现只按「包名主干」比对，把 `Acme.Pkg.5` 判成已拥有（只要装了
- * 任意版本），会漏报真正缺失的旧版本依赖。这里按原版语义重写。
  */
 
 /** 依赖串解析结果。`null` 表示无法按 `作者.包名.版本` 解读。 */

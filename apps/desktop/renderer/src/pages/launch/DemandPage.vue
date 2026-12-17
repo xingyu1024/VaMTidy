@@ -1,153 +1,263 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
 import {
   NButton,
+  NButtonGroup,
   NCheckbox,
+  NIcon,
   NInput,
+  NInputGroup,
+  NList,
+  NListItem,
   NModal,
+  NPopconfirm,
   NPopover,
   NSelect,
+  NSpin,
+  NTabPane,
+  NTabs,
   NSwitch,
   NTooltip,
-  useMessage,
-  NDropdown,
-  NIcon
+  useDialog,
+  useMessage
 } from 'naive-ui'
 import PageTitle from '../../components/common/PageTitle.vue'
 import AppIcon from '../../components/common/AppIcon.vue'
-import Panel from '../../components/common/Panel.vue'
+import GameManageModal from '../../components/game/GameManageModal.vue'
+import DemandPlanDrawer from '../../components/demand/DemandPlanDrawer.vue'
+import DemandTransferModal from '../../components/demand/DemandTransferModal.vue'
 import { useAppStore } from '../../stores/app'
 import { api } from '../../api'
 import { STORE_KEY, type DemandSyncResult } from '@vamtidy/contracts'
 import { BackupFormatError, parseDemandBackup, serializeDemandBackup } from '../../utils/backup'
 import {
   loadDemand,
+  matchDemandRules,
   queryPackages,
   resolveDemandPlanPaths,
   saveDemand,
-  saveUsingPlans
+  saveUsingPlans,
+  type DemandGroupView,
+  type DemandPlanView
 } from '../../db/repositories'
-import { formatDate } from '../../utils/format'
+import { formatRelativeTime, validateTransfer } from '../../utils/demand'
+import { joinRoot } from '../../utils/path'
 
 /**
  * 按需启动（原版 demand = 启动方案管理器）。
  *
- * 版面按 1.2.2 实测 DOM 重排（2026-11-30）：标题行（标题 + 库根下拉 200px +
- * 管理 + 转移文件 ······ 环境检查胶囊），主体 `653 : 315` 两栏 ——
- * 左「方案列表」卡（时间排序 + 搜索 + 新建方案/分组 + 分组树），
- * 右「已选方案（N）」卡（生成链接 / 全部取消 + 已选清单）。
+ * 版面与 1.2.2 实测一致（1024 内容宽、1200×800）：
+ * - 标题行：32px 标题 + 库根下拉 200 / 管理 56 / 转移文件 107 ··· 环境检查 180×28；
+ * - 左栏 643：列头「方案列表」18/400 + 5 枚 46×34 图标按钮（自动选择/更多/备份/
+ *   检查失效引用组/自动检查），次行 时间 80 + 升降序 46 ··· 搜索 80 + 新建方案/分组 142；
+ * - 分组卡 643×63：标题（N）+ 全选 72 + 清除 38 ··· 方案 72 + 折叠 48，空态灰字；
+ * - 右栏 309：列头「已选方案（N）」+ 生成链接 107 + 更多 46 ··· 全部取消 83，
+ *   空态内嵌卡 309×64「在左侧选择方案」。
  *
- * **生成链接 = 本地同步软链**（2026-12-09 对齐原版 `create-symlink`）：
- * 选中方案里的包在 `AddonPackages/link-packages` 建软链，依赖按「依赖分目录」
- * 开关放 `depend/` 或并入 `link-packages`，文件夹进 `link-folders`；
- * 每次同步先整体重建这三个目录。原版还会把命令行写进剪贴板，本仓同样保留。
- * 环境检查调用既有 `system.checkAdmin` / `system.checkNtfs`（本地真实探测）。
+ * 功能：方案/分组 CRUD、四类成员（VAR/预设/文件夹/合集）与自动规则、详情抽屉、
+ * 勾选写 `demandUsingPlanTable`、生成链接 = 本地软链同步、自动同步/依赖分目录开关、
+ * 自动执行（规则扫描并回写方案）、自动检查（清理失效引用）、备份/还原、转移引导。
  */
 
 const { t } = useI18n()
-const router = useRouter()
 const message = useMessage()
+const dialog = useDialog()
 const appStore = useAppStore()
 
-interface Scheme {
-  id: string
-  name: string
-  groupId: string
-  createdAt: number
-  /** 方案包含的 VAR 文件名（`Creator.Pkg.1.var`） */
-  varNames: string[]
-}
-interface Group {
-  id: string
-  name: string
-}
-
-const groups = ref<Group[]>([])
-const schemes = ref<Scheme[]>([])
+const groups = ref<DemandGroupView[]>([])
+const plans = ref<DemandPlanView[]>([])
 const selected = ref<Set<string>>(new Set())
 const keyword = ref('')
-const sortKey = ref<'time' | 'name'>('time')
+const searchTerm = ref('')
+const sortKey = ref<'time' | 'name' | 'type'>('time')
 const sortDesc = ref(true)
 const collapsed = ref<Set<string>>(new Set())
+const loading = ref(false)
+let loadSeq = 0
+const syncing = ref(false)
+const generating = ref(false)
+
+const autoSync = ref(true)
+const splitDepend = ref(false)
+const autoExecute = ref(false)
+const autoCheck = ref(true)
+const lastSync = ref<DemandSyncResult | null>(null)
+
 const showNew = ref(false)
+const newTab = ref<'scheme' | 'group'>('scheme')
 const newName = ref('')
 const newGroupId = ref('')
-const generating = ref(false)
+const showGroupChange = ref(false)
+const groupTarget = ref<DemandPlanView | null>(null)
+const groupChangeValue = ref('')
+
+const showGameManage = ref(false)
+const showTransfer = ref(false)
+const showDrawer = ref(false)
+const drawerPlan = ref<DemandPlanView | null>(null)
+const showBackup = ref(false)
+const showSearch = ref(false)
 const envIssues = ref<string[]>([])
 const envChecked = ref(false)
-/** 原版卡头开关：「自动同步」= 方案变动后自动重建链接 */
-const autoSync = ref(true)
-/** 原版卡头开关：「依赖分目录」= 依赖放 `depend/`，否则并入 `link-packages` */
-const splitDepend = ref(false)
-/** 最近一次同步结果（卡头「已自动同步」徽章与失败提示用） */
-const lastSync = ref<DemandSyncResult | null>(null)
-const syncing = ref(false)
 
 const hasRoot = computed(() => Boolean(appStore.activeGameRoot))
+
+const ungroupedCount = computed(() => plans.value.filter((plan) => !plan.groupId).length)
 
 const groupOptions = computed(() => [
   { label: t('pages.demand.ungrouped', { n: ungroupedCount.value }), value: '' },
   ...groups.value.map((group) => ({ label: group.name, value: group.id }))
 ])
 
-const ungroupedCount = computed(() => schemes.value.filter((scheme) => !scheme.groupId).length)
+const sortOptions = computed(() => [
+  { label: t('pages.demand.time'), value: 'time' },
+  { label: t('pages.demand.name'), value: 'name' },
+  { label: t('pages.demand.type'), value: 'type' }
+])
 
-function schemesOf(groupId: string): Scheme[] {
-  const q = keyword.value.trim().toLowerCase()
-  return schemes.value
-    .filter((scheme) => scheme.groupId === groupId)
-    .filter((scheme) => (q ? scheme.name.toLowerCase().includes(q) : true))
-    .sort((a, b) => {
-      const r =
-        sortKey.value === 'name' ? a.name.localeCompare(b.name, 'zh-CN') : a.createdAt - b.createdAt
-      return sortDesc.value ? -r : r
-    })
-}
-
-/** 卡头刷新按钮：重新读方案与分组。 */
-function reload(): void {
-  void load()
-}
-
-async function load(): Promise<void> {
-  try {
-    const data = await loadDemand(appStore.activeGameRoot)
-    groups.value = data.groups
-    schemes.value = data.plans.map((plan) => ({ ...plan, varNames: plan.varNames ?? [] }))
-    selected.value = new Set(data.usingPlanIds)
-    // 两个开关按原版存 electron-store（`demand-auto-sync` / `demand-split-depend`）
-    const [sync, split] = await Promise.all([
-      api.store.get(STORE_KEY.demandAutoSync),
-      api.store.get(STORE_KEY.demandSplitDepend)
-    ])
-    if (typeof sync === 'boolean') autoSync.value = sync
-    if (typeof split === 'boolean') splitDepend.value = split
-    if (autoSync.value && selected.value.size > 0) scheduleAutoSync()
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
-  }
-}
-
-async function persist(): Promise<void> {
-  try {
-    await saveDemand(groups.value, schemes.value)
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
-  }
+function relativeTime(createdAt: number): string {
+  return formatRelativeTime(createdAt, Date.now(), {
+    justNow: t('pages.dataStatistics.trends.justNow'),
+    minutesAgo: t('pages.dataStatistics.trends.minutesAgo'),
+    hoursAgo: t('pages.dataStatistics.trends.hoursAgo'),
+    daysAgo: t('pages.dataStatistics.trends.daysAgo')
+  })
 }
 
 /**
- * 导出 / 导入按需启动方案备份（alignment-plan C2）。
+ * 分组 → 过滤并排序后的方案列表。
  *
- * 与合集备份同一套机制：渲染层序列化（数据在 IndexedDB）→ 主进程落盘；
- * 导入按 id 合并，重复导入不产生重复方案。
+ * 原实现由模板对每个分组重复调用 `plansOf(id)`（每渲染 G 次全量 filter+sort）；
+ * 这里一次遍历生成 Map，模板直接读数组，复杂度从 O(G·P log P) 降到 O(P log P)。
  */
+const plansByGroup = computed(() => {
+  const q = searchTerm.value.trim().toLowerCase()
+  const map = new Map<string, DemandPlanView[]>()
+  for (const plan of plans.value) {
+    if (q && !plan.name.toLowerCase().includes(q)) continue
+    const key = plan.groupId ?? ''
+    const bucket = map.get(key)
+    if (bucket) bucket.push(plan)
+    else map.set(key, [plan])
+  }
+  const desc = sortDesc.value ? -1 : 1
+  for (const bucket of map.values()) {
+    bucket.sort((a, b) => {
+      const result =
+        sortKey.value === 'name'
+          ? a.name.localeCompare(b.name, 'zh-CN')
+          : sortKey.value === 'type'
+            ? String(a.type ?? '').localeCompare(String(b.type ?? ''))
+            : a.createdAt - b.createdAt
+      return result * desc
+    })
+  }
+  return map
+})
+
+/** 左侧分组卡列表（含实时计数与组内方案，模板不再重复计算）。 */
+const groupEntries = computed(() => {
+  const ungrouped = plansByGroup.value.get('') ?? []
+  return [
+    {
+      id: '',
+      name: t('pages.demand.ungrouped', { n: ungroupedCount.value }),
+      plans: ungrouped
+    },
+    ...groups.value.map((group) => {
+      const list = plansByGroup.value.get(group.id) ?? []
+      return {
+        id: group.id,
+        name: t('pages.demand.groupWithCount', { name: group.name, n: list.length }),
+        plans: list
+      }
+    })
+  ]
+})
+
+function plansOf(groupId: string): DemandPlanView[] {
+  return plansByGroup.value.get(groupId) ?? []
+}
+
+const selectedPlans = computed(() => plans.value.filter((plan) => selected.value.has(plan.id)))
+
+function applyDemandData(data: Awaited<ReturnType<typeof loadDemand>>): void {
+  groups.value = data.groups
+  plans.value = data.plans
+  if (drawerPlan.value) {
+    const fresh = data.plans.find((plan) => plan.id === drawerPlan.value?.id)
+    if (fresh) drawerPlan.value = fresh
+  }
+  selected.value = new Set(data.usingPlanIds)
+}
+
+/**
+ * 抽屉编辑后的轻量刷新：只重读方案/分组并同步「已选」，
+ * 不再重复读配置键、全量失效检查与自动执行（此前每次抽屉动作都跑一遍）。
+ */
+async function refreshLists(): Promise<void> {
+  const seq = ++loadSeq
+  try {
+    const data = await loadDemand(appStore.activeGameRoot)
+    if (seq !== loadSeq) return
+    applyDemandData(data)
+    if (autoSync.value && selected.value.size > 0) scheduleAutoSync()
+  } catch (error) {
+    if (seq === loadSeq) message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    if (seq === loadSeq) loading.value = false
+  }
+}
+
+async function load(): Promise<void> {
+  const seq = ++loadSeq
+  loading.value = true
+  try {
+    const data = await loadDemand(appStore.activeGameRoot)
+    if (seq !== loadSeq) return
+    applyDemandData(data)
+    const [sync, split, execute, check] = await Promise.all([
+      api.store.get(STORE_KEY.demandAutoSync),
+      api.store.get(STORE_KEY.demandSplitDepend),
+      api.store.get(STORE_KEY.demandAutoExecute),
+      api.store.get(STORE_KEY.demandAutoCheck)
+    ])
+    if (seq !== loadSeq) return
+    if (typeof sync === 'boolean') autoSync.value = sync
+    if (typeof split === 'boolean') splitDepend.value = split
+    if (typeof execute === 'boolean') autoExecute.value = execute
+    if (typeof check === 'boolean') autoCheck.value = check
+    if (autoCheck.value) await checkReferences()
+    if (seq !== loadSeq) return
+    if (autoExecute.value) await runAutoExecute(true)
+    if (seq !== loadSeq) return
+    if (autoSync.value && selected.value.size > 0) scheduleAutoSync()
+  } catch (error) {
+    if (seq === loadSeq) message.error(error instanceof Error ? error.message : String(error))
+  } finally {
+    if (seq === loadSeq) loading.value = false
+  }
+}
+
+/** 落库（方案 + 分组一起写：`saveDemand` 会删掉不在数组里的行）。 */
+async function persist(): Promise<void> {
+  try {
+    await saveDemand(groups.value, plans.value)
+  } catch (error) {
+    message.error(error instanceof Error ? error.message : String(error))
+  }
+}
+
+// ── 备份 / 还原（原版 592×329 「备份/还原方案数据」）────────────────
 async function exportBackup(): Promise<void> {
   try {
-    const content = serializeDemandBackup(groups.value, schemes.value)
+    const content = serializeDemandBackup(
+      groups.value.map((group) => ({ id: group.id, name: group.name })),
+      plans.value.map((plan) => ({ ...plan }))
+    )
     const saved = await api.path.saveTextFile('VaMTidy-方案备份.json', content)
+    showBackup.value = false
     if (saved) message.success(t('pages.demand.backup.exported', { path: saved }))
   } catch (error) {
     message.error(error instanceof Error ? error.message : String(error))
@@ -159,10 +269,11 @@ async function importBackup(): Promise<void> {
     const picked = await api.path.selectFile([{ name: 'JSON', extensions: ['json'] }])
     if (!picked) return
     const text = await api.fs.readTextFile(picked)
-    const merged = parseDemandBackup(text, { groups: groups.value, plans: schemes.value })
+    const merged = parseDemandBackup(text, { groups: groups.value, plans: plans.value })
     groups.value = merged.groups
-    schemes.value = merged.plans.map((plan) => ({ ...plan, varNames: plan.varNames ?? [] }))
+    plans.value = merged.plans.map((plan) => ({ ...plan }))
     await persist()
+    showBackup.value = false
     message.success(
       t('pages.demand.backup.imported', {
         plans: merged.plans.length,
@@ -175,23 +286,57 @@ async function importBackup(): Promise<void> {
   }
 }
 
+// ── 新建方案 / 分组（原版 500×364 `NewModal`，两个标签页）───────────
+function openNew(tab: 'scheme' | 'group' = 'scheme', groupId = ''): void {
+  newTab.value = tab
+  newName.value = ''
+  newGroupId.value = groupId
+  showNew.value = true
+}
+
 async function createScheme(): Promise<void> {
   const name = newName.value.trim()
-  if (!name) return
-  const created: Scheme = {
-    id: `scheme-${Date.now().toString(36)}`,
+  if (!name) {
+    message.warning(t('pages.demand.editor.nameRequired'))
+    return
+  }
+  const now = Date.now()
+  const plan: DemandPlanView = {
+    id: `plan-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     name,
     groupId: newGroupId.value,
-    createdAt: Date.now(),
-    varNames: []
+    createdAt: now,
+    type: 'manual'
   }
-  schemes.value = [...schemes.value, created]
+  plans.value = [...plans.value, plan]
   await persist()
-  newName.value = ''
-  newGroupId.value = ''
   showNew.value = false
-  // 新建后直接打开包选择：空方案对「生成链接」没有意义
-  openPackages(created)
+  message.success(t('pages.demand.createSuccess'))
+  drawerPlan.value = plan
+  showDrawer.value = true
+}
+
+async function createGroup(): Promise<void> {
+  const name = newName.value.trim()
+  if (!name) {
+    message.warning(t('pages.demand.editor.groupNameRequired'))
+    return
+  }
+  const now = Date.now()
+  groups.value = [
+    ...groups.value,
+    { id: `group-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`, name }
+  ]
+  await persist()
+  showNew.value = false
+  message.success(t('pages.demand.groupCreateSuccess'))
+}
+
+function toggleScheme(id: string): void {
+  const next = new Set(selected.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  void persistUsing(next)
 }
 
 async function persistUsing(next: Set<string>): Promise<void> {
@@ -203,106 +348,171 @@ async function persistUsing(next: Set<string>): Promise<void> {
   }
 }
 
-function toggleScheme(id: string): void {
-  const next = new Set(selected.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  void persistUsing(next)
-}
-
-function toggleGroup(groupId: string): void {
+function toggleCollapse(groupId: string): void {
   const next = new Set(collapsed.value)
   if (next.has(groupId)) next.delete(groupId)
   else next.add(groupId)
   collapsed.value = next
 }
 
-/** 原版分组头「全选」：只勾当前分组（groupId '' = 未分组）。 */
-function selectAllVisible(groupId = ''): void {
+/** 分组头「全选」：只对当前分组的可见方案生效。 */
+function selectGroup(groupId: string): void {
   const next = new Set(selected.value)
-  for (const scheme of schemesOf(groupId)) next.add(scheme.id)
+  for (const plan of plansOf(groupId)) next.add(plan.id)
   void persistUsing(next)
 }
 
-function clearGroupSelection(groupId: string): void {
+function clearGroup(groupId: string): void {
   const next = new Set(selected.value)
-  for (const scheme of schemesOf(groupId)) next.delete(scheme.id)
+  for (const plan of plansOf(groupId)) next.delete(plan.id)
   void persistUsing(next)
-}
-
-/** 分组头「+ 方案」：在该分组下新建（弹窗预选分组）。 */
-function openNewInGroup(groupId: string): void {
-  newGroupId.value = groupId
-  showNew.value = true
 }
 
 function clearAll(): void {
   void persistUsing(new Set())
 }
 
-const selectedSchemes = computed(() =>
-  schemes.value.filter((scheme) => selected.value.has(scheme.id))
-)
+async function removePlan(plan: DemandPlanView): Promise<void> {
+  plans.value = plans.value.filter((item) => item.id !== plan.id)
+  const next = new Set(selected.value)
+  next.delete(plan.id)
+  await persistUsing(next)
+  await persist()
+  message.success(t('pages.demand.deleteSuccess'))
+}
 
-/** 已选方案里出现的全部包名（去重，保持出现顺序）。 */
-const selectedVarNames = computed(() => {
-  const out = new Set<string>()
-  for (const scheme of selectedSchemes.value) for (const name of scheme.varNames) out.add(name)
-  return [...out]
-})
+function askDelete(plan: DemandPlanView): void {
+  dialog.warning({
+    title: t('pages.demand.deleteTitle'),
+    content: t('pages.demand.deleteConfirm'),
+    positiveText: t('pages.demand.deleteConfirmButton'),
+    negativeText: t('common.cancel'),
+    onPositiveClick: () => void removePlan(plan)
+  })
+}
 
+function openGroupChange(plan: DemandPlanView): void {
+  groupTarget.value = plan
+  groupChangeValue.value = plan.groupId
+  showGroupChange.value = true
+}
+
+async function submitGroupChange(): Promise<void> {
+  const target = groupTarget.value
+  if (!target) return
+  plans.value = plans.value.map((plan) =>
+    plan.id === target.id ? { ...plan, groupId: groupChangeValue.value } : plan
+  )
+  await persist()
+  showGroupChange.value = false
+  message.success(t('pages.demand.groupUpdated'))
+}
+
+function openDrawer(plan: DemandPlanView): void {
+  drawerPlan.value = plan
+  showDrawer.value = true
+}
+
+// ── 生成链接 = 本地软链同步 ────────────────────────────────────────
 /**
- * 生成按需启动链接 —— 真正把包同步到 `AddonPackages`。
- *
- * 1. 2.2 的行为不是只写命令行：先在 `AddonPackages/link-packages`（以及
- * `depend/`、`link-folders/`）建软链，VaM 启动时才只加载这些包。
- * 这里同样先做本地同步，再把 `VaM.exe -onDemand="…"` 写进剪贴板。
- *
- * 失败不阻断：链接失败（无管理员/非 NTFS）仍提示命令行文本，并列出错误码
- * 与建议（原版同样允许「只复制文本」）。
+ * 生成链接前必须先「转移文件」：VaM 会加载 `AddonPackages` 下的全部内容，
+ * 只有把原有资源挪走、只留本仓管理的链接目录，按需启动才成立。
+ * 原版同样以 `请先按说明转移游戏文件` 阻断。
  */
+async function addonIsTransferred(): Promise<boolean> {
+  const root = appStore.activeGameRoot
+  if (!root) return false
+  try {
+    const entries = (await api.fs.readDir(joinRoot(root, 'AddonPackages'))) as {
+      name: string
+      isDirectory: boolean
+    }[]
+    return validateTransfer({
+      addonEntries: entries,
+      managedDirs: ['link-packages', 'link-folders', 'depend'],
+      sourcePath: 'checked',
+      sourceExists: true
+    }).ok
+  } catch {
+    return false
+  }
+}
+
 async function generateLink(): Promise<void> {
-  if (selectedSchemes.value.length === 0) return
+  if (selectedPlans.value.length === 0) return
+  if (!(await addonIsTransferred())) {
+    message.warning(t('pages.demand.needTransfer'))
+    showTransfer.value = true
+    return
+  }
   generating.value = true
   try {
     const result = await syncLinks(false)
-    const names = selectedSchemes.value.map((scheme) => scheme.name).join(',')
-    const text = `VaM.exe -onDemand="${names}"`
-    await navigator.clipboard.writeText(text).catch(() => undefined)
-    if (result && !result.ok) {
-      // 失败明细已在 syncLinks 里提示；这里不重复报成功
+    if (!result) return
+    if (!result.ok) {
+      message.warning(t('pages.demand.needTransfer'))
       return
     }
+    const names = selectedPlans.value.map((plan) => plan.name).join(',')
+    const text = `VaM.exe -onDemand="${names}"`
+    await navigator.clipboard.writeText(text).catch(() => undefined)
     message.success(text)
   } finally {
     generating.value = false
   }
 }
 
-/**
- * 本地同步（原版 `handleClickRefresh`）。
- *
- * @param silent 自动同步时为 true：没有变化不弹提示（原版「自动同步已开启」）。
- */
 async function syncLinks(silent: boolean): Promise<DemandSyncResult | null> {
   const root = appStore.activeGameRoot
   if (!root) {
-    if (!silent) message.error(t('pages.demand.env.noRoot'))
+    if (!silent) message.error(t('pages.demand.sync.noRoot'))
     return null
   }
   if (syncing.value) return lastSync.value
   syncing.value = true
   try {
-    const names = selectedVarNames.value
-    const paths = await resolveDemandPlanPaths(root, names)
-    if (paths.missingVarNames.length > 0 && !silent) {
-      message.warning(t('pages.demand.sync.missingVars', { n: paths.missingVarNames.length }))
+    const varPaths: string[] = []
+    const dependencyPaths: string[] = []
+    const folderPaths: string[] = []
+    const missing: string[] = []
+    const planUpdates = new Map<string, DemandPlanView>()
+    for (const plan of selectedPlans.value) {
+      const paths = await resolveDemandPlanPaths(root, plan)
+      varPaths.push(...paths.varPaths)
+      dependencyPaths.push(...paths.dependencyPaths)
+      folderPaths.push(...paths.folderPaths)
+      missing.push(...paths.missingVarNames)
+      const updated: DemandPlanView = {
+        ...plan,
+        ...(paths.presetVarNames.length > 0 ? { presetVarNames: paths.presetVarNames } : {}),
+        ...(paths.varDependencyNames.length > 0
+          ? { varDependencyNames: paths.varDependencyNames }
+          : {}),
+        ...(paths.presetDependencyNames.length > 0
+          ? { presetDependencyNames: paths.presetDependencyNames }
+          : {}),
+        ...(paths.collectionDependencyNames.length > 0
+          ? { collectionDependencyNames: paths.collectionDependencyNames }
+          : {})
+      }
+      if (!updated.presetVarNames) delete updated.presetVarNames
+      if (!updated.varDependencyNames) delete updated.varDependencyNames
+      if (!updated.presetDependencyNames) delete updated.presetDependencyNames
+      if (!updated.collectionDependencyNames) delete updated.collectionDependencyNames
+      if (JSON.stringify(updated) !== JSON.stringify(plan)) planUpdates.set(plan.id, updated)
+    }
+    if (planUpdates.size > 0) {
+      plans.value = plans.value.map((plan) => planUpdates.get(plan.id) ?? plan)
+      await persist()
+    }
+    if (missing.length > 0 && !silent) {
+      message.warning(t('pages.demand.sync.missingVars', { n: new Set(missing).size }))
     }
     const result = (await api.demand.syncLinks({
       gameRoot: root,
-      varPaths: paths.varPaths,
-      dependencyPaths: paths.dependencyPaths,
-      folderPaths: [],
+      varPaths: [...new Set(varPaths)],
+      dependencyPaths: [...new Set(dependencyPaths)],
+      folderPaths: [...new Set(folderPaths)],
       splitDepend: splitDepend.value
     })) as DemandSyncResult
     lastSync.value = result
@@ -314,13 +524,15 @@ async function syncLinks(silent: boolean): Promise<DemandSyncResult | null> {
           : first && first.code === 'ENOTSUP'
             ? t('pages.demand.sync.needNtfs')
             : ''
-      message.error(
-        t('pages.demand.sync.failed', {
-          n: result.failed.length,
-          code: first?.code ?? '',
-          hint
-        })
-      )
+      if (!silent) {
+        message.error(
+          t('pages.demand.sync.failed', {
+            n: result.failed.length,
+            code: first?.code ?? '',
+            hint
+          })
+        )
+      }
     } else if (!silent) {
       message.success(
         t('pages.demand.sync.done', { linked: result.linked, skipped: result.skipped })
@@ -332,7 +544,7 @@ async function syncLinks(silent: boolean): Promise<DemandSyncResult | null> {
     return null
   } finally {
     syncing.value = false
-    // 同步期间又被改过：补跑一轮，避免「界面已改、链接没跟上」
+    void loadEnv()
     if (autoSyncDirty) {
       autoSyncDirty = false
       if (autoSync.value && selected.value.size > 0) scheduleAutoSync()
@@ -340,29 +552,7 @@ async function syncLinks(silent: boolean): Promise<DemandSyncResult | null> {
   }
 }
 
-/** 卡头「自动同步」开关：立即持久化，开启时马上同步一次。 */
-async function updateAutoSync(value: boolean): Promise<void> {
-  autoSync.value = value
-  await api.store.set(STORE_KEY.demandAutoSync, value).catch(() => undefined)
-  if (value && selected.value.size > 0) scheduleAutoSync()
-}
-
-async function updateSplitDepend(value: boolean): Promise<void> {
-  splitDepend.value = value
-  await api.store.set(STORE_KEY.demandSplitDepend, value).catch(() => undefined)
-  if (autoSync.value && selected.value.size > 0) scheduleAutoSync()
-}
-
-/**
- * 自动同步的合并窗口。
- *
- * 每次同步都是「整体删除 `link-packages`/`depend`/`link-folders` 再重建」，
- * 逐次点击（勾选方案、切开关）会连续触发多次 `rm -rf` + 成百上千条软链，
- * 既慢又容易在中间态被 VaM 读到。
- *
- * 做法：连续变更合并成一次（400ms），同步进行中的变更记 `dirty`，
- * 本轮结束后补跑一次——保证「界面已改、链接没跟上」不会发生。
- */
+/** 自动同步合并窗口（400ms）：勾选/开关连点时只重建一次软链。 */
 const AUTO_SYNC_DELAY_MS = 400
 let autoSyncTimer: ReturnType<typeof setTimeout> | null = null
 let autoSyncDirty = false
@@ -376,7 +566,6 @@ function scheduleAutoSync(): void {
 }
 
 async function runAutoSync(): Promise<void> {
-  // 同步进行中的变更由 `syncLinks` 的 finally 补跑，这里只标脏
   if (syncing.value) {
     autoSyncDirty = true
     return
@@ -384,125 +573,228 @@ async function runAutoSync(): Promise<void> {
   await syncLinks(true)
 }
 
-/** 清空 `link-packages` / `depend` / `link-folders`（原版重建前的清空动作）。 */
-async function clearLinks(): Promise<void> {
+async function setAutoSync(value: boolean): Promise<void> {
+  autoSync.value = value
+  await api.store.set(STORE_KEY.demandAutoSync, value).catch(() => undefined)
+  if (value && selected.value.size > 0) scheduleAutoSync()
+}
+
+async function setSplitDepend(value: boolean): Promise<void> {
+  splitDepend.value = value
+  await api.store.set(STORE_KEY.demandSplitDepend, value).catch(() => undefined)
+  if (autoSync.value && selected.value.size > 0) scheduleAutoSync()
+}
+
+async function setAutoExecute(value: boolean): Promise<void> {
+  autoExecute.value = value
+  await api.store.set(STORE_KEY.demandAutoExecute, value).catch(() => undefined)
+  if (value) await runAutoExecute(false)
+}
+
+async function setAutoCheck(value: boolean): Promise<void> {
+  autoCheck.value = value
+  await api.store.set(STORE_KEY.demandAutoCheck, value).catch(() => undefined)
+  if (value) await checkReferences()
+}
+
+// ── 自动执行：按规则扫描新包并回写方案 ────────────────────────────
+async function runAutoExecute(silent: boolean): Promise<void> {
   const root = appStore.activeGameRoot
   if (!root) return
   try {
-    const result = (await api.demand.clearLinks(root)) as DemandSyncResult
-    lastSync.value = result
-    message.success(t('pages.demand.sync.cleared'))
+    const packages = await queryPackages(root, { requiredBy: false, sorted: false })
+    const rows = packages.map((pkg) => ({
+      filename: pkg.fileName.replace(/\.var$/i, ''),
+      filepath: pkg.filePath
+    }))
+    let changed = 0
+    const next = plans.value.map((plan) => {
+      if (!plan.rules || plan.rules.length === 0) return plan
+      const matched = matchDemandRules(plan.rules, rows)
+      if (matched.length === 0) return plan
+      const current = plan.varNames ?? []
+      const merged = [...current]
+      for (const name of matched) if (!merged.includes(name)) merged.push(name)
+      if (merged.length === current.length) return plan
+      changed += 1
+      return { ...plan, varNames: merged }
+    })
+    if (changed > 0) {
+      plans.value = next
+      await persist()
+    }
+    if (!silent) message.success(t('pages.demand.autoSelectDone', { n: changed }))
   } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
+    if (!silent) message.error(error instanceof Error ? error.message : String(error))
   }
 }
 
-// ── 方案包成员（原版 includeVarNames） ────────────────────────────
-const showPackages = ref(false)
-const packageTarget = ref<Scheme | null>(null)
-const packageKeyword = ref('')
-const allPackages = ref<{ fileName: string; creator: string; packageName: string }[]>([])
-const packagesLoading = ref(false)
+function askAutoSelect(): void {
+  dialog.warning({
+    title: t('pages.demand.autoSelect'),
+    content: t('pages.demand.autoSelectConfirm'),
+    positiveText: t('common.confirm'),
+    negativeText: t('common.cancel'),
+    onPositiveClick: () => void runAutoExecute(false)
+  })
+}
 
-/** 打开「选择包」弹窗：列出当前库根的 VAR，勾选后写回方案的 varNames。 */
-async function openPackages(scheme: Scheme): Promise<void> {
-  packageTarget.value = scheme
-  packageKeyword.value = ''
-  showPackages.value = true
-  if (allPackages.value.length > 0) return
-  packagesLoading.value = true
+// ── 自动检查：清理失效引用 ────────────────────────────────────────
+async function checkReferences(): Promise<number> {
+  const root = appStore.activeGameRoot
+  if (!root) return 0
   try {
-    const rows = (await queryPackages(appStore.activeGameRoot)) as {
-      fileName: string
-      creator: string
-      packageName: string
-    }[]
-    allPackages.value = rows.map((row) => ({
-      fileName: row.fileName,
-      creator: row.creator,
-      packageName: row.packageName
-    }))
-  } catch (error) {
-    message.error(error instanceof Error ? error.message : String(error))
-  } finally {
-    packagesLoading.value = false
-  }
-}
-
-const packageOptions = computed(() => {
-  const q = packageKeyword.value.trim().toLowerCase()
-  const picked = new Set(packageTarget.value?.varNames ?? [])
-  return allPackages.value
-    .filter((row) =>
-      q
-        ? row.fileName.toLowerCase().includes(q) ||
-          row.creator.toLowerCase().includes(q) ||
-          row.packageName.toLowerCase().includes(q)
-        : true
-    )
-    .slice(0, 500)
-    .map((row) => ({
-      label: row.fileName,
-      value: row.fileName,
-      selected: picked.has(row.fileName)
-    }))
-})
-
-/** 勾选 / 取消一个包：直接写回 `packageTarget.varNames`（确认时统一落库）。 */
-function togglePackage(fileName: string, on: boolean): void {
-  const target = packageTarget.value
-  if (!target) return
-  const next = new Set(target.varNames)
-  if (on) next.add(fileName)
-  else next.delete(fileName)
-  packageTarget.value = { ...target, varNames: [...next] }
-}
-
-async function savePackages(): Promise<void> {
-  const target = packageTarget.value
-  if (!target) return
-  schemes.value = schemes.value.map((scheme) =>
-    scheme.id === target.id ? { ...scheme, varNames: [...target.varNames] } : scheme
-  )
-  await persist()
-  showPackages.value = false
-  if (autoSync.value && selected.value.has(target.id)) scheduleAutoSync()
-}
-
-/** 环境检查：管理员权限由主进程真实探测，不满足时给出退化说明。 */
-async function checkEnvironment(): Promise<void> {
-  const issues: string[] = []
-  try {
-    // 三态：true 是管理员、false 确定不是、null 探测失败。只有「确定不是」
-    // 才报问题——探测失败时骗用户去提权比不提示更糟。
-    const admin = await api.system.checkAdmin()
-    if (admin === false) issues.push(t('pages.demand.env.admin'))
+    const packages = await queryPackages(root, { requiredBy: false, sorted: false })
+    const installed = new Set(packages.map((pkg) => pkg.fileName.toLowerCase()))
+    let changed = 0
+    const next: DemandPlanView[] = []
+    for (const plan of plans.value) {
+      const vars = (plan.varNames ?? []).filter((name) => installed.has(name.toLowerCase()))
+      const missingPresets: string[] = []
+      for (const preset of plan.presetPaths ?? []) {
+        const exists = await api.fs.exists(preset).catch(() => false)
+        if (!exists) missingPresets.push(preset)
+      }
+      const folders: string[] = []
+      for (const folder of plan.folderPaths ?? []) {
+        const exists = await api.fs.exists(folder).catch(() => false)
+        if (exists) folders.push(folder)
+      }
+      const varChanged = vars.length !== (plan.varNames ?? []).length
+      const presetChanged = missingPresets.length !== (plan.presetPaths ?? []).length
+      const folderChanged = folders.length !== (plan.folderPaths ?? []).length
+      if (!varChanged && !presetChanged && !folderChanged) {
+        next.push(plan)
+        continue
+      }
+      changed += 1
+      const updated: DemandPlanView = { ...plan }
+      if (vars.length > 0) updated.varNames = vars
+      else delete updated.varNames
+      const keptPresets = (plan.presetPaths ?? []).filter((path) => !missingPresets.includes(path))
+      if (keptPresets.length > 0) updated.presetPaths = keptPresets
+      else delete updated.presetPaths
+      if (folders.length > 0) updated.folderPaths = folders
+      else delete updated.folderPaths
+      next.push(updated)
+    }
+    if (changed > 0) {
+      plans.value = next
+      await persist()
+    }
+    return changed
   } catch {
-    issues.push(t('pages.demand.env.admin'))
+    return 0
   }
-  if (!hasRoot.value) {
-    issues.push(t('pages.demand.env.ntfs'))
+}
+
+async function runCheckReferences(): Promise<void> {
+  const changed = await checkReferences()
+  message.success(t('pages.demand.checkRefsDone', { n: changed }))
+}
+
+// ── 环境检查（原版 popover：管理员 / NTFS / 资源是否已转移）────────
+async function loadEnv(): Promise<void> {
+  const issues: string[] = []
+  const root = appStore.activeGameRoot
+  try {
+    const admin = await api.system.checkAdmin()
+    if (admin === false) issues.push('admin')
+  } catch {
+    issues.push('admin')
+  }
+  if (!root) {
+    issues.push('ntfs')
   } else {
-    // 软链要求 NTFS（原版环境检查同样读磁盘格式）
     try {
-      const ntfs = await api.system.checkNtfs(appStore.activeGameRoot)
-      if (ntfs === false) issues.push(t('pages.demand.env.notNtfs'))
+      const ntfs = await api.system.checkNtfs(root)
+      if (ntfs === false) issues.push('ntfs')
     } catch {
-      // 探测失败不阻断（原版「未能检测磁盘格式」只提示）
+      // 探测失败不阻断
+    }
+    try {
+      const entries = (await api.fs.readDir(joinRoot(root, 'AddonPackages'))) as {
+        name: string
+        isDirectory: boolean
+      }[]
+      const managed = new Set(['link-packages', 'link-folders', 'depend'])
+      const leftovers = entries.filter(
+        (entry) => !entry.isDirectory || !managed.has(entry.name.toLowerCase())
+      )
+      if (leftovers.length > 0) issues.push('transfer')
+    } catch {
+      issues.push('transfer')
     }
   }
   envIssues.value = issues
   envChecked.value = true
 }
 
-onMounted(() => void load())
+const envItems = computed(() => [
+  {
+    key: 'admin',
+    ok: !envIssues.value.includes('admin'),
+    okText: t('pages.demand.envOkAdmin'),
+    failText: t('pages.demand.envFailAdmin'),
+    failHint: t('pages.demand.envFailAdminHint')
+  },
+  {
+    key: 'ntfs',
+    ok: !envIssues.value.includes('ntfs'),
+    okText: t('pages.demand.envOkNtfs'),
+    failText: t('pages.demand.envFailNtfs'),
+    failHint: t('pages.demand.envFailNtfsHint')
+  },
+  {
+    key: 'transfer',
+    ok: !envIssues.value.includes('transfer'),
+    okText: t('pages.demand.envOkTransferred'),
+    failText: t('pages.demand.envFailNotTransferred'),
+    failHint: t('pages.demand.envFailNotTransferredHint')
+  }
+])
+
+// ── 搜索弹窗（原版 400×122）──────────────────────────────────────
+function openSearch(): void {
+  showSearch.value = true
+  keyword.value = searchTerm.value
+}
+
+function applySearch(): void {
+  searchTerm.value = keyword.value
+  showSearch.value = false
+}
+
+function clearSearch(): void {
+  keyword.value = ''
+  searchTerm.value = ''
+  showSearch.value = false
+}
+
+onMounted(() => {
+  void load()
+  void loadEnv()
+})
+
+/**
+ * 原版「自动执行」由资源库更新事件驱动；本仓没有主进程推送的事件总线，
+ * 但状态条同步状态是唯一事实源。页面打开期间同步从非空闲回到空闲时，
+ * 重新按规则回写一次，避免必须手动刷新才能把新包并入方案。
+ */
+watch(
+  () => appStore.syncState.phase,
+  (next, prev) => {
+    if (prev !== 'idle' && next === 'idle' && autoExecute.value) {
+      void runAutoExecute(true)
+    }
+  }
+)
 
 onUnmounted(() => {
   if (autoSyncTimer) clearTimeout(autoSyncTimer)
   autoSyncTimer = null
 })
 
-/** 切换库根后重新读该根的使用中方案，避免把上一个库的勾选带过来。 */
 watch(
   () => appStore.activeGameRoot,
   (next, prev) => {
@@ -510,13 +802,22 @@ watch(
   }
 )
 
-/** 方案勾选变化：自动同步开启时重建链接（原版「已自动同步」）。 */
 watch(
   () => [...selected.value].sort().join('|'),
   () => {
     if (autoSync.value && selected.value.size > 0) scheduleAutoSync()
   }
 )
+
+/** 抽屉里改完方案后刷新列表（名称/成员数）；只重读方案数据，不重跑整页初始化。 */
+function onDrawerChanged(): void {
+  void refreshLists()
+}
+
+function onDrawerDeleted(id: string): void {
+  const plan = plans.value.find((item) => item.id === id)
+  if (plan) void removePlan(plan)
+}
 </script>
 
 <template>
@@ -527,78 +828,279 @@ watch(
         <NSelect
           v-model:value="appStore.activeGameRoot"
           class="demand__root"
-          size="medium"
           :options="appStore.gameRoots.map((path) => ({ label: path, value: path }))"
           :placeholder="t('pages.start.noRoot')"
           :disabled="appStore.gameRoots.length === 0"
         />
-        <NButton size="medium" @click="router.push('/resources/libraryDir')">
-          {{ t('pages.demand.manage') }}
-        </NButton>
-        <NButton size="medium" :disabled="!hasRoot" @click="router.push('/resources/varfile')">
+        <NButton @click="showGameManage = true">{{ t('pages.demand.manage') }}</NButton>
+        <NButton :disabled="!hasRoot" @click="showTransfer = true">
           <template #icon
-            ><NIcon :size="16"><AppIcon name="export" /></NIcon
+            ><NIcon :size="18"><AppIcon name="export" /></NIcon
           ></template>
           {{ t('pages.demand.moveFiles') }}
         </NButton>
       </div>
-      <NButton
-        size="small"
-        :type="envChecked && envIssues.length > 0 ? 'error' : 'default'"
-        :secondary="!(envChecked && envIssues.length > 0)"
-        class="demand__env"
-        @click="checkEnvironment"
-      >
-        {{
-          envChecked && envIssues.length > 0
-            ? t('pages.demand.envCheckIssues', { n: envIssues.length })
-            : t('pages.demand.envCheck')
-        }}
-      </NButton>
+      <NPopover trigger="click" placement="bottom-end" :style="{ width: '396px' }">
+        <template #trigger>
+          <NButton
+            class="demand__env"
+            size="small"
+            :type="envChecked && envIssues.length > 0 ? 'error' : 'success'"
+            :secondary="envChecked && envIssues.length > 0"
+            @click="loadEnv"
+          >
+            <template #icon
+              ><NIcon :size="18">
+                <AppIcon :name="envIssues.length > 0 ? 'closeCircle' : 'checkCircle'" />
+              </NIcon>
+            </template>
+            {{
+              envIssues.length > 0
+                ? t('pages.demand.envCheckIssues', { n: envIssues.length })
+                : t('pages.demand.envCheckOk')
+            }}
+          </NButton>
+        </template>
+        <div class="env-list">
+          <div
+            v-for="item in envItems"
+            :key="item.key"
+            class="env-item"
+            :class="{ 'env-item--ok': item.ok }"
+          >
+            <NIcon :size="16">
+              <AppIcon :name="item.ok ? 'checkCircle' : 'closeCircle'" />
+            </NIcon>
+            <div class="env-item__body">
+              <span class="env-item__title">{{ item.ok ? item.okText : item.failText }}</span>
+              <span v-if="!item.ok" class="env-item__hint">{{ item.failHint }}</span>
+            </div>
+          </div>
+        </div>
+      </NPopover>
     </header>
 
     <div class="demand__body">
       <!-- 左：方案列表 -->
-      <div class="demand__col demand__list-col">
+      <section class="demand__col">
         <div class="demand__card-head">
           <h2 class="demand__card-title">{{ t('pages.demand.schemeList') }}</h2>
-          <span class="demand__badge">{{ t('pages.demand.autoChecked') }}</span>
+          <span v-if="autoCheck" class="demand__badge">{{ t('pages.demand.autoChecked') }}</span>
           <div class="demand__card-spacer" />
-          <!-- 原版卡头右侧图标按钮（自动选择 / 更多 / 备份 / 刷新） -->
-          <NTooltip trigger="hover" :delay="250">
+          <NPopconfirm @positive-click="askAutoSelect">
             <template #trigger>
-              <NButton
-                size="small"
-                secondary
-                class="demand__icon-btn"
-                :loading="syncing"
-                :aria-label="t('pages.demand.syncNow')"
-                @click="syncLinks(false)"
-              >
+              <NTooltip trigger="hover" :delay="300">
+                <template #trigger>
+                  <NButton class="demand__icon-btn" :aria-label="t('pages.demand.autoSelect')">
+                    <template #icon
+                      ><NIcon :size="18"><AppIcon name="bolt" /></NIcon
+                    ></template>
+                  </NButton>
+                </template>
+                {{ t('pages.demand.autoSelectTooltip') }}
+              </NTooltip>
+            </template>
+            {{ t('pages.demand.autoSelectConfirm') }}
+          </NPopconfirm>
+          <NPopover trigger="click" placement="bottom" :style="{ width: '320px' }">
+            <template #trigger>
+              <NButton class="demand__icon-btn" :aria-label="t('pages.demand.moreActions')">
                 <template #icon
-                  ><NIcon :size="15"><AppIcon name="bolt" /></NIcon
+                  ><NIcon :size="18"><AppIcon name="more" /></NIcon
                 ></template>
               </NButton>
             </template>
-            {{ t('pages.demand.syncNowHint') }}
-          </NTooltip>
-          <NPopover trigger="click" placement="bottom-end" :style="{ width: '300px' }">
+            <div class="demand__popover">
+              <div class="demand__popover-row">
+                <span class="demand__popover-label">{{ t('pages.demand.autoExecute') }}</span>
+                <NSwitch :value="autoExecute" size="small" @update:value="setAutoExecute">
+                  <template #checked>{{ t('common.on') }}</template>
+                  <template #unchecked>{{ t('common.off') }}</template>
+                </NSwitch>
+              </div>
+              <p class="demand__popover-hint">{{ t('pages.demand.autoExecuteHint') }}</p>
+            </div>
+          </NPopover>
+          <NButton
+            class="demand__icon-btn"
+            :aria-label="t('pages.demand.backupTip')"
+            @click="showBackup = true"
+          >
+            <template #icon
+              ><NIcon :size="18"><AppIcon name="cloud" /></NIcon
+            ></template>
+          </NButton>
+          <NButtonGroup>
+            <NTooltip trigger="hover" :delay="300">
+              <template #trigger>
+                <NButton class="demand__icon-btn" :loading="loading" @click="runCheckReferences">
+                  <template #icon
+                    ><NIcon :size="18"><AppIcon name="refresh" /></NIcon
+                  ></template>
+                </NButton>
+              </template>
+              {{ autoCheck ? t('pages.demand.checkRefsTip') : t('pages.demand.checkRefsOffTip') }}
+            </NTooltip>
+            <NPopover trigger="click" placement="bottom" :style="{ width: '320px' }">
+              <template #trigger>
+                <NButton class="demand__icon-btn" :aria-label="t('pages.demand.autoCheck')">
+                  <template #icon
+                    ><NIcon :size="18"><AppIcon name="settings" /></NIcon
+                  ></template>
+                </NButton>
+              </template>
+              <div class="demand__popover">
+                <div class="demand__popover-row">
+                  <span class="demand__popover-label">{{ t('pages.demand.autoCheck') }}</span>
+                  <NSwitch :value="autoCheck" size="small" @update:value="setAutoCheck">
+                    <template #checked>{{ t('common.on') }}</template>
+                    <template #unchecked>{{ t('common.off') }}</template>
+                  </NSwitch>
+                </div>
+                <p class="demand__popover-hint">{{ t('pages.demand.autoCheckHint') }}</p>
+              </div>
+            </NPopover>
+          </NButtonGroup>
+        </div>
+
+        <div class="demand__toolbar">
+          <NInputGroup class="demand__sort-group">
+            <NSelect v-model:value="sortKey" class="demand__sort" :options="sortOptions" />
+            <NTooltip trigger="hover" :delay="300">
+              <template #trigger>
+                <NButton
+                  class="demand__sort-btn"
+                  :aria-label="t('pages.demand.sortToggle')"
+                  @click="sortDesc = !sortDesc"
+                >
+                  <template #icon>
+                    <NIcon :size="18"><AppIcon :name="sortDesc ? 'sortDesc' : 'sortAsc'" /></NIcon>
+                  </template>
+                </NButton>
+              </template>
+              {{ sortDesc ? t('pages.demand.sortOrder') : t('pages.demand.sortOrderAsc') }}
+            </NTooltip>
+          </NInputGroup>
+          <div class="demand__spacer" />
+          <NButton @click="openSearch">
+            <template #icon
+              ><NIcon :size="18"><AppIcon name="search" /></NIcon
+            ></template>
+            {{ t('pages.demand.search') }}
+          </NButton>
+          <NButton type="primary" @click="openNew('scheme')">
+            <template #icon
+              ><NIcon :size="18"><AppIcon name="add" /></NIcon
+            ></template>
+            {{ t('pages.demand.newScheme') }}
+          </NButton>
+        </div>
+
+        <NSpin :show="loading" class="demand__groups-wrap">
+          <div class="demand__groups">
+            <div v-for="entry in groupEntries" :key="entry.id" class="demand-card">
+              <div class="demand-card__head">
+                <span class="demand-card__name">{{ entry.name }}</span>
+                <NButtonGroup>
+                  <NButton size="small" @click="selectGroup(entry.id)">
+                    <template #icon
+                      ><NIcon :size="12"><AppIcon name="selectCircle" /></NIcon
+                    ></template>
+                    {{ t('pages.demand.selectAll') }}
+                  </NButton>
+                  <NButton
+                    size="small"
+                    :disabled="entry.plans.every((plan) => !selected.has(plan.id))"
+                    :aria-label="t('pages.demand.clearSelection')"
+                    @click="clearGroup(entry.id)"
+                  >
+                    <template #icon
+                      ><NIcon :size="12"><AppIcon name="close" /></NIcon
+                    ></template>
+                  </NButton>
+                </NButtonGroup>
+                <div class="demand__spacer" />
+                <NButton size="small" @click="openNew('scheme', entry.id)">
+                  <template #icon
+                    ><NIcon :size="18"><AppIcon name="add" /></NIcon
+                  ></template>
+                  {{ t('pages.demand.scheme') }}
+                </NButton>
+                <NButton size="small" @click="toggleCollapse(entry.id)">
+                  {{
+                    collapsed.has(entry.id) ? t('pages.demand.expand') : t('pages.demand.collapse')
+                  }}
+                </NButton>
+              </div>
+              <p v-if="entry.plans.length === 0" class="demand-card__empty">
+                {{ t('pages.demand.emptyGroup') }}
+              </p>
+              <NList v-else-if="!collapsed.has(entry.id)" hoverable clickable>
+                <NListItem v-for="plan in entry.plans" :key="plan.id" class="demand-plan">
+                  <div class="demand-plan__main">
+                    <div class="demand-plan__left">
+                      <NCheckbox
+                        :checked="selected.has(plan.id)"
+                        :aria-label="plan.name"
+                        @update:checked="() => toggleScheme(plan.id)"
+                      />
+                      <span class="demand-plan__name">{{ plan.name }}</span>
+                      <span class="demand-plan__time">{{ relativeTime(plan.createdAt) }}</span>
+                    </div>
+                    <div class="demand-plan__actions">
+                      <NButton size="small" @click.stop="openDrawer(plan)">
+                        {{ t('pages.demand.detail') }}
+                      </NButton>
+                      <NButton size="small" @click.stop="openGroupChange(plan)">
+                        {{ t('pages.demand.group') }}
+                      </NButton>
+                      <NButton size="small" @click.stop="askDelete(plan)">
+                        {{ t('pages.demand.delete') }}
+                      </NButton>
+                    </div>
+                  </div>
+                </NListItem>
+              </NList>
+            </div>
+          </div>
+        </NSpin>
+      </section>
+
+      <!-- 右：已选方案 -->
+      <section class="demand__col demand__col--picked">
+        <div class="demand__card-head">
+          <h2 class="demand__card-title">
+            {{ t('pages.demand.selectedSchemes', { n: selectedPlans.length }) }}
+          </h2>
+          <span v-if="autoSync && selectedPlans.length > 0" class="demand__badge demand__badge--ok">
+            {{ t('pages.demand.autoSynced') }}
+          </span>
+          <div class="demand__card-spacer" />
+        </div>
+        <div class="demand__picked-actions">
+          <NButton
+            type="primary"
+            :disabled="selectedPlans.length === 0"
+            :loading="generating"
+            @click="generateLink"
+          >
+            <template #icon
+              ><NIcon :size="18"><AppIcon name="link" /></NIcon
+            ></template>
+            {{ t('pages.demand.generateLink') }}
+          </NButton>
+          <NPopover trigger="click" placement="bottom-start" :style="{ width: '360px' }">
             <template #trigger>
-              <NButton
-                size="small"
-                secondary
-                class="demand__icon-btn"
-                :aria-label="t('pages.demand.moreActions')"
-              >
+              <NButton class="demand__icon-btn" :aria-label="t('pages.demand.moreActions')">
                 <template #icon
-                  ><NIcon :size="15"><AppIcon name="more" /></NIcon
+                  ><NIcon :size="18"><AppIcon name="more" /></NIcon
                 ></template>
               </NButton>
             </template>
             <div class="demand__popover">
               <div class="demand__popover-row">
                 <span class="demand__popover-label">{{ t('pages.demand.autoSync') }}</span>
-                <NSwitch :value="autoSync" size="small" @update:value="updateAutoSync">
+                <NSwitch :value="autoSync" size="small" @update:value="setAutoSync">
                   <template #checked>{{ t('common.on') }}</template>
                   <template #unchecked>{{ t('common.off') }}</template>
                 </NSwitch>
@@ -606,7 +1108,7 @@ watch(
               <p class="demand__popover-hint">{{ t('pages.demand.autoSyncHint') }}</p>
               <div class="demand__popover-row">
                 <span class="demand__popover-label">{{ t('pages.demand.splitDepend') }}</span>
-                <NSwitch :value="splitDepend" size="small" @update:value="updateSplitDepend">
+                <NSwitch :value="splitDepend" size="small" @update:value="setSplitDepend">
                   <template #checked>{{ t('common.on') }}</template>
                   <template #unchecked>{{ t('common.off') }}</template>
                 </NSwitch>
@@ -614,300 +1116,171 @@ watch(
               <p class="demand__popover-hint">{{ t('pages.demand.splitDependHint') }}</p>
             </div>
           </NPopover>
-          <NDropdown
-            trigger="click"
-            :options="[
-              { label: t('pages.demand.backup.export'), key: 'export' },
-              { label: t('pages.demand.backup.import'), key: 'import' }
-            ]"
-            @select="(key: string) => (key === 'export' ? exportBackup() : importBackup())"
-          >
-            <NButton
-              size="small"
-              secondary
-              class="demand__icon-btn"
-              :aria-label="t('pages.demand.backup.title')"
-            >
-              <template #icon
-                ><NIcon :size="15"><AppIcon name="cloud" /></NIcon
-              ></template>
-            </NButton>
-          </NDropdown>
-          <NButton
-            size="small"
-            secondary
-            class="demand__icon-btn"
-            :aria-label="t('common.refresh')"
-            @click="reload"
-          >
-            <template #icon
-              ><NIcon :size="15"><AppIcon name="refresh" /></NIcon
-            ></template>
+          <div class="demand__spacer" />
+          <NButton :disabled="selectedPlans.length === 0" @click="clearAll">
+            {{ t('pages.demand.clearAll') }}
           </NButton>
-          <NTooltip trigger="hover" :delay="250">
-            <template #trigger>
-              <NButton
-                size="small"
-                secondary
-                class="demand__icon-btn"
-                :disabled="!hasRoot"
-                :aria-label="t('pages.demand.clearLinks')"
-                @click="clearLinks"
-              >
-                <template #icon
-                  ><NIcon :size="15"><AppIcon name="close" /></NIcon
-                ></template>
-              </NButton>
-            </template>
-            {{ t('pages.demand.clearLinks') }}
-          </NTooltip>
         </div>
-        <div class="demand__card-body">
-          <div class="demand__list-toolbar">
-            <!-- 原版：时间下拉 80 + 排序箭头 28 -->
-            <NSelect
-              :value="sortKey"
-              class="demand__sort"
-              :options="[
-                { label: t('pages.demand.time'), value: 'time' },
-                { label: t('pages.demand.name'), value: 'name' }
-              ]"
-              @update:value="(v: 'time' | 'name') => (sortKey = v)"
-            />
-            <NButton
-              class="demand__sort-dir"
-              :aria-label="t('pages.demand.sortToggle')"
-              @click="sortDesc = !sortDesc"
-            >
-              <template #icon
-                ><NIcon :size="15"><AppIcon :name="sortDesc ? 'sortDesc' : 'sortAsc'" /></NIcon
-              ></template>
-            </NButton>
-            <!-- 原版：搜索输入 80 + 独立「搜索」按钮 80 -->
-            <NInput
-              v-model:value="keyword"
-              class="demand__search"
-              clearable
-              :placeholder="t('pages.demand.search')"
-              :input-props="{ 'aria-label': t('pages.demand.search') }"
-            />
-            <NButton class="demand__search-btn">
-              <template #icon
-                ><NIcon :size="16"><AppIcon name="search" /></NIcon
-              ></template>
-              {{ t('pages.demand.search') }}
-            </NButton>
-            <div class="demand__card-spacer" />
-            <NButton size="small" type="primary" @click="showNew = true">
-              <template #icon
-                ><NIcon :size="15"><AppIcon name="add" /></NIcon
-              ></template>
-              {{ t('pages.demand.newScheme') }}
-            </NButton>
-          </div>
 
-          <div class="demand__groups">
-            <div
-              v-for="entry in [
-                { id: '', name: t('pages.demand.ungrouped', { n: ungroupedCount }) },
-                ...groups
-              ]"
-              :key="entry.id"
-              class="demand__group"
-            >
-              <div class="demand__group-head">
-                <span class="demand__group-name">{{ entry.name }}</span>
-                <label class="demand__group-check">
-                  <NCheckbox
-                    :checked="
-                      schemesOf(entry.id).length > 0 &&
-                      schemesOf(entry.id).every((s) => selected.has(s.id))
-                    "
-                    :disabled="schemesOf(entry.id).length === 0"
-                    @update:checked="() => selectAllVisible(entry.id)"
-                  />
-                  <span>{{ t('pages.demand.selectAll') }}</span>
-                </label>
-                <NButton
-                  size="tiny"
-                  quaternary
-                  class="demand__group-clear"
-                  :disabled="schemesOf(entry.id).every((s) => !selected.has(s.id))"
-                  :aria-label="t('pages.demand.clearSelection')"
-                  @click="clearGroupSelection(entry.id)"
-                >
-                  <template #icon
-                    ><NIcon :size="14"><AppIcon name="close" /></NIcon
-                  ></template>
+        <NList v-if="selectedPlans.length > 0" hoverable class="demand__picked-list">
+          <NListItem v-for="plan in selectedPlans" :key="plan.id">
+            <div class="demand-plan__main">
+              <div class="demand-plan__left">
+                <span class="demand-plan__name">{{ plan.name }}</span>
+              </div>
+              <div class="demand-plan__actions">
+                <NButton size="small" @click="openDrawer(plan)">
+                  {{ t('pages.demand.detail') }}
                 </NButton>
-                <div class="demand__group-spacer" />
-                <NButton size="small" @click="openNewInGroup(entry.id)">
-                  <template #icon
-                    ><NIcon :size="14"><AppIcon name="add" /></NIcon
-                  ></template>
-                  {{ t('pages.demand.scheme') }}
-                </NButton>
-                <NButton size="small" @click="toggleGroup(entry.id)">
-                  {{ t('pages.demand.collapse') }}
+                <NButton size="small" @click="toggleScheme(plan.id)">
+                  {{ t('pages.demand.remove') }}
                 </NButton>
               </div>
-              <div v-if="!collapsed.has(entry.id)" class="demand__group-body">
-                <p v-if="schemesOf(entry.id).length === 0" class="demand__group-empty">
-                  {{ t('pages.demand.emptyGroup') }}
-                </p>
-                <button
-                  v-for="scheme in schemesOf(entry.id)"
-                  :key="scheme.id"
-                  type="button"
-                  class="demand__scheme"
-                  :class="{ 'demand__scheme--active': selected.has(scheme.id) }"
-                  :aria-pressed="selected.has(scheme.id)"
-                  @click="toggleScheme(scheme.id)"
-                >
-                  <span class="demand__scheme-name">{{ scheme.name }}</span>
-                  <span class="demand__scheme-count vt-num">
-                    {{ t('pages.demand.packageCount', { n: scheme.varNames.length }) }}
-                  </span>
-                  <span class="demand__scheme-time vt-num">{{ formatDate(scheme.createdAt) }}</span>
-                  <NButton
-                    size="tiny"
-                    quaternary
-                    class="demand__scheme-edit"
-                    :aria-label="t('pages.demand.pickPackages')"
-                    @click.stop="openPackages(scheme)"
-                  >
-                    <template #icon
-                      ><NIcon :size="13"><AppIcon name="add" /></NIcon
-                    ></template>
-                  </NButton>
-                </button>
-              </div>
             </div>
-          </div>
+          </NListItem>
+        </NList>
+        <div v-else class="demand__picked-empty">
+          <span>{{ t('pages.demand.pickLeft') }}</span>
         </div>
-      </div>
-
-      <!-- 右：已选方案 -->
-      <div class="demand__col demand__picked-col">
-        <div class="demand__card-head">
-          <h2 class="demand__card-title">
-            {{ t('pages.demand.selectedSchemes', { n: selectedSchemes.length }) }}
-          </h2>
-          <span class="demand__badge demand__badge--ok">{{ t('pages.demand.autoSynced') }}</span>
-        </div>
-        <div class="demand__card-body">
-          <!-- 原版：生成链接（主色，带链接图标）+ 更多 … 右端「全部取消」 -->
-          <div class="demand__picked-actions">
-            <NButton
-              size="small"
-              type="primary"
-              :disabled="selectedSchemes.length === 0"
-              :loading="generating"
-              @click="generateLink"
-            >
-              <template #icon
-                ><NIcon :size="15"><AppIcon name="link" /></NIcon
-              ></template>
-              {{ t('pages.demand.generateLink') }}
-            </NButton>
-            <NButton
-              size="small"
-              secondary
-              class="demand__icon-btn"
-              :aria-label="t('pages.demand.moreActions')"
-            >
-              <template #icon
-                ><NIcon :size="15"><AppIcon name="more" /></NIcon
-              ></template>
-            </NButton>
-            <div class="demand__card-spacer" />
-            <NButton size="small" :disabled="selectedSchemes.length === 0" @click="clearAll">
-              {{ t('pages.demand.clearAll') }}
-            </NButton>
-          </div>
-
-          <div v-if="selectedSchemes.length > 0" class="demand__picked-list">
-            <div v-for="scheme in selectedSchemes" :key="scheme.id" class="demand__picked-row">
-              <span class="demand__picked-name">{{ scheme.name }}</span>
-              <NButton size="tiny" quaternary @click="toggleScheme(scheme.id)">×</NButton>
-            </div>
-          </div>
-
-          <Panel v-else flush class="demand__picked-empty">
-            <p class="demand__picked-hint">{{ t('pages.demand.pickLeft') }}</p>
-          </Panel>
-
-          <div v-if="envChecked && envIssues.length > 0" class="demand__env-list">
-            <p v-for="issue in envIssues" :key="issue" class="demand__env-item">{{ issue }}</p>
-            <p class="demand__env-note">{{ t('pages.demand.env.adminHint') }}</p>
-          </div>
-        </div>
-      </div>
+      </section>
     </div>
 
+    <!-- 新建方案 / 分组（500×364，两标签） -->
     <NModal
       v-model:show="showNew"
       preset="card"
-      :title="t('pages.demand.newScheme')"
-      style="width: 420px"
+      :title="t('pages.demand.newTitle')"
+      style="width: 500px"
     >
-      <div class="demand__modal-body">
-        <NInput
-          v-model:value="newName"
-          :placeholder="t('pages.collection.namePlaceholder')"
-          size="small"
-        />
-        <NSelect v-model:value="newGroupId" size="small" :options="groupOptions" />
-      </div>
+      <NTabs v-model:value="newTab" type="line">
+        <NTabPane name="scheme" :tab="t('pages.demand.newSchemeTab')">
+          <div class="demand__form">
+            <label class="demand__label">{{ t('pages.demand.schemeName') }}</label>
+            <NInput
+              key="new-scheme"
+              v-model:value="newName"
+              :maxlength="30"
+              show-count
+              autofocus
+              :placeholder="t('pages.demand.schemeNamePlaceholder')"
+            />
+            <label class="demand__label">{{ t('pages.demand.belongGroup') }}</label>
+            <NSelect v-model:value="newGroupId" :options="groupOptions" />
+          </div>
+        </NTabPane>
+        <NTabPane name="group" :tab="t('pages.demand.newGroupTab')">
+          <div class="demand__form">
+            <label class="demand__label">{{ t('pages.demand.groupName') }}</label>
+            <NInput
+              key="new-group"
+              v-model:value="newName"
+              :maxlength="15"
+              show-count
+              :placeholder="t('pages.demand.groupNamePlaceholder')"
+            />
+          </div>
+        </NTabPane>
+      </NTabs>
       <template #footer>
         <div class="demand__modal-footer">
           <NButton size="small" @click="showNew = false">{{ t('common.cancel') }}</NButton>
-          <NButton size="small" type="primary" :disabled="!newName.trim()" @click="createScheme">
+          <NButton v-if="newTab === 'scheme'" size="small" type="primary" @click="createScheme">
+            {{ t('pages.demand.confirmCreateScheme') }}
+          </NButton>
+          <NButton v-else size="small" type="primary" @click="createGroup">
+            {{ t('pages.demand.confirmCreateGroup') }}
+          </NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <!-- 更改方案分组（500×226） -->
+    <NModal
+      v-model:show="showGroupChange"
+      preset="card"
+      :title="t('pages.demand.editor.changeGroupTitle')"
+      style="width: 500px"
+    >
+      <div class="demand__form">
+        <label class="demand__label">{{ t('pages.demand.editor.changeGroupLabel') }}</label>
+        <NSelect v-model:value="groupChangeValue" :options="groupOptions" />
+      </div>
+      <template #footer>
+        <div class="demand__modal-footer">
+          <NButton size="small" @click="showGroupChange = false">{{ t('common.cancel') }}</NButton>
+          <NButton size="small" type="primary" @click="submitGroupChange">
             {{ t('common.confirm') }}
           </NButton>
         </div>
       </template>
     </NModal>
 
-    <!-- 方案包成员：勾选的包会在「生成链接」时软链进 AddonPackages -->
+    <!-- 搜索方案名（400×122） -->
     <NModal
-      v-model:show="showPackages"
+      v-model:show="showSearch"
       preset="card"
-      :title="t('pages.demand.pickPackagesTitle', { name: packageTarget?.name ?? '' })"
-      style="width: 560px"
+      :title="t('pages.demand.searchTitle')"
+      style="width: 400px"
     >
-      <div class="demand__modal-body">
-        <NInput
-          v-model:value="packageKeyword"
-          size="small"
-          clearable
-          :placeholder="t('common.search')"
-        />
-        <p v-if="packagesLoading" class="demand__modal-hint">{{ t('common.loading') }}</p>
-        <p v-else-if="packageOptions.length === 0" class="demand__modal-hint">
-          {{ t('pages.demand.noPackages') }}
-        </p>
-        <div v-else class="demand__package-list">
-          <NCheckbox
-            v-for="option in packageOptions"
-            :key="option.value"
-            :checked="packageTarget?.varNames.includes(option.value) ?? false"
-            class="demand__package-item"
-            @update:checked="(on: boolean) => togglePackage(option.value, on)"
-          >
-            {{ option.label }}
-          </NCheckbox>
-        </div>
-      </div>
+      <NInput
+        v-model:value="keyword"
+        :placeholder="t('pages.demand.searchPlaceholder')"
+        autofocus
+        @keydown.enter="applySearch"
+      />
       <template #footer>
         <div class="demand__modal-footer">
-          <NButton size="small" @click="showPackages = false">{{ t('common.cancel') }}</NButton>
-          <NButton size="small" type="primary" @click="savePackages">
-            {{ t('common.confirm') }}
+          <NButton v-if="searchTerm" size="small" @click="clearSearch">
+            {{ t('pages.demand.clearSelection') }}
+          </NButton>
+          <NButton size="small" type="primary" @click="applySearch">
+            {{ t('pages.demand.search') }}
           </NButton>
         </div>
       </template>
     </NModal>
+
+    <!-- 备份/还原（592×329） -->
+    <NModal
+      v-model:show="showBackup"
+      preset="card"
+      :title="t('pages.demand.backupTitle')"
+      style="width: 592px"
+    >
+      <div class="demand__backup">
+        <p>{{ t('pages.demand.backupIntro') }}</p>
+        <div class="demand__backup-row">
+          <NButton @click="exportBackup">{{ t('pages.demand.backupExport') }}</NButton>
+          <span>{{ t('pages.demand.backupExportHint') }}</span>
+        </div>
+        <div class="demand__backup-row">
+          <NButton @click="importBackup">{{ t('pages.demand.backupImport') }}</NButton>
+          <span>{{ t('pages.demand.backupImportHint') }}</span>
+        </div>
+        <p class="demand__backup-warning">{{ t('pages.demand.backupWarning') }}</p>
+      </div>
+      <template #footer>
+        <div class="demand__modal-footer">
+          <NButton size="small" @click="showBackup = false">{{ t('common.cancel') }}</NButton>
+        </div>
+      </template>
+    </NModal>
+
+    <GameManageModal v-model:show="showGameManage" @changed="load" />
+
+    <DemandTransferModal
+      v-model:show="showTransfer"
+      :root="appStore.activeGameRoot"
+      @transferred="loadEnv"
+    />
+
+    <DemandPlanDrawer
+      v-model:show="showDrawer"
+      :plan="drawerPlan"
+      :root="appStore.activeGameRoot"
+      @changed="onDrawerChanged"
+      @deleted="onDrawerDeleted"
+    />
   </section>
 </template>
 
@@ -920,20 +1293,20 @@ watch(
   min-height: 0;
 }
 
-/* 标题行：标题 + 根下拉/管理/转移文件 ······ 环境检查（原版 flex-row-space-between） */
 .demand__top {
   display: flex;
   flex: none;
-  gap: var(--vt-space-4);
+  flex-wrap: wrap;
+  gap: var(--vt-space-2) var(--vt-space-3);
   align-items: center;
   min-width: 0;
 }
 
 .demand__top-actions {
   display: flex;
-  gap: var(--vt-space-3);
+  flex-wrap: wrap;
+  gap: var(--vt-space-2) var(--vt-space-3);
   align-items: center;
-  min-width: 0;
 }
 
 .demand__root {
@@ -941,337 +1314,45 @@ watch(
 }
 
 .demand__env {
-  flex: none;
   margin-left: auto;
 }
 
-/* 主体：原版 n-grid 653 : 315（gap 24） */
+/* 主体：原版 n-grid 643 : 309（gap 24），列头在卡外 */
 .demand__body {
   display: grid;
   flex: 1;
-  grid-template-columns: minmax(0, 653fr) minmax(240px, 315fr);
+  grid-template-columns: minmax(0, 643fr) minmax(280px, 309fr);
   gap: 24px;
   min-height: 0;
 }
 
-/* 两列都是扁平容器：列头（18/400）在卡外，下面才是卡片（原版实测） */
 .demand__col {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--vt-space-1);
   min-height: 0;
+}
+
+.demand__card-head {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  min-height: 34px;
 }
 
 .demand__card-title {
   margin: 0;
   font-size: 18px;
   font-weight: 400;
-  line-height: 29px;
-  color: var(--vt-text-primary);
+  line-height: 1.6;
 }
 
-.demand__card-body {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--vt-space-3);
-  min-height: 0;
-}
-
-/* 列表卡（原版 653 宽：卡内 padding 16，工具行 → 分组行） */
-.demand__list-col > .demand__card-body > Panel,
-.demand__list-col > .demand__card-body > .panel {
-  flex: none;
-}
-
-/* 列表工具条：时间 + 搜索（右对齐 254px）+ 新建方案/分组 */
-.demand__list-toolbar {
-  display: flex;
-  flex: none;
-  gap: var(--vt-space-3);
-  align-items: center;
-  height: 34px;
-}
-
-.demand__sort-label {
-  font-size: var(--vt-font-size-base);
-  color: var(--vt-text-secondary);
-}
-
-.demand__sort {
-  width: 80px;
-}
-
-.demand__sort-dir {
-  width: 28px;
-}
-
-.demand__search {
-  width: 80px;
-  margin-left: auto;
-}
-
-.demand__search-btn {
-  width: 80px;
-}
-
-/* Naive 的边框画在 `.n-input__border` 上；深色主题下需要确认对比度 */
-.demand__search :deep(.n-input__border) {
-  border: 1px solid var(--vt-divider);
-}
-
-/* 分组 = 一张卡（原版 653×102：头行 16 内距 + 空态行），未分组永远存在 */
-.demand__groups {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--vt-space-2);
-  min-height: 0;
-  overflow: auto;
-}
-
-.demand__group {
-  padding: 12px 16px 16px;
-  background: var(--vt-bg-elevated);
-  border: 1px solid var(--vt-border);
-  border-radius: var(--vt-radius-md);
-}
-
-.demand__group-head {
-  display: flex;
-  gap: var(--vt-space-2);
-  align-items: center;
-  height: 28px;
-  font-size: var(--vt-font-size-base);
-  color: var(--vt-text-primary);
-}
-
-.demand__group-name {
-  margin-right: 8px;
-}
-
-.demand__group-check {
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
-  padding: 0 8px;
-  height: 28px;
-  color: var(--vt-text-primary);
-  border: 1px solid var(--vt-border);
-  border-radius: var(--vt-radius-sm);
-}
-
-.demand__group-clear {
-  height: 28px;
-  padding: 0 8px;
-  border: 1px solid var(--vt-border);
-  border-radius: var(--vt-radius-sm);
-}
-
-.demand__group-spacer {
+.demand__card-spacer,
+.demand__spacer {
   flex: 1;
 }
 
-.demand__group-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-1);
-  padding-top: 12px;
-}
-
-.demand__group-empty {
-  margin: 0;
-  padding: 0;
-  font-size: var(--vt-font-size-base);
-  color: var(--vt-text-primary);
-}
-
-/* 方案行：整行可点，选中主色描边 */
-.demand__scheme {
-  display: flex;
-  gap: var(--vt-space-3);
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--vt-space-2) var(--vt-space-3);
-  font: inherit;
-  color: var(--vt-text-primary);
-  text-align: left;
-  cursor: pointer;
-  background: var(--vt-bg-card);
-  border: 1px solid var(--vt-divider);
-  border-radius: var(--vt-radius-sm);
-}
-
-.demand__scheme:hover {
-  border-color: var(--vt-border-strong);
-}
-
-.demand__scheme--active {
-  border-color: var(--vt-primary);
-  background: color-mix(in srgb, var(--vt-primary) 12%, transparent);
-}
-
-.demand__scheme-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.demand__scheme-time {
-  flex: none;
-  font-size: var(--vt-font-size-sm);
-  color: var(--vt-text-tertiary);
-}
-
-/* 方案行的包数徽章（原版方案行右侧带包数） */
-.demand__scheme-count {
-  flex: none;
-  font-size: var(--vt-font-size-sm);
-  color: var(--vt-text-tertiary);
-}
-
-.demand__scheme-edit {
-  flex: none;
-}
-
-/* 「更多」浮层：两个开关 + 说明（原版 n-popover 300px） */
-.demand__popover {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.demand__popover-row {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.demand__popover-label {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--vt-text-primary);
-}
-
-.demand__popover-hint {
-  margin: 0 0 6px;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--vt-text-tertiary);
-  word-break: break-word;
-}
-
-/* 包选择弹窗：可滚动的勾选列表 */
-.demand__package-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 360px;
-  overflow: auto;
-}
-
-.demand__package-item {
-  padding: 2px 0;
-}
-
-.demand__modal-hint {
-  margin: 0;
-  font-size: 13px;
-  color: var(--vt-text-tertiary);
-}
-
-.demand__picked-actions {
-  display: flex;
-  flex: none;
-  gap: var(--vt-space-2);
-  align-items: center;
-}
-
-.demand__picked-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-1);
-}
-
-.demand__picked-row {
-  display: flex;
-  gap: var(--vt-space-2);
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--vt-space-1) var(--vt-space-2);
-  font-size: var(--vt-font-size-base);
-  background: var(--vt-bg-card);
-  border: 1px solid var(--vt-divider);
-  border-radius: var(--vt-radius-sm);
-}
-
-.demand__picked-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 原版空态：315 宽卡内居中一行灰字 */
-/* 右栏空态卡（原版 315×64：内容「在左侧选择方案」14px 灰） */
-.demand__picked-empty {
-  flex: none;
-  padding: 20px 0;
-  text-align: center;
-}
-
-.demand__picked-hint {
-  margin: 0;
-  font-size: var(--vt-font-size-base);
-  color: var(--vt-text-tertiary);
-}
-
-.demand__env-list {
-  margin-top: auto;
-  padding-top: var(--vt-space-3);
-  border-top: 1px solid var(--vt-divider);
-}
-
-.demand__env-item {
-  margin: 0 0 var(--vt-space-1);
-  font-size: var(--vt-font-size-sm);
-  color: var(--vt-warning);
-}
-
-.demand__env-note {
-  margin: 0;
-  font-size: var(--vt-font-size-sm);
-  color: var(--vt-text-tertiary);
-}
-
-.demand__modal-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--vt-space-3);
-}
-
-.demand__modal-footer {
-  display: flex;
-  gap: var(--vt-space-2);
-  justify-content: flex-end;
-}
-
-/* ── 原版按需启动页（U27/U29） ── */
-.demand__card-head {
-  display: flex;
-  gap: var(--vt-space-2);
-  align-items: center;
-  height: 29px;
-  padding: 0;
-}
-
-.demand__card-spacer {
-  flex: 1;
-}
-
-/* 「已自动检查失效引用 / 已自动同步」徽章：浅底小字 */
 .demand__badge {
   padding: 1px 8px;
   font-size: 12px;
@@ -1288,17 +1369,236 @@ watch(
 }
 
 .demand__icon-btn {
-  width: 38px;
+  width: 46px;
+  height: 34px;
 }
 
-/* 搜索 208 + 46 连体 */
-.demand__search {
+.demand__toolbar {
   display: flex;
-  width: 254px;
+  flex: none;
+  gap: 12px;
+  align-items: center;
 }
 
-.demand__search-btn {
-  flex: none;
+.demand__sort-group {
+  width: 126px;
+}
+
+.demand__sort {
   width: 80px;
+}
+
+.demand__sort-btn {
+  width: 46px;
+}
+
+.demand__groups-wrap {
+  flex: 1;
+  min-height: 0;
+}
+
+.demand__groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  overflow: auto;
+}
+
+/* 分组卡：原版 643×63，内距 16 12 0 16 */
+.demand-card {
+  flex: none;
+  padding: 16px 12px 0 16px;
+  background: var(--vt-bg-elevated);
+  border: 1px solid var(--vt-border);
+  border-radius: var(--vt-radius-sm);
+}
+
+.demand-card__head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 28px;
+}
+
+.demand-card__name {
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-primary);
+}
+
+.demand-card__empty {
+  margin: 0 16px;
+  padding: 0 0 14px;
+  font-size: var(--vt-font-size-base);
+  line-height: 1.4;
+  color: var(--vt-text-primary);
+  opacity: 0.5;
+}
+
+.demand-plan__main {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.demand-plan__left {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.demand-plan__name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--vt-font-size-base);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.demand-plan__time {
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-primary);
+  opacity: 0.5;
+}
+
+.demand-plan__actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+}
+
+.demand__picked-actions {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  align-items: center;
+}
+
+.demand__picked-list {
+  flex: none;
+}
+
+/* 右栏空态：内嵌卡 309×64，居中一行灰字 */
+.demand__picked-empty {
+  display: grid;
+  place-items: center;
+  min-height: 64px;
+  background: var(--vt-bg-elevated);
+  border: 1px solid var(--vt-border);
+  border-radius: var(--vt-radius-sm);
+}
+
+.demand__picked-empty span {
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-secondary);
+}
+
+.demand__popover {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.demand__popover-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.demand__popover-label {
+  font-size: var(--vt-font-size-base);
+  font-weight: 500;
+}
+
+.demand__popover-hint {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--vt-text-tertiary);
+}
+
+.demand__form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.demand__label {
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-primary);
+}
+
+.demand__modal-footer {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.demand__backup {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: var(--vt-font-size-base);
+}
+
+.demand__backup p {
+  margin: 0;
+}
+
+.demand__backup-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.demand__backup-row span {
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-secondary);
+}
+
+.demand__backup-warning {
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-warning);
+}
+
+/* 环境检查 popover */
+.env-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.env-item {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  padding: 8px 0;
+  color: var(--vt-error);
+}
+
+.env-item--ok {
+  color: var(--vt-success);
+}
+
+.env-item__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.env-item__title {
+  font-size: var(--vt-font-size-base);
+  color: var(--vt-text-primary);
+}
+
+.env-item__hint {
+  font-size: var(--vt-font-size-sm);
+  color: var(--vt-text-tertiary);
 }
 </style>
